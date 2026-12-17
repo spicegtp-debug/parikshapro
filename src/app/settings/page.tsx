@@ -1,24 +1,136 @@
 "use client";
 
-import React from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import {
   ArrowRight,
+  Building2,
+  Check,
+  CheckCircle2,
+  CreditCard,
   FileText,
   GraduationCap,
+  Landmark,
   Languages,
+  Receipt,
+  Users,
 } from "lucide-react";
 import AppShell from "@/components/AppShell";
 import BrandingForm from "@/components/BrandingForm";
+import OfflineInvoiceModal from "@/components/OfflineInvoiceModal";
+import { upsertInstitute } from "@/lib/firestore-service";
+import { DEFAULT_INSTITUTE } from "@/lib/sample-data";
+import { getActiveInstitute, getSavedPapers } from "@/lib/storage";
+import { getSubscriptionDisplayState } from "@/lib/subscription";
+import { getTrialStatus, TRIAL_MAX_PAPERS } from "@/lib/trial";
 import { UI_STRINGS, useUiLocale } from "@/lib/ui-i18n";
+import { Institute, SubscriptionPlan } from "@/types/schema";
 
 export default function SettingsPage() {
   const [locale, setLocale] = useUiLocale();
   const t = UI_STRINGS[locale].settings;
 
+  const [activeTab, setActiveTab] = useState<"profile" | "billing">("profile");
+  const [institute, setInstitute] = useState<Institute>(DEFAULT_INSTITUTE);
+  const [papersGeneratedCount, setPapersGeneratedCount] = useState<number>(1);
+  const [nowDate, setNowDate] = useState<Date | null>(null);
+  const [planNotice, setPlanNotice] = useState<string>("");
+
+  // Offline Payment / Invoice modal
+  const [invoiceModalOpen, setInvoiceModalOpen] = useState(false);
+
+  useEffect(() => {
+    const sync = () => {
+      setInstitute(getActiveInstitute());
+      setPapersGeneratedCount(getSavedPapers().length);
+      setNowDate(new Date());
+    };
+    const raf = requestAnimationFrame(() => {
+      sync();
+      try {
+        const params = new URLSearchParams(window.location.search);
+        if (params.get("tab") === "billing") {
+          setActiveTab("billing");
+        }
+      } catch {
+        // Ignore
+      }
+    });
+    window.addEventListener("parikshapro-institutes-updated", sync);
+    window.addEventListener("parikshapro-branding-updated", sync);
+    window.addEventListener("parikshapro-papers-updated", sync);
+    window.addEventListener("parikshapro-trial-updated", sync);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener("parikshapro-institutes-updated", sync);
+      window.removeEventListener("parikshapro-branding-updated", sync);
+      window.removeEventListener("parikshapro-papers-updated", sync);
+      window.removeEventListener("parikshapro-trial-updated", sync);
+    };
+  }, []);
+
+  const switchTab = (tab: "profile" | "billing") => {
+    setActiveTab(tab);
+    if (typeof window !== "undefined") {
+      const nextUrl =
+        tab === "billing" ? "/settings?tab=billing" : "/settings";
+      window.history.replaceState(null, "", nextUrl);
+    }
+  };
+
+  const handleSelectPlan = async (plan: SubscriptionPlan) => {
+    const days = plan === "annual" ? 365 : 30;
+    const maxStudents = plan === "annual" ? 500 : 250;
+    const nextValidUntil = new Date(
+      Date.now() + days * 24 * 60 * 60 * 1000
+    ).toISOString();
+
+    const updated: Institute = {
+      ...institute,
+      subscription: {
+        ...institute.subscription,
+        plan,
+        status: "active",
+        validUntil: nextValidUntil,
+        maxStudentsPerExam: maxStudents,
+      },
+      updatedAt: new Date().toISOString(),
+    };
+
+    setInstitute(updated);
+    await upsertInstitute(updated);
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event("parikshapro-trial-updated"));
+    }
+    setPlanNotice(
+      plan === "annual"
+        ? "Annual Pro Plan (₹12,000/yr) activated! Capacity upgraded to 500 students per quiz."
+        : "Monthly Pro Plan (₹1,500/mo) activated! Capacity set to 250 students per quiz."
+    );
+    setTimeout(() => setPlanNotice(""), 4500);
+  };
+
+  const subState = getSubscriptionDisplayState(institute.subscription, nowDate);
+  const trialStatus = getTrialStatus(institute, nowDate);
+  const currentPlanLabel =
+    institute.subscription.plan === "annual"
+      ? "Annual Pro Plan"
+      : institute.subscription.plan === "monthly"
+      ? "Monthly Pro Plan"
+      : "Free Trial Plan (3 Days / 5 Papers)";
+  const trialPaperLimit = TRIAL_MAX_PAPERS;
+  const isTrial = institute.subscription.plan === "trial";
+  const displayedPaperCount = isTrial
+    ? trialStatus.papersUsed
+    : papersGeneratedCount;
+  const progressPercent = isTrial
+    ? Math.min(100, Math.round((displayedPaperCount / trialPaperLimit) * 100))
+    : Math.min(100, Math.max(12, papersGeneratedCount * 5));
+
   return (
     <AppShell pageTitle={t.title}>
       <div className="mx-auto w-full max-w-6xl space-y-6 px-4 py-6 sm:px-6">
+        {/* Page Header */}
         <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
           <div>
             <h1 className="text-xl font-semibold tracking-tight text-[#0F172A]">
@@ -46,49 +158,320 @@ export default function SettingsPage() {
           </div>
         </div>
 
-        {/* UI Language Switcher Card */}
-        <div className="flex flex-col justify-between gap-4 rounded-lg border border-[#E2E8F0] bg-white p-5 sm:flex-row sm:items-center">
-          <div className="flex items-start gap-3">
-            <div className="rounded-md border border-[#E2E8F0] bg-[#F8FAFC] p-2 text-slate-600">
-              <Languages className="h-4 w-4" />
-            </div>
-            <div>
-              <h2 className="text-sm font-semibold text-[#0F172A]">
-                {t.uiLangTitle}
-              </h2>
-              <p className="mt-0.5 text-xs text-slate-500">{t.uiLangDesc}</p>
-            </div>
-          </div>
-          <div className="inline-flex shrink-0 rounded-md border border-[#E2E8F0] bg-[#F8FAFC] p-0.5">
+        {/* Clean Top Tabs */}
+        <div className="border-b border-[#E2E8F0]">
+          <nav className="-mb-px flex gap-6" aria-label="Settings sections">
             <button
               type="button"
-              onClick={() => setLocale("en")}
-              className={`rounded px-3.5 py-1.5 text-xs font-medium transition ${
-                locale === "en"
-                  ? "bg-[#0F172A] text-white"
-                  : "text-slate-600 hover:text-[#0F172A]"
+              onClick={() => switchTab("profile")}
+              className={`inline-flex items-center gap-2 border-b-2 pb-3 text-xs font-semibold transition ${
+                activeTab === "profile"
+                  ? "border-[#0F172A] text-[#0F172A]"
+                  : "border-transparent text-slate-500 hover:text-[#0F172A]"
               }`}
             >
-              English (EN)
+              <Building2 className="h-4 w-4" />
+              Institute Profile
             </button>
             <button
               type="button"
-              onClick={() => setLocale("ml")}
-              className={`rounded px-3.5 py-1.5 text-xs font-medium transition ${
-                locale === "ml"
-                  ? "bg-[#0F172A] text-white"
-                  : "text-slate-600 hover:text-[#0F172A]"
+              onClick={() => switchTab("billing")}
+              className={`inline-flex items-center gap-2 border-b-2 pb-3 text-xs font-semibold transition ${
+                activeTab === "billing"
+                  ? "border-[#0F172A] text-[#0F172A]"
+                  : "border-transparent text-slate-500 hover:text-[#0F172A]"
               }`}
             >
-              മലയാളം (ML)
+              <CreditCard className="h-4 w-4" />
+              Subscription &amp; Billing
+              {trialStatus.state === "trial" && !trialStatus.isLocked && (
+                <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
+                  Trial
+                </span>
+              )}
+              {trialStatus.isLocked && (
+                <span className="rounded bg-red-100 px-1.5 py-0.5 text-[10px] font-bold text-red-700">
+                  Action Needed
+                </span>
+              )}
             </button>
-          </div>
+          </nav>
         </div>
 
-        <div className="rounded-lg border border-[#E2E8F0] bg-white p-6">
-          <BrandingForm />
-        </div>
+        {activeTab === "profile" ? (
+          <>
+            {/* UI Language Switcher Card */}
+            <div className="flex flex-col justify-between gap-4 rounded-lg border border-[#E2E8F0] bg-white p-5 sm:flex-row sm:items-center">
+              <div className="flex items-start gap-3">
+                <div className="rounded-md border border-[#E2E8F0] bg-[#F8FAFC] p-2 text-slate-600">
+                  <Languages className="h-4 w-4" />
+                </div>
+                <div>
+                  <h2 className="text-sm font-semibold text-[#0F172A]">
+                    {t.uiLangTitle}
+                  </h2>
+                  <p className="mt-0.5 text-xs text-slate-500">
+                    {t.uiLangDesc}
+                  </p>
+                </div>
+              </div>
+              <div className="inline-flex shrink-0 rounded-md border border-[#E2E8F0] bg-[#F8FAFC] p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setLocale("en")}
+                  className={`rounded px-3.5 py-1.5 text-xs font-medium transition ${
+                    locale === "en"
+                      ? "bg-[#0F172A] text-white"
+                      : "text-slate-600 hover:text-[#0F172A]"
+                  }`}
+                >
+                  English (EN)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLocale("ml")}
+                  className={`rounded px-3.5 py-1.5 text-xs font-medium transition ${
+                    locale === "ml"
+                      ? "bg-[#0F172A] text-white"
+                      : "text-slate-600 hover:text-[#0F172A]"
+                  }`}
+                >
+                  മലയാളം (ML)
+                </button>
+              </div>
+            </div>
+
+            <div className="rounded-lg border border-[#E2E8F0] bg-white p-6">
+              <BrandingForm />
+            </div>
+          </>
+        ) : (
+          <div className="space-y-6">
+            {planNotice && (
+              <div className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-800">
+                <CheckCircle2 className="h-4 w-4 shrink-0" />
+                <span>{planNotice}</span>
+              </div>
+            )}
+
+            {/* Current Status Card */}
+            <div className="rounded-lg border border-[#E2E8F0] bg-white p-6">
+              <div className="flex flex-col justify-between gap-4 border-b border-[#E2E8F0] pb-4 sm:flex-row sm:items-center">
+                <div>
+                  <span className="text-[11px] font-medium uppercase tracking-wider text-slate-500">
+                    Current Subscription
+                  </span>
+                  <div className="mt-1 flex flex-wrap items-center gap-2.5">
+                    <h2 className="text-lg font-semibold text-[#0F172A]">
+                      {currentPlanLabel}
+                    </h2>
+                    {trialStatus.state === "active" && (
+                      <span className="inline-flex items-center gap-1.5 rounded border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">
+                        <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                        Active
+                      </span>
+                    )}
+                    {trialStatus.state === "trial" && (
+                      <span className="inline-flex items-center rounded border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
+                        Free Trial • {trialStatus.hoursLeft} hrs Left
+                      </span>
+                    )}
+                    {trialStatus.state === "expired" && (
+                      <span className="inline-flex items-center rounded border border-red-200 bg-red-50 px-2 py-0.5 text-[11px] font-semibold text-red-700 uppercase">
+                        {institute.subscription.status === "suspended"
+                          ? "Suspended"
+                          : "Trial Ended"}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="text-left sm:text-right">
+                  <span className="block text-[11px] font-medium text-slate-500">
+                    Valid Until
+                  </span>
+                  <span className="font-mono text-sm font-semibold text-[#0F172A]">
+                    {subState.validUntilLabel}
+                  </span>
+                </div>
+              </div>
+
+              <div className="mt-5 grid grid-cols-1 gap-6 sm:grid-cols-2">
+                <div>
+                  <div className="flex items-center justify-between text-xs mb-2">
+                    <span className="font-medium text-slate-700">
+                      {isTrial ? "Free Trial Papers Used" : "Papers Generated This Month"}
+                    </span>
+                    <span className="font-semibold text-[#0F172A]">
+                      {displayedPaperCount} /{" "}
+                      {isTrial ? trialPaperLimit : "Unlimited"}
+                    </span>
+                  </div>
+                  <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100 border border-[#E2E8F0]">
+                    <div
+                      className={`h-full transition-all ${
+                        isTrial && trialStatus.isLocked
+                          ? "bg-red-600"
+                          : isTrial
+                          ? "bg-[#0F172A]"
+                          : "bg-[#2563EB]"
+                      }`}
+                      style={{ width: `${progressPercent}%` }}
+                    />
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-4 py-3">
+                  <div className="flex items-center gap-2.5">
+                    <Users className="h-4 w-4 text-slate-500" />
+                    <span className="text-xs font-medium text-slate-700">
+                      Max Students per Quiz
+                    </span>
+                  </div>
+                  <span className="text-sm font-semibold text-[#0F172A]">
+                    {institute.subscription.maxStudentsPerExam} Students
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* Plan Selection Grid (2 Cards) */}
+            <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+              {/* Monthly Plan */}
+              <div className="flex flex-col justify-between rounded-lg border border-[#E2E8F0] bg-white p-6">
+                <div>
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-base font-semibold text-[#0F172A]">
+                      Monthly Plan
+                    </h3>
+                    {institute.subscription.plan === "monthly" &&
+                      subState.category === "active" && (
+                        <span className="rounded bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-[#2563EB] border border-blue-200">
+                          Current Plan
+                        </span>
+                      )}
+                  </div>
+                  <div className="mt-3 flex items-baseline gap-1">
+                    <span className="text-3xl font-bold tracking-tight text-[#0F172A]">
+                      ₹1,500
+                    </span>
+                    <span className="text-xs text-slate-500">/ month</span>
+                  </div>
+
+                  <ul className="mt-5 space-y-2.5 text-xs text-slate-600">
+                    <li className="flex items-center gap-2">
+                      <Check className="h-4 w-4 shrink-0 text-[#2563EB]" />
+                      Unlimited question papers &amp; bilingual exports
+                    </li>
+                    <li className="flex items-center gap-2">
+                      <Check className="h-4 w-4 shrink-0 text-[#2563EB]" />
+                      Live student rank lists &amp; CSV downloads
+                    </li>
+                    <li className="flex items-center gap-2">
+                      <Check className="h-4 w-4 shrink-0 text-[#2563EB]" />
+                      A4 PDF &amp; 1-page printable OMR sheets
+                    </li>
+                    <li className="flex items-center gap-2">
+                      <Check className="h-4 w-4 shrink-0 text-[#2563EB]" />
+                      Up to 250 students per quiz + white-labeling
+                    </li>
+                  </ul>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => void handleSelectPlan("monthly")}
+                  className="mt-6 w-full rounded-md bg-[#2563EB] px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-blue-700"
+                >
+                  Subscribe Monthly
+                </button>
+              </div>
+
+              {/* Annual Plan */}
+              <div className="flex flex-col justify-between rounded-lg border-2 border-[#0F172A] bg-white p-6">
+                <div>
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-base font-semibold text-[#0F172A]">
+                      Annual Plan
+                    </h3>
+                    <span className="rounded bg-[#F59E0B] px-2.5 py-0.5 text-[11px] font-bold text-[#0F172A]">
+                      Best Value
+                    </span>
+                  </div>
+                  <div className="mt-3 flex items-baseline gap-1">
+                    <span className="text-3xl font-bold tracking-tight text-[#0F172A]">
+                      ₹12,000
+                    </span>
+                    <span className="text-xs text-slate-500">/ year</span>
+                    <span className="ml-2 text-xs font-semibold text-emerald-700">
+                      Save 33%
+                    </span>
+                  </div>
+
+                  <ul className="mt-5 space-y-2.5 text-xs text-slate-600">
+                    <li className="flex items-center gap-2">
+                      <Check className="h-4 w-4 shrink-0 text-[#0F172A]" />
+                      Everything in Monthly Plan included
+                    </li>
+                    <li className="flex items-center gap-2">
+                      <Check className="h-4 w-4 shrink-0 text-[#0F172A]" />
+                      Up to 500 students per quiz with live rank sync
+                    </li>
+                    <li className="flex items-center gap-2">
+                      <Check className="h-4 w-4 shrink-0 text-[#0F172A]" />
+                      Priority onboarding &amp; custom academy support
+                    </li>
+                    <li className="flex items-center gap-2">
+                      <Check className="h-4 w-4 shrink-0 text-[#0F172A]" />
+                      Full white-label institute header &amp; OMR branding
+                    </li>
+                  </ul>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => void handleSelectPlan("annual")}
+                  className="mt-6 w-full rounded-md bg-[#F59E0B] px-4 py-2.5 text-xs font-bold text-[#0F172A] transition hover:bg-amber-400"
+                >
+                  Upgrade &amp; Save (Annual)
+                </button>
+              </div>
+            </div>
+
+            {/* Offline Payment Section */}
+            <div className="flex flex-col justify-between gap-3 rounded-lg border border-[#E2E8F0] bg-white px-5 py-4 sm:flex-row sm:items-center">
+              <div className="flex items-center gap-3">
+                <div className="rounded-md border border-[#E2E8F0] bg-[#F8FAFC] p-2 text-slate-600">
+                  <Landmark className="h-4 w-4" />
+                </div>
+                <div>
+                  <p className="text-xs font-semibold text-[#0F172A]">
+                    Offline Payment: Direct UPI / Bank Transfer
+                  </p>
+                  <p className="text-[11px] text-slate-500">
+                    Pay via academy bank account or UPI and get GST invoice
+                    activation.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setInvoiceModalOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-md border border-[#E2E8F0] bg-white px-3.5 py-2 text-xs font-semibold text-[#0F172A] hover:bg-slate-50"
+              >
+                <Receipt className="h-3.5 w-3.5 text-slate-500" />
+                Request Invoice
+              </button>
+            </div>
+          </div>
+        )}
       </div>
+
+      <OfflineInvoiceModal
+        open={invoiceModalOpen}
+        onClose={() => setInvoiceModalOpen(false)}
+        instituteName={institute.instituteName}
+      />
     </AppShell>
   );
 }

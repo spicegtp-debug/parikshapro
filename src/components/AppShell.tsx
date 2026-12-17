@@ -2,7 +2,7 @@
 
 import React, { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import {
   Building2,
   ClipboardCheck,
@@ -16,11 +16,14 @@ import {
 } from "lucide-react";
 import BrandingModal from "@/components/BrandingModal";
 import Footer from "@/components/Footer";
+import TrialLockScreen from "@/components/TrialLockScreen";
 import { toInstituteTitleCase } from "@/lib/format";
-import { DEFAULT_BRANDING } from "@/lib/sample-data";
-import { getBranding } from "@/lib/storage";
+import { DEFAULT_BRANDING, DEFAULT_INSTITUTE } from "@/lib/sample-data";
+import { getActiveInstitute, getBranding } from "@/lib/storage";
+import { getSubscriptionDisplayState } from "@/lib/subscription";
+import { getTrialStatus } from "@/lib/trial";
 import { UI_STRINGS, useUiLocale } from "@/lib/ui-i18n";
-import { InstituteBranding } from "@/types/pariksha";
+import { Institute, InstituteBranding } from "@/types/schema";
 
 interface AppShellProps {
   children: React.ReactNode;
@@ -66,21 +69,172 @@ function SidebarNavLinks({
   );
 }
 
+function SidebarSubscriptionCard({
+  institute,
+  nowDate,
+  onNavigate,
+}: {
+  institute: Institute;
+  nowDate: Date | null;
+  onNavigate: () => void;
+}) {
+  const pathname = usePathname();
+  const [mounted, setMounted] = useState(false);
+
+  useEffect(() => {
+    const raf = requestAnimationFrame(() => setMounted(true));
+    return () => cancelAnimationFrame(raf);
+  }, []);
+
+  if (pathname?.startsWith("/quiz")) {
+    return null;
+  }
+
+  if (!mounted) {
+    return (
+      <div
+        className="mx-3 mb-3 rounded-md border border-[#E2E8F0] bg-[#F8FAFC] p-3"
+        aria-hidden="true"
+      >
+        <div className="space-y-2 animate-pulse">
+          <div className="h-4 w-28 rounded bg-slate-200" />
+          <div className="h-1.5 w-full rounded-full bg-slate-200" />
+          <div className="h-7 w-full rounded bg-slate-200" />
+        </div>
+      </div>
+    );
+  }
+
+  const trial = getTrialStatus(institute, nowDate);
+  const subState = getSubscriptionDisplayState(institute.subscription, nowDate);
+
+  return (
+    <div className="mx-3 mb-3 rounded-md border border-[#E2E8F0] bg-[#F8FAFC] p-3">
+      {trial.state === "trial" && (
+        <div className="space-y-2">
+          <div className="inline-flex items-center rounded bg-amber-100 px-2 py-0.5 text-[10px] font-bold tracking-wide text-amber-800 uppercase">
+            FREE TRIAL • {trial.hoursLeft} HRS LEFT
+          </div>
+          <div className="space-y-1">
+            <div className="flex items-center justify-between text-[11px] font-medium text-slate-600">
+              <span>
+                {trial.papersUsed} / {trial.papersLimit} PAPERS USED
+              </span>
+            </div>
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
+              <div
+                className="h-full bg-[#0F172A] transition-all"
+                style={{
+                  width: `${Math.min(
+                    100,
+                    Math.round((trial.papersUsed / trial.papersLimit) * 100)
+                  )}%`,
+                }}
+              />
+            </div>
+          </div>
+          <Link
+            href="/settings?tab=billing"
+            onClick={onNavigate}
+            className="block w-full rounded bg-[#0F172A] px-2.5 py-1.5 text-center text-[11px] font-semibold text-white transition hover:bg-slate-800"
+          >
+            Upgrade to Pro
+          </Link>
+        </div>
+      )}
+
+      {trial.state === "active" && (
+        <div className="space-y-1.5">
+          <div className="flex items-center gap-1.5 text-[10px] font-bold tracking-wide text-emerald-700 uppercase">
+            <span className="h-2 w-2 rounded-full bg-emerald-500" />
+            <span>PRO PLAN • ACTIVE</span>
+          </div>
+          <p className="text-[11px] text-slate-500">
+            Valid until {subState.validUntilLabel}
+          </p>
+          <Link
+            href="/settings?tab=billing"
+            onClick={onNavigate}
+            className="inline-block text-[11px] font-medium text-[#2563EB] hover:underline"
+          >
+            Manage Plan
+          </Link>
+        </div>
+      )}
+
+      {trial.state === "expired" && (
+        <div className="space-y-2">
+          <div className="inline-flex items-center rounded bg-red-100 px-2 py-0.5 text-[10px] font-bold tracking-wide text-red-700 uppercase">
+            {institute.subscription.status === "suspended"
+              ? "SUSPENDED"
+              : "EXPIRED"}
+          </div>
+          <p className="text-[11px] text-slate-600 font-medium">
+            {trial.papersUsed} / {trial.papersLimit} PAPERS USED
+          </p>
+          <Link
+            href="/settings?tab=billing"
+            onClick={onNavigate}
+            className="block w-full rounded bg-red-600 px-2.5 py-1.5 text-center text-[11px] font-semibold text-white transition hover:bg-red-700"
+          >
+            Renew Plan
+          </Link>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function TrialLockGate({
+  institute,
+  nowDate,
+}: {
+  institute: Institute;
+  nowDate: Date | null;
+}) {
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+
+  if (!nowDate) return null;
+  if (
+    pathname?.startsWith("/admin") ||
+    pathname?.startsWith("/quiz") ||
+    (pathname === "/settings" && searchParams.get("tab") === "billing")
+  ) {
+    return null;
+  }
+
+  const trial = getTrialStatus(institute, nowDate);
+  if (!trial.isLocked) return null;
+
+  return <TrialLockScreen institute={institute} trialStatus={trial} />;
+}
+
 export default function AppShell({ children, pageTitle }: AppShellProps) {
   const [branding, setBranding] = useState<InstituteBranding>(DEFAULT_BRANDING);
+  const [institute, setInstitute] = useState<Institute>(DEFAULT_INSTITUTE);
+  const [nowDate, setNowDate] = useState<Date | null>(null);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [brandModalOpen, setBrandModalOpen] = useState(false);
   const [locale, setLocale] = useUiLocale();
   const t = UI_STRINGS[locale].nav;
 
   useEffect(() => {
-    const sync = () => setBranding(getBranding());
+    const sync = () => {
+      setBranding(getBranding());
+      setInstitute(getActiveInstitute());
+      setNowDate(new Date());
+    };
     const raf = requestAnimationFrame(sync);
     window.addEventListener("parikshapro-branding-updated", sync);
+    window.addEventListener("parikshapro-institutes-updated", sync);
+    window.addEventListener("parikshapro-trial-updated", sync);
     window.addEventListener("storage", sync);
     return () => {
       cancelAnimationFrame(raf);
       window.removeEventListener("parikshapro-branding-updated", sync);
+      window.removeEventListener("parikshapro-institutes-updated", sync);
+      window.removeEventListener("parikshapro-trial-updated", sync);
       window.removeEventListener("storage", sync);
     };
   }, []);
@@ -155,6 +309,15 @@ export default function AppShell({ children, pageTitle }: AppShellProps) {
           />
         </Suspense>
       </nav>
+
+      {/* Bottom Subscription Status Card (hidden on /quiz) */}
+      <Suspense fallback={null}>
+        <SidebarSubscriptionCard
+          institute={institute}
+          nowDate={nowDate}
+          onNavigate={() => setMobileOpen(false)}
+        />
+      </Suspense>
 
       {/* Bottom Active Institute White-Label Profile */}
       <div className="border-t border-[#E2E8F0] bg-[#F8FAFC] p-3.5">
@@ -289,6 +452,10 @@ export default function AppShell({ children, pageTitle }: AppShellProps) {
         open={brandModalOpen}
         onClose={() => setBrandModalOpen(false)}
       />
+
+      <Suspense fallback={null}>
+        <TrialLockGate institute={institute} nowDate={nowDate} />
+      </Suspense>
     </div>
   );
 }

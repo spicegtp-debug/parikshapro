@@ -3,7 +3,7 @@ import { GoogleGenerativeAI } from "@google/generative-ai";
 import { ExamCoursePreset, getExamPresetById } from "@/lib/exam-presets";
 import { fetchInstituteFromFirestore } from "@/lib/firestore-service";
 import { buildFallbackQuestions } from "@/lib/sample-data";
-import { isSubscriptionActive } from "@/lib/subscription";
+import { evaluateTrialSubscription } from "@/lib/trial";
 import {
   ExamLanguage,
   ExamPattern,
@@ -18,11 +18,75 @@ interface GeneratePayload {
   pattern?: ExamPattern;
   courseId?: string;
   instituteId?: string;
+  email?: string;
   subscription?: Partial<InstituteSubscription>;
   count?: number;
+  formats?: QuestionType[];
+  marksPerType?: Partial<Record<QuestionType, number>>;
+  totalMarks?: number;
   fileBase64?: string;
   fileMimeType?: string;
   fileName?: string;
+}
+
+const VALID_QUESTION_TYPES: QuestionType[] = [
+  "mcq",
+  "fill_blank",
+  "short",
+  "essay",
+];
+
+function normalizeFormats(raw: unknown): QuestionType[] | undefined {
+  let list: unknown[] = [];
+  if (Array.isArray(raw)) {
+    list = raw;
+  } else if (typeof raw === "string" && raw.trim()) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) list = parsed;
+      else list = raw.split(",");
+    } catch {
+      list = raw.split(",");
+    }
+  }
+  const cleaned = list
+    .map((v) =>
+      String(v)
+        .replace(/[\[\]"'\s]/g, "")
+        .toLowerCase()
+    )
+    .filter((v): v is QuestionType =>
+      VALID_QUESTION_TYPES.includes(v as QuestionType)
+    );
+  const unique = Array.from(new Set(cleaned));
+  return unique.length > 0 ? unique : undefined;
+}
+
+function normalizeMarksPerType(
+  raw: unknown
+): Partial<Record<QuestionType, number>> {
+  let obj: Record<string, unknown> | null = null;
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+    obj = raw as Record<string, unknown>;
+  } else if (typeof raw === "string" && raw.trim()) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === "object") {
+        obj = parsed as Record<string, unknown>;
+      }
+    } catch {
+      obj = null;
+    }
+  }
+  const result: Partial<Record<QuestionType, number>> = {};
+  if (!obj) return result;
+  for (const t of VALID_QUESTION_TYPES) {
+    const val = Number(obj[t]);
+    if (!Number.isNaN(val) && val > 0 && val <= 100) {
+      result[t] = Number(val.toFixed(2));
+    }
+  }
+  return result;
 }
 
 function normalizeLanguage(val: unknown): ExamLanguage {
@@ -41,10 +105,16 @@ function resolveCourseId(courseId: unknown, pattern: unknown): string {
   if (typeof courseId === "string" && courseId.trim()) {
     return courseId.trim();
   }
-  if (pattern === "Kerala SCERT" || pattern === "SCERT / School") {
+  if (
+    pattern === "Kerala SCERT" ||
+    pattern === "SCERT / School" ||
+    pattern === "School Tuition"
+  ) {
     return "scert-sslc";
   }
-  if (pattern === "Central Govt") return "cg-ssc";
+  if (pattern === "CBSE / ICSE") return "cbse-secondary";
+  if (pattern === "Entrance") return "ent-neet";
+  if (pattern === "Central Govt" || pattern === "National Exams") return "cg-ssc";
   if (pattern === "Tamil Nadu") return "tn-tnpsc";
   return "psc-ldc";
 }
@@ -57,9 +127,24 @@ function normalizeCount(val: unknown): number {
   return 5;
 }
 
+function getDefaultMarkForType(
+  qType: QuestionType,
+  preset: ExamCoursePreset,
+  marksPerType: Partial<Record<QuestionType, number>>
+): number {
+  const custom = marksPerType[qType];
+  if (typeof custom === "number" && custom > 0) return custom;
+  if (qType === "essay") return 5;
+  if (qType === "short") return 2;
+  if (qType === "fill_blank") return 1;
+  return preset.positiveMark || 1;
+}
+
 function sanitizeQuestions(
   rawList: unknown[],
   preset: ExamCoursePreset,
+  allowedFormats: QuestionType[],
+  marksPerType: Partial<Record<QuestionType, number>>,
   prefix: string
 ): QuestionItem[] {
   const sanitized: QuestionItem[] = [];
@@ -70,25 +155,30 @@ function sanitizeQuestions(
       continue;
     }
 
-    const rawType = String(item.questionType || "mcq").toLowerCase();
-    const questionType: QuestionType =
-      preset.questionMode === "mixed" &&
-      (rawType === "short" || rawType === "essay" || rawType === "mcq")
-        ? (rawType as QuestionType)
-        : "mcq";
+    const rawType = String(item.questionType || "mcq")
+      .trim()
+      .toLowerCase() as QuestionType;
+    const questionType: QuestionType = allowedFormats.includes(rawType)
+      ? rawType
+      : allowedFormats[i % allowedFormats.length] || "mcq";
 
     const rawOptions = (item.options ?? {}) as Record<string, unknown>;
-    const options = {
-      A: typeof rawOptions.A === "string" ? rawOptions.A : "",
-      B: typeof rawOptions.B === "string" ? rawOptions.B : "",
-      C: typeof rawOptions.C === "string" ? rawOptions.C : "",
-      D: typeof rawOptions.D === "string" ? rawOptions.D : "",
-    };
+    const options =
+      questionType === "mcq"
+        ? {
+            A: typeof rawOptions.A === "string" ? rawOptions.A : "",
+            B: typeof rawOptions.B === "string" ? rawOptions.B : "",
+            C: typeof rawOptions.C === "string" ? rawOptions.C : "",
+            D: typeof rawOptions.D === "string" ? rawOptions.D : "",
+          }
+        : { A: "", B: "", C: "", D: "" };
 
     let correctAnswer =
       typeof item.correctAnswer === "string"
         ? item.correctAnswer.trim()
-        : "A";
+        : questionType === "mcq"
+        ? "A"
+        : "";
 
     if (questionType === "mcq") {
       const upper = correctAnswer.toUpperCase().replace(/[^A-D]/g, "");
@@ -98,11 +188,7 @@ function sanitizeQuestions(
     const marks =
       typeof item.marks === "number" && item.marks > 0
         ? item.marks
-        : questionType === "essay"
-        ? 5
-        : questionType === "short"
-        ? 2
-        : preset.positiveMark;
+        : getDefaultMarkForType(questionType, preset, marksPerType);
 
     const explanation =
       typeof item.explanation === "string" && item.explanation.trim()
@@ -141,6 +227,9 @@ async function generateBatch({
   text,
   language,
   preset,
+  allowedFormats,
+  marksPerType,
+  totalMarks,
   batchCount,
   batchIndex,
   totalBatches,
@@ -151,6 +240,9 @@ async function generateBatch({
   text: string;
   language: ExamLanguage;
   preset: ExamCoursePreset;
+  allowedFormats: QuestionType[];
+  marksPerType: Partial<Record<QuestionType, number>>;
+  totalMarks?: number;
   batchCount: number;
   batchIndex: number;
   totalBatches: number;
@@ -185,7 +277,35 @@ async function generateBatch({
       ? `This is batch ${batchIndex + 1} of ${totalBatches}. Generate ${batchCount} distinct, non-overlapping questions covering different sub-concepts from the material.`
       : `Generate exactly ${batchCount} high-yield questions.`;
 
-  const prompt = `You are ParikshaPro RankMaker AI, an expert exam paper setter for Indian coaching academies.
+  const formatLabels = allowedFormats
+    .map((f) => {
+      const m = getDefaultMarkForType(f, preset, marksPerType);
+      if (f === "mcq") return `MCQ Objective ("questionType": "mcq", "marks": ${m})`;
+      if (f === "fill_blank")
+        return `Fill in the Blanks ("questionType": "fill_blank", "marks": ${m}, include a visible ________ blank in "question")`;
+      if (f === "short")
+        return `Short Answer ("questionType": "short", "marks": ${m})`;
+      return `Long Answer / Essay ("questionType": "essay", "marks": ${m})`;
+    })
+    .join("; ");
+
+  const formatRulesGuide = `Requested Question Formats & Marking Scheme:
+- Allowed formats ONLY: ${allowedFormats.join(", ")}.
+- Format & Mark assignments: ${formatLabels}.
+${
+  allowedFormats.length > 1
+    ? "- Distribute the questions balanced across these selected formats."
+    : `- ALL questions MUST have "questionType": "${allowedFormats[0]}".`
+}
+${
+  typeof totalMarks === "number" && totalMarks > 0 && totalBatches === 1
+    ? `- Target Total Marks across these ${batchCount} questions: ${totalMarks} marks.`
+    : ""
+}
+- For "mcq": include 4 distinct options in "options": {"A": "...", "B": "...", "C": "...", "D": "..."} and set "correctAnswer" to "A", "B", "C", or "D".
+- For "fill_blank", "short", and "essay": set "options": {"A": "", "B": "", "C": "", "D": ""}, put the exact expected answer / model answer points in "correctAnswer", and put the marking rubric / explanation in "explanation".`;
+
+  const prompt = `You are ParikshaPro RankMaker AI, an expert exam paper setter for Indian tuition centers and coaching academies.
 
 ${batchNote}
 
@@ -193,6 +313,8 @@ ${languageGuide}
 
 Exam Preset & Rules (${preset.categoryLabel} — ${preset.name}):
 ${preset.aiPromptGuide}
+
+${formatRulesGuide}
 
 Extract concepts accurately from the provided study material (image/PDF/syllabus notes). If the material is brief, expand thoughtfully using authentic curriculum knowledge matching ${preset.name}.
 
@@ -203,8 +325,8 @@ Return STRICT JSON ONLY as an array of objects with this exact structure:
     "options": { "A": "...", "B": "...", "C": "...", "D": "..." },
     "correctAnswer": "...",
     "explanation": "...",
-    "questionType": "${preset.questionMode === "mixed" ? "mcq | short | essay" : "mcq"}",
-    "marks": ${preset.positiveMark}
+    "questionType": "${allowedFormats.join(" | ")}",
+    "marks": ${getDefaultMarkForType(allowedFormats[0], preset, marksPerType)}
   }
 ]
 
@@ -231,6 +353,8 @@ ${text ? text : "(See attached study notes image/PDF)"}`;
   return sanitizeQuestions(
     rawItems,
     preset,
+    allowedFormats,
+    marksPerType,
     `ai-${Date.now()}-b${batchIndex + 1}`
   );
 }
@@ -248,6 +372,7 @@ export async function POST(request: NextRequest) {
       payload.courseId = resolveCourseId(formData.get("courseId"), rawPattern);
       payload.pattern = String(rawPattern || "");
       payload.instituteId = String(formData.get("instituteId") || "").trim();
+      payload.email = String(formData.get("email") || "").trim();
       const rawSub = formData.get("subscription");
       if (typeof rawSub === "string" && rawSub.trim()) {
         try {
@@ -257,6 +382,18 @@ export async function POST(request: NextRequest) {
         }
       }
       payload.count = normalizeCount(formData.get("count"));
+      const rawFormats = formData.get("formats");
+      if (rawFormats) {
+        payload.formats = normalizeFormats(rawFormats);
+      }
+      const rawMarksPerType = formData.get("marksPerType");
+      if (rawMarksPerType) {
+        payload.marksPerType = normalizeMarksPerType(rawMarksPerType);
+      }
+      const rawTotalMarks = Number(formData.get("totalMarks"));
+      if (!Number.isNaN(rawTotalMarks) && rawTotalMarks > 0) {
+        payload.totalMarks = rawTotalMarks;
+      }
 
       const file = formData.get("file");
       if (file instanceof File && file.size > 0) {
@@ -274,11 +411,20 @@ export async function POST(request: NextRequest) {
         pattern: typeof json.pattern === "string" ? json.pattern : "",
         instituteId:
           typeof json.instituteId === "string" ? json.instituteId.trim() : "",
+        email: typeof json.email === "string" ? json.email.trim() : "",
         subscription:
           json.subscription && typeof json.subscription === "object"
             ? json.subscription
             : undefined,
         count: normalizeCount(json.count),
+        formats: json.formats ? normalizeFormats(json.formats) : undefined,
+        marksPerType: json.marksPerType
+          ? normalizeMarksPerType(json.marksPerType)
+          : undefined,
+        totalMarks:
+          typeof json.totalMarks === "number" && json.totalMarks > 0
+            ? json.totalMarks
+            : undefined,
         fileBase64:
           typeof json.fileBase64 === "string" ? json.fileBase64 : undefined,
         fileMimeType:
@@ -295,22 +441,29 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  // Subscription Gate Check (authoritative Firestore check if configured, else payload subscription)
+  // Trial & Subscription Gate Check (authoritative Firestore check if configured, else payload subscription)
   let subscriptionToCheck = payload.subscription;
+  let resolvedEmail = payload.email;
   if (payload.instituteId) {
     const cloudInst = await fetchInstituteFromFirestore(payload.instituteId);
     if (cloudInst?.subscription) {
       subscriptionToCheck = cloudInst.subscription;
+      resolvedEmail = cloudInst.email || resolvedEmail;
     }
   }
   if (subscriptionToCheck) {
-    const gate = isSubscriptionActive(subscriptionToCheck);
-    if (!gate.active) {
+    const gate = evaluateTrialSubscription(
+      subscriptionToCheck,
+      new Date(),
+      resolvedEmail
+    );
+    if (gate.isLocked) {
       return NextResponse.json(
         {
-          error:
+          error: "TRIAL_EXPIRED",
+          message:
             gate.reason ||
-            "Institute subscription is inactive or expired. Paper generation is blocked.",
+            "Your 3-day free trial or paper limit has expired. Please upgrade to continue.",
           subscriptionBlocked: true,
         },
         { status: 403 }
@@ -322,6 +475,12 @@ export async function POST(request: NextRequest) {
   const preset = getExamPresetById(payload.courseId);
   const pattern = preset.categoryLabel;
   const count = payload.count || 5;
+  const allowedFormats =
+    payload.formats && payload.formats.length > 0
+      ? payload.formats
+      : preset.defaultFormats;
+  const marksPerType = payload.marksPerType || {};
+  const totalMarks = payload.totalMarks;
   const text = (payload.text || "").trim();
 
   if (!text && !payload.fileBase64) {
@@ -343,6 +502,9 @@ export async function POST(request: NextRequest) {
       courseId: preset.id,
       count,
       topicText: text || payload.fileName,
+      formats: allowedFormats,
+      marksPerType,
+      totalMarks,
     });
     return NextResponse.json({
       questions: fallbackQuestions,
@@ -377,6 +539,9 @@ export async function POST(request: NextRequest) {
           text,
           language,
           preset,
+          allowedFormats,
+          marksPerType,
+          totalMarks,
           batchCount,
           batchIndex: idx,
           totalBatches: batchSizes.length,
@@ -413,6 +578,9 @@ export async function POST(request: NextRequest) {
       courseId: preset.id,
       count,
       topicText: text || payload.fileName,
+      formats: allowedFormats,
+      marksPerType,
+      totalMarks,
     });
 
     return NextResponse.json({

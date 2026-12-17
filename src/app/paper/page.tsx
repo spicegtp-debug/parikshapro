@@ -19,6 +19,7 @@ import {
   RotateCcw,
   Rows3,
   Save,
+  ScanLine,
   Share2,
   Trash2,
   X,
@@ -45,6 +46,7 @@ import {
   ExamPaper,
   InstituteBranding,
   QuestionItem,
+  QuestionType,
 } from "@/types/pariksha";
 
 export default function PaperPage() {
@@ -229,7 +231,7 @@ export default function PaperPage() {
                 }`}
               >
                 <Eye className="h-3.5 w-3.5" />
-                Student Paper
+                Student Copy
               </button>
               <button
                 type="button"
@@ -241,7 +243,7 @@ export default function PaperPage() {
                 }`}
               >
                 <FileKey2 className="h-3.5 w-3.5" />
-                Answer Key
+                Teacher Copy
               </button>
               <button
                 type="button"
@@ -483,8 +485,70 @@ export default function PaperPage() {
 
       {/* Main A4 Sheet Container */}
       <div className="mx-auto w-full max-w-[230mm] px-3 py-6 sm:px-6 print:max-w-none print:p-0">
+        {/* Print Mode Toggle Bar right above A4 preview */}
+        {mode !== "omr" && (
+          <div className="no-print mx-auto mb-4 flex max-w-[210mm] flex-wrap items-center justify-between gap-3 rounded-lg border border-[#E2E8F0] bg-white px-4 py-2.5">
+            <div className="flex items-center gap-2 text-xs">
+              <Printer className="h-4 w-4 text-slate-500" />
+              <span className="font-semibold text-[#0F172A]">
+                A4 Print Mode:
+              </span>
+            </div>
+            <div className="inline-flex flex-wrap rounded-md border border-[#E2E8F0] bg-[#F8FAFC] p-0.5">
+              <button
+                type="button"
+                onClick={() => setMode("student")}
+                className={`rounded px-3 py-1.5 text-xs font-semibold transition ${
+                  mode === "student"
+                    ? "bg-[#0F172A] text-white"
+                    : "text-slate-600 hover:text-[#0F172A]"
+                }`}
+              >
+                Student Copy (Questions Only)
+              </button>
+              <button
+                type="button"
+                onClick={() => setMode("teacher")}
+                className={`rounded px-3 py-1.5 text-xs font-semibold transition ${
+                  mode === "teacher"
+                    ? "bg-[#0F172A] text-white"
+                    : "text-slate-600 hover:text-[#0F172A]"
+                }`}
+              >
+                Teacher Copy (With Answer Key &amp; Marking Scheme)
+              </button>
+            </div>
+          </div>
+        )}
+
         {mode === "omr" ? (
-          <OmrSheet paper={paper} branding={branding} />
+          <div className="space-y-4">
+            <div className="no-print mx-auto flex max-w-[210mm] flex-wrap items-center justify-between gap-3 rounded-lg border border-[#E2E8F0] bg-white px-4 py-3">
+              <div className="flex items-center gap-3">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-[#4F46E5] text-white">
+                  <ScanLine className="h-4 w-4" />
+                </div>
+                <div>
+                  <p className="text-xs font-semibold text-[#0F172A]">
+                    Mobile OMR Answer Sheet Scanner
+                  </p>
+                  <p className="text-[11px] text-slate-500">
+                    Snap filled student OMR sheets after the exam to auto-grade
+                    bubbles and push scores to the Rank List.
+                  </p>
+                </div>
+              </div>
+              <Link
+                href={`/results/${encodeURIComponent(paper.id)}/scan`}
+                onClick={() => void syncPaperToFirestore(paper, branding)}
+                className="inline-flex items-center gap-1.5 rounded-md bg-[#0F172A] px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+              >
+                <ScanLine className="h-3.5 w-3.5 text-[#F59E0B]" />
+                Scan OMR Sheet
+              </Link>
+            </div>
+            <OmrSheet paper={paper} branding={branding} />
+          </div>
         ) : (
         <div className="a4-sheet mx-auto min-h-[297mm] w-full max-w-[210mm] rounded-lg border border-[#E2E8F0] bg-white p-6 sm:p-[13mm] print:border-0">
           {/* Institute White-Label Header */}
@@ -548,19 +612,22 @@ export default function PaperPage() {
             <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-md border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-[#0F172A] print:bg-transparent">
               <span>Duration: {branding.durationMinutes} Minutes</span>
               <span>
-                Max Marks: {branding.maxMarks || totalMarksCalculated}
+                Max Marks: {paper.maxMarks || totalMarksCalculated || branding.maxMarks}
               </span>
               <span>Questions: {paper.questions.length}</span>
               <span>
                 {(paper.negativeMark ?? (paper.pattern === "Kerala PSC" ? 0.33 : 0)) > 0
                   ? `Marking: +${paper.positiveMark ?? 1} / -${paper.negativeMark ?? 0.33}`
-                  : paper.pattern === "Kerala SCERT" || paper.pattern === "SCERT / School"
-                  ? "SCERT Evaluation"
+                  : paper.pattern === "Kerala SCERT" ||
+                    paper.pattern === "SCERT / School" ||
+                    paper.pattern === "School Tuition" ||
+                    paper.pattern === "CBSE / ICSE"
+                  ? "Board / Tuition Marking (No Neg)"
                   : `Marking: +${paper.positiveMark ?? 1} (No Neg)`}
               </span>
             </div>
 
-            {/* Candidate Info Line (Student Mode) */}
+            {/* Candidate Info Line (Student Mode) or Teacher Marking Scheme Header */}
             {mode === "student" ? (
               <div className="mt-2.5 grid grid-cols-2 gap-4 text-xs text-slate-700">
                 <div className="border-b border-dotted border-slate-400 pb-1">
@@ -571,9 +638,39 @@ export default function PaperPage() {
                 </div>
               </div>
             ) : (
-              <div className="mt-2.5 rounded-md border border-blue-200 bg-blue-50 px-3 py-1.5 text-center text-xs font-bold uppercase tracking-wider text-[#2563EB]">
-                Teacher&apos;s Master Copy — Answer Key &amp; Detailed
-                Explanations
+              <div className="mt-2.5 space-y-2">
+                <div className="rounded-md border border-blue-200 bg-blue-50 px-3 py-1.5 text-center text-xs font-bold uppercase tracking-wider text-[#2563EB]">
+                  Teacher Copy — With Answer Key &amp; Marking Scheme
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-slate-200 bg-slate-50 px-3 py-1.5 text-[11px] text-slate-700">
+                  <span className="font-semibold text-[#0F172A]">
+                    Marking Scheme:
+                  </span>
+                  <div className="flex flex-wrap gap-2.5">
+                    {(
+                      [
+                        { key: "mcq", label: "MCQ" },
+                        { key: "fill_blank", label: "Fill in Blanks" },
+                        { key: "short", label: "Short Answer" },
+                        { key: "essay", label: "Long / Essay" },
+                      ] as const
+                    ).map(({ key, label }) => {
+                      const items = paper.questions.filter(
+                        (q) => (q.questionType || "mcq") === key
+                      );
+                      if (items.length === 0) return null;
+                      const marksSum = items.reduce(
+                        (acc, q) => acc + (q.marks || 1),
+                        0
+                      );
+                      return (
+                        <span key={key} className="font-medium">
+                          {label}: {items.length} Q ({marksSum}m)
+                        </span>
+                      );
+                    })}
+                  </div>
+                </div>
               </div>
             )}
           </div>
@@ -601,18 +698,37 @@ export default function PaperPage() {
                         <span className="text-xs font-bold text-[#2563EB]">
                           Editing Question {idx + 1}
                         </span>
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <label className="text-[11px] font-semibold text-slate-600">
+                            Format:
+                            <select
+                              value={draftQuestion.questionType || "mcq"}
+                              onChange={(e) =>
+                                setDraftQuestion({
+                                  ...draftQuestion,
+                                  questionType: e.target.value as QuestionType,
+                                })
+                              }
+                              className="ml-1.5 rounded border border-slate-300 bg-white px-1.5 py-0.5 text-xs"
+                            >
+                              <option value="mcq">MCQ</option>
+                              <option value="fill_blank">Fill in the Blank</option>
+                              <option value="short">Short Answer</option>
+                              <option value="essay">Long / Essay</option>
+                            </select>
+                          </label>
                           <label className="text-[11px] font-semibold text-slate-600">
                             Marks:
                             <input
                               type="number"
-                              min={1}
-                              max={20}
+                              min={0.5}
+                              step={0.5}
+                              max={50}
                               value={draftQuestion.marks || 1}
                               onChange={(e) =>
                                 setDraftQuestion({
                                   ...draftQuestion,
-                                  marks: Math.max(1, Number(e.target.value) || 1),
+                                  marks: Math.max(0.5, Number(e.target.value) || 1),
                                 })
                               }
                               className="ml-1.5 w-14 rounded border border-slate-300 px-1.5 py-0.5 text-xs"
@@ -760,12 +876,16 @@ export default function PaperPage() {
                         <div className="flex-1 min-w-0">
                           <p className="font-malayalam whitespace-pre-line text-[13px] font-medium text-[#0F172A]">
                             {q.question}
-                            {(paper.pattern === "Kerala SCERT" ||
+                            {(mode === "teacher" ||
+                              paper.pattern === "Kerala SCERT" ||
                               paper.pattern === "SCERT / School" ||
-                              (q.marks && q.marks > 1)) && (
+                              paper.pattern === "School Tuition" ||
+                              paper.pattern === "CBSE / ICSE" ||
+                              qType !== "mcq" ||
+                              (q.marks !== undefined && q.marks !== 1)) && (
                               <span className="ml-2 text-[11px] font-semibold text-slate-500">
                                 ({q.marks || 1} mark
-                                {(q.marks || 1) > 1 ? "s" : ""})
+                                {(q.marks || 1) === 1 ? "" : "s"})
                               </span>
                             )}
                           </p>
@@ -800,6 +920,18 @@ export default function PaperPage() {
                                 );
                               })}
                             </div>
+                          ) : qType === "fill_blank" ? (
+                            mode === "student" ? (
+                              !q.question.includes("_") ? (
+                                <div className="mt-2 pt-0.5 text-xs text-slate-600">
+                                  Ans: __________________________________________
+                                </div>
+                              ) : null
+                            ) : (
+                              <div className="mt-2 rounded border border-emerald-300 bg-emerald-50/70 px-2.5 py-1.5 text-xs text-emerald-950 font-malayalam">
+                                <strong>Answer:</strong> {q.correctAnswer}
+                              </div>
+                            )
                           ) : mode === "student" ? (
                             <div className="mt-2 space-y-2.5 pt-1">
                               {Array.from({

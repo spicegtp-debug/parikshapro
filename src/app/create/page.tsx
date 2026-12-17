@@ -7,6 +7,7 @@ import {
   ArrowRight,
   BookOpen,
   Camera,
+  Check,
   CheckCircle2,
   FilePlus2,
   FileText,
@@ -30,7 +31,11 @@ import {
 import { syncPaperToFirestore } from "@/lib/firestore-service";
 import { DEFAULT_INSTITUTE } from "@/lib/sample-data";
 import { buildShareableQuizUrl, buildWhatsAppShareUrl } from "@/lib/share";
-import { isSubscriptionActive } from "@/lib/subscription";
+import {
+  getSubscriptionDisplayState,
+  isSubscriptionActive,
+} from "@/lib/subscription";
+import { getTrialStatus, markTrialPaperGenerated } from "@/lib/trial";
 import {
   getActiveInstitute,
   getBranding,
@@ -42,6 +47,7 @@ import {
   Institute,
   Paper,
   QuestionItem,
+  QuestionType,
 } from "@/types/schema";
 
 interface SpeechRecognitionResultLike {
@@ -84,6 +90,45 @@ function getSpeechLocaleForLanguage(lang: ExamLanguage): string {
 
 const QUESTION_COUNTS = [5, 10, 25, 50, 100] as const;
 
+const FORMAT_OPTIONS: Array<{
+  id: QuestionType;
+  label: string;
+  hint: string;
+  defaultMark: number;
+}> = [
+  {
+    id: "mcq",
+    label: "MCQ (Objective)",
+    hint: "4 options (A-D)",
+    defaultMark: 1,
+  },
+  {
+    id: "fill_blank",
+    label: "Fill in the Blanks",
+    hint: "Sentence + blank",
+    defaultMark: 1,
+  },
+  {
+    id: "short",
+    label: "Short Answer",
+    hint: "Default 2 marks",
+    defaultMark: 2,
+  },
+  {
+    id: "essay",
+    label: "Long Answer / Essay",
+    hint: "Default 5 marks",
+    defaultMark: 5,
+  },
+];
+
+function formatQuestionTypeLabel(qType?: QuestionType): string {
+  if (qType === "fill_blank") return "Fill in the Blank";
+  if (qType === "short") return "Short Answer";
+  if (qType === "essay") return "Long / Essay";
+  return "MCQ";
+}
+
 const SAMPLE_PROMPTS = [
   {
     label: "കേരള നവോത്ഥാനം (PSC)",
@@ -93,21 +138,35 @@ const SAMPLE_PROMPTS = [
     text: "കേരള നവോത്ഥാന നായകർ: ശ്രീനാരായണ ഗുരു (അരുവിപ്പുറം ശിവപ്രതിഷ്ഠ 1888, എസ്.എൻ.ഡി.പി യോഗം 1903), അയ്യങ്കാളി (വില്ലുവണ്ടി സമരം 1893, സാധുജന പരിപാലന സംഘം 1907, കല്ലുമാല സമരം 1915), ചട്ടമ്പി സ്വാമികൾ, വൈകുണ്ഠ സ്വാമികൾ, വാഗ്ഭടാനന്ദൻ, സഹോദരൻ അയ്യപ്പൻ.",
   },
   {
-    label: "SCERT Class 10 Science",
+    label: "SCERT SSLC Science",
     language: "Malayalam" as ExamLanguage,
-    categoryId: "scert-school" as ExamCategoryId,
+    categoryId: "school-tuition" as ExamCategoryId,
     courseId: "scert-sslc",
     text: "പ്രകാശസംശ്ലേഷണം (Photosynthesis - Light Reaction in Grana, Dark Reaction / Calvin Cycle in Stroma), ഹരിതഗൃഹ പ്രഭാവം (Greenhouse Effect), ഓമിന്റെ നിയമം (Ohm's Law V = IR), മനുഷ്യശരീരത്തിലെ അന്തഃസ്രാവി ഗ്രന്ഥികൾ (Pituitary, Thyroid).",
   },
   {
+    label: "CBSE Class 10 Science",
+    language: "English" as ExamLanguage,
+    categoryId: "cbse-icse" as ExamCategoryId,
+    courseId: "cbse-secondary",
+    text: "Chemical Reactions and Equations (Balanced equations, Oxidation & Reduction), Ohm's Law & Series/Parallel Resistors, Photosynthesis & Cellular Respiration in Mitochondria, Human Eye & Refraction through Prism.",
+  },
+  {
+    label: "NEET / JEE Physics & Chem",
+    language: "English" as ExamLanguage,
+    categoryId: "entrance" as ExamCategoryId,
+    courseId: "ent-neet",
+    text: "Uniformly accelerated motion (nth second displacement), Cis-trans geometrical isomerism in But-2-ene, Photosystem I & II in Thylakoid membrane, First Law of Thermodynamics.",
+  },
+  {
     label: "SSC / RRB Polity & Science",
     language: "English" as ExamLanguage,
-    categoryId: "central-govt" as ExamCategoryId,
+    categoryId: "national-exams" as ExamCategoryId,
     courseId: "cg-ssc",
     text: "Indian Constitution Amendments (42nd, 44th, 61st, 86th), RBI Monetary Policy tools (Repo, Reverse Repo, SDF, SLR), Speed-Distance-Time train problems, Common chemical compounds (Washing Soda, Baking Soda).",
   },
   {
-    label: "TNPSC Unit 8 & திருக்குறள் (Tamil)",
+    label: "TNPSC Unit 8 & திருக்குறள்",
     language: "Tamil" as ExamLanguage,
     categoryId: "tamil-nadu" as ExamCategoryId,
     courseId: "tn-tnpsc",
@@ -126,9 +185,54 @@ export default function CreatePage() {
   const [categoryId, setCategoryId] = useState<ExamCategoryId>("kerala-psc");
   const [courseId, setCourseId] = useState<string>("psc-ldc");
   const [count, setCount] = useState<number>(5);
+  const [selectedFormats, setSelectedFormats] = useState<QuestionType[]>([
+    "mcq",
+  ]);
+  const [marksPerType, setMarksPerType] = useState<Record<QuestionType, number>>({
+    mcq: 1,
+    fill_blank: 1,
+    short: 2,
+    essay: 5,
+  });
+  const [customTotalMarks, setCustomTotalMarks] = useState<string>("");
 
   const activeCategory = getCategoryById(categoryId);
   const activePreset = getExamPresetById(courseId);
+
+  const applyPresetSelection = (nextCourseId: string) => {
+    const preset = getExamPresetById(nextCourseId);
+    setCourseId(preset.id);
+    setSelectedFormats(preset.defaultFormats);
+    setMarksPerType((prev) => ({
+      ...prev,
+      mcq: preset.positiveMark || 1,
+    }));
+    setCustomTotalMarks("");
+  };
+
+  const toggleFormat = (fmt: QuestionType) => {
+    setSelectedFormats((prev) => {
+      if (prev.includes(fmt)) {
+        if (prev.length === 1) return prev; // Keep at least one format active
+        return prev.filter((item) => item !== fmt);
+      }
+      return [...prev, fmt];
+    });
+  };
+
+  const estimatedTotalMarks = Number(
+    Array.from({ length: count }, (_, idx) => {
+      const fmt = selectedFormats[idx % selectedFormats.length] || "mcq";
+      return marksPerType[fmt] || 1;
+    })
+      .reduce((acc, m) => acc + m, 0)
+      .toFixed(2)
+  );
+  const parsedCustomTotal = Number(customTotalMarks);
+  const effectiveTotalMarks =
+    customTotalMarks.trim() && !Number.isNaN(parsedCustomTotal) && parsedCustomTotal > 0
+      ? parsedCustomTotal
+      : estimatedTotalMarks;
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -161,10 +265,12 @@ export default function CreatePage() {
     const raf = requestAnimationFrame(sync);
     window.addEventListener("parikshapro-institutes-updated", sync);
     window.addEventListener("parikshapro-branding-updated", sync);
+    window.addEventListener("parikshapro-trial-updated", sync);
     return () => {
       cancelAnimationFrame(raf);
       window.removeEventListener("parikshapro-institutes-updated", sync);
       window.removeEventListener("parikshapro-branding-updated", sync);
+      window.removeEventListener("parikshapro-trial-updated", sync);
     };
   }, []);
 
@@ -209,6 +315,11 @@ export default function CreatePage() {
   }, [language]);
 
   const subCheck = isSubscriptionActive(activeInstitute.subscription, nowDate);
+  const subState = getSubscriptionDisplayState(
+    activeInstitute.subscription,
+    nowDate
+  );
+  const trialStatus = getTrialStatus(activeInstitute, nowDate);
 
   const handleFilePick = (file: File | undefined | null) => {
     setError("");
@@ -386,11 +497,25 @@ export default function CreatePage() {
       formData.append("pattern", activePreset.categoryLabel);
       formData.append("courseId", activePreset.id);
       formData.append("instituteId", activeInstitute.id || getOrCreateInstituteId());
+      formData.append("email", activeInstitute.email || "");
       formData.append(
         "subscription",
-        JSON.stringify(activeInstitute.subscription)
+        JSON.stringify({
+          ...activeInstitute.subscription,
+          trialStartedAt: trialStatus.trialStartedAt,
+          trialPapersUsed: trialStatus.papersUsed,
+        })
       );
       formData.append("count", String(count));
+      formData.append("formats", JSON.stringify(selectedFormats));
+      formData.append("marksPerType", JSON.stringify(marksPerType));
+      if (
+        customTotalMarks.trim() &&
+        !Number.isNaN(parsedCustomTotal) &&
+        parsedCustomTotal > 0
+      ) {
+        formData.append("totalMarks", String(parsedCustomTotal));
+      }
       formData.append("text", rawText.trim());
       if (inputMode === "upload" && selectedFile) {
         formData.append("file", selectedFile);
@@ -403,10 +528,13 @@ export default function CreatePage() {
 
       const data = await res.json();
       if (!res.ok) {
-        throw new Error(data.error || "Failed to generate questions.");
+        throw new Error(data.message || data.error || "Failed to generate questions.");
       }
 
       const questions = data.questions as QuestionItem[];
+      const computedMaxMarks = Number(
+        questions.reduce((sum, q) => sum + (q.marks || 1), 0).toFixed(2)
+      );
       const autoTitle =
         paperTitle.trim() ||
         `${activePreset.name} — ${language} (${questions.length} Qs)`;
@@ -415,16 +543,18 @@ export default function CreatePage() {
         id: `paper-${Date.now()}`,
         instituteId: activeInstitute.id || getOrCreateInstituteId(),
         title: autoTitle,
+        maxMarks: computedMaxMarks,
         language,
         pattern: activePreset.categoryLabel,
         courseId: activePreset.id,
         courseName: activePreset.name,
+        questionFormats: selectedFormats,
         isPublished: true,
         markingScheme: {
-          positiveMark: activePreset.positiveMark,
+          positiveMark: marksPerType.mcq || activePreset.positiveMark,
           negativeMark: activePreset.negativeMark,
         },
-        positiveMark: activePreset.positiveMark,
+        positiveMark: marksPerType.mcq || activePreset.positiveMark,
         negativeMark: activePreset.negativeMark,
         createdAt: new Date().toISOString(),
         sourceSummary:
@@ -435,6 +565,7 @@ export default function CreatePage() {
       };
 
       saveActivePaper(newPaper);
+      markTrialPaperGenerated(activeInstitute);
       void syncPaperToFirestore(newPaper, getBranding());
       setGeneratedPaper(newPaper);
       if (data.usedFallback && data.fallbackReason) {
@@ -472,23 +603,41 @@ export default function CreatePage() {
           </Link>
         </div>
 
-        {/* Subscription Gate Banner */}
-        {!subCheck.active && (
+        {/* Contextual Subscription Grace / Expired Banner */}
+        {trialStatus.isLocked || !subCheck.active ? (
           <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-800">
             <div className="flex items-center gap-2">
               <AlertCircle className="h-4 w-4 shrink-0" />
               <span>
-                <strong>Paper Generation Locked:</strong> {subCheck.reason}
+                <strong>Trial / Subscription Ended:</strong>{" "}
+                {trialStatus.reason || subCheck.reason}
               </span>
             </div>
             <Link
-              href="/admin"
+              href="/settings?tab=billing"
               className="rounded-md bg-[#0F172A] px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800"
             >
-              Manage Subscription in Admin →
+              Renew Subscription →
             </Link>
           </div>
-        )}
+        ) : trialStatus.state === "trial" ? (
+          <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
+            <div className="flex items-center gap-2">
+              <AlertCircle className="h-4 w-4 shrink-0 text-amber-700" />
+              <span>
+                <strong>Free Trial:</strong> {trialStatus.hoursLeft} hrs left •{" "}
+                {trialStatus.papersUsed} / {trialStatus.papersLimit} papers
+                used (ends {subState.validUntilLabel}).
+              </span>
+            </div>
+            <Link
+              href="/settings?tab=billing"
+              className="rounded-md bg-[#0F172A] px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800"
+            >
+              Upgrade to Pro Plan →
+            </Link>
+          </div>
+        ) : null}
 
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
           {/* Builder Form */}
@@ -649,7 +798,7 @@ export default function CreatePage() {
                         setRawText(sample.text);
                         setLanguage(sample.language);
                         setCategoryId(sample.categoryId);
-                        setCourseId(sample.courseId);
+                        applyPresetSelection(sample.courseId);
                       }}
                       className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-700 transition hover:border-[#2563EB] hover:bg-blue-50 hover:text-[#2563EB]"
                     >
@@ -767,7 +916,7 @@ export default function CreatePage() {
               </label>
 
               {/* Category Tabs */}
-              <div className="grid grid-cols-2 gap-1.5 mb-3">
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 mb-3">
                 {EXAM_CATEGORIES.map((cat) => {
                   const selected = cat.id === categoryId;
                   return (
@@ -776,7 +925,7 @@ export default function CreatePage() {
                       type="button"
                       onClick={() => {
                         setCategoryId(cat.id);
-                        setCourseId(cat.courses[0].id);
+                        applyPresetSelection(cat.courses[0].id);
                       }}
                       className={`rounded-xl border px-3 py-2 text-left transition ${
                         selected
@@ -788,7 +937,7 @@ export default function CreatePage() {
                         {cat.label}
                       </p>
                       <p
-                        className={`text-[10px] mt-0.5 ${
+                        className={`text-[10px] mt-0.5 leading-tight ${
                           selected ? "text-[#F59E0B]" : "text-slate-500"
                         }`}
                       >
@@ -807,7 +956,7 @@ export default function CreatePage() {
                     <button
                       key={course.id}
                       type="button"
-                      onClick={() => setCourseId(course.id)}
+                      onClick={() => applyPresetSelection(course.id)}
                       className={`rounded-xl border p-3 text-left transition ${
                         isCourseActive
                           ? "border-[#2563EB] bg-blue-50/70 ring-1 ring-[#2563EB]"
@@ -837,10 +986,127 @@ export default function CreatePage() {
               </div>
             </div>
 
+            {/* Question Format & Marks Selection */}
+            <div className="space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500">
+                  4. Question Format &amp; Marks
+                </label>
+                <span className="text-[11px] font-medium text-slate-500">
+                  Select 1 or mix formats
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {FORMAT_OPTIONS.map((fmt) => {
+                  const checked = selectedFormats.includes(fmt.id);
+                  return (
+                    <div
+                      key={fmt.id}
+                      className={`rounded-lg border p-2.5 transition ${
+                        checked
+                          ? "border-[#0F172A] bg-[#F8FAFC]"
+                          : "border-[#E2E8F0] bg-white"
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => toggleFormat(fmt.id)}
+                          className="flex items-start gap-2 text-left flex-1 min-w-0"
+                        >
+                          <span
+                            className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
+                              checked
+                                ? "border-[#0F172A] bg-[#0F172A] text-white"
+                                : "border-slate-300 bg-white"
+                            }`}
+                          >
+                            {checked && <Check className="h-3 w-3 stroke-[2.5]" />}
+                          </span>
+                          <span className="min-w-0">
+                            <span className="block text-xs font-semibold text-[#0F172A] leading-tight">
+                              {fmt.label}
+                            </span>
+                            <span className="block text-[10px] text-slate-500 mt-0.5">
+                              {fmt.hint}
+                            </span>
+                          </span>
+                        </button>
+                      </div>
+
+                      {checked && (
+                        <div className="mt-2 flex items-center justify-between gap-2 border-t border-[#E2E8F0] pt-2">
+                          <span className="text-[10px] font-medium text-slate-600">
+                            Mark / Question
+                          </span>
+                          <input
+                            type="number"
+                            min={0.5}
+                            max={50}
+                            step={0.5}
+                            value={marksPerType[fmt.id]}
+                            onChange={(e) => {
+                              const nextVal = Math.max(
+                                0.5,
+                                Number(e.target.value) || fmt.defaultMark
+                              );
+                              setMarksPerType((prev) => ({
+                                ...prev,
+                                [fmt.id]: nextVal,
+                              }));
+                            }}
+                            aria-label={`Marks per ${fmt.label} question`}
+                            className="w-16 rounded border border-[#E2E8F0] bg-white px-2 py-0.5 text-right text-xs font-semibold text-[#0F172A] focus:border-[#2563EB] focus:outline-none"
+                          />
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Total Marks Customizable Input */}
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 py-2.5">
+                <div>
+                  <label
+                    htmlFor="custom-total-marks"
+                    className="block text-xs font-semibold text-[#0F172A]"
+                  >
+                    Total Marks
+                  </label>
+                  <span className="text-[10px] text-slate-500">
+                    Auto-sum: {estimatedTotalMarks} marks (or enter custom total)
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <input
+                    id="custom-total-marks"
+                    type="number"
+                    min={1}
+                    max={1000}
+                    value={customTotalMarks}
+                    placeholder={String(estimatedTotalMarks)}
+                    onChange={(e) => setCustomTotalMarks(e.target.value)}
+                    className="w-24 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-right text-xs font-bold text-[#0F172A] focus:border-[#2563EB] focus:outline-none"
+                  />
+                  {customTotalMarks.trim() && (
+                    <button
+                      type="button"
+                      onClick={() => setCustomTotalMarks("")}
+                      className="text-[11px] font-medium text-[#2563EB] hover:underline"
+                    >
+                      Auto
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+
             {/* Question Count */}
             <div>
               <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-2">
-                4. Question Count
+                5. Question Count ({effectiveTotalMarks} Total Marks)
               </label>
               <div className="grid grid-cols-5 gap-2">
                 {QUESTION_COUNTS.map((n) => (
@@ -869,7 +1135,7 @@ export default function CreatePage() {
 
             <button
               type="submit"
-              disabled={loading}
+              disabled={loading || trialStatus.isLocked || !subCheck.active}
               className="flex w-full items-center justify-center gap-2 rounded-md bg-[#0F172A] px-4 py-3 text-xs font-semibold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
             >
               {loading ? (
@@ -915,7 +1181,7 @@ export default function CreatePage() {
                       Preset Rules
                     </p>
                     <p className="mt-1 text-[11px] text-slate-500">
-                      Kerala PSC, SCERT, Central Govt &amp; TNPSC presets
+                      Kerala PSC, Tuition, CBSE/ICSE, Entrance &amp; National
                     </p>
                   </div>
                   <div className="rounded-md border border-[#E2E8F0] bg-[#F8FAFC] p-3">
@@ -944,7 +1210,13 @@ export default function CreatePage() {
                         </h2>
                         <p className="text-xs text-slate-500">
                           {generatedPaper.courseName || generatedPaper.pattern} •{" "}
-                          {generatedPaper.language}
+                          {generatedPaper.language} •{" "}
+                          {generatedPaper.maxMarks ||
+                            generatedPaper.questions.reduce(
+                              (s, q) => s + (q.marks || 1),
+                              0
+                            )}{" "}
+                          Marks
                         </p>
                       </div>
                     </div>
@@ -1002,7 +1274,7 @@ export default function CreatePage() {
                         </span>
                         <div className="flex items-center gap-2">
                           <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-semibold uppercase text-[#2563EB]">
-                            {q.questionType || "mcq"}
+                            {formatQuestionTypeLabel(q.questionType)}
                           </span>
                           <span className="text-[11px] font-semibold text-slate-500">
                             {q.marks || 1} Mark{(q.marks || 1) > 1 ? "s" : ""}

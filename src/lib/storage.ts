@@ -387,6 +387,39 @@ export function addLeaderboardEntry(
   return updated;
 }
 
+export function upsertLeaderboardEntry(
+  entry: Submission,
+  paperId?: string
+): { list: Submission[]; updatedExisting: boolean } {
+  const targetPaperId = paperId || entry.paperId;
+  const current = getLeaderboard(targetPaperId);
+  const norm = normalizeRegisterNumber(entry.registerNumber);
+  const existingIdx = current.findIndex(
+    (s) => norm && normalizeRegisterNumber(s.registerNumber) === norm
+  );
+  const filtered =
+    existingIdx >= 0
+      ? current.filter((_, idx) => idx !== existingIdx)
+      : current;
+  const updated = [entry, ...filtered]
+    .sort((a, b) => {
+      if (b.score !== a.score) return b.score - a.score;
+      return a.timeTakenSeconds - b.timeTakenSeconds;
+    })
+    .slice(0, 500);
+
+  if (isBrowser()) {
+    try {
+      const key = getLeaderboardStorageKey(targetPaperId);
+      window.localStorage.setItem(key, JSON.stringify(updated));
+      window.dispatchEvent(new CustomEvent("parikshapro-leaderboard-updated"));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+  return { list: updated, updatedExisting: existingIdx >= 0 };
+}
+
 export function resetLeaderboard(paperId?: string): Submission[] {
   const defaultList =
     !paperId || paperId === DEFAULT_SAMPLE_PAPER.id ? SAMPLE_LEADERBOARD : [];

@@ -10,10 +10,13 @@ import {
   Download,
   FileText,
   Loader2,
+  MessageCircle,
   Play,
+  ScanLine,
   Trophy,
 } from "lucide-react";
 import AppShell from "@/components/AppShell";
+import RankCardModal from "@/components/RankCardModal";
 import { downloadRankListCsv } from "@/lib/csv";
 import { toInstituteTitleCase } from "@/lib/format";
 import {
@@ -43,6 +46,10 @@ function ResultsContent() {
   const [submissions, setSubmissions] = useState<Submission[]>([]);
   const [syncSource, setSyncSource] = useState<"firestore" | "local">("local");
   const [copiedUrl, setCopiedUrl] = useState(false);
+  const [rankCardTarget, setRankCardTarget] = useState<{
+    entry: Submission;
+    rank: number;
+  } | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -186,6 +193,14 @@ function ResultsContent() {
             Open Mock Test
           </Link>
 
+          <Link
+            href={`/results/${encodeURIComponent(paper.id)}/scan`}
+            className="inline-flex items-center gap-1.5 rounded-md border border-[#2563EB]/30 bg-blue-50 px-3 py-2 text-xs font-semibold text-[#2563EB] hover:bg-blue-100/70"
+          >
+            <ScanLine className="h-3.5 w-3.5" />
+            Scan OMR Sheet
+          </Link>
+
           <button
             type="button"
             disabled={submissions.length === 0}
@@ -260,7 +275,8 @@ function ResultsContent() {
                   <th className="px-4 py-3">Score</th>
                   <th className="px-4 py-3">Correct / Wrong</th>
                   <th className="px-4 py-3">Time</th>
-                  <th className="px-5 py-3 text-right">Submitted Time</th>
+                  <th className="px-4 py-3">Submitted Time</th>
+                  <th className="px-5 py-3 text-right">Rank Card</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E2E8F0]">
@@ -290,8 +306,20 @@ function ResultsContent() {
                     <td className="px-4 py-3 font-mono text-slate-600">
                       {formatMmSs(entry.timeTakenSeconds)}
                     </td>
-                    <td className="px-5 py-3 text-right text-slate-500">
+                    <td className="px-4 py-3 text-slate-500">
                       {new Date(entry.submittedAt).toLocaleString()}
+                    </td>
+                    <td className="px-5 py-3 text-right">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setRankCardTarget({ entry, rank: idx + 1 })
+                        }
+                        className="inline-flex items-center gap-1.5 rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100"
+                      >
+                        <MessageCircle className="h-3.5 w-3.5" />
+                        Share Rank Card
+                      </button>
                     </td>
                   </tr>
                 ))}
@@ -300,6 +328,16 @@ function ResultsContent() {
           )}
         </div>
       </div>
+
+      <RankCardModal
+        open={rankCardTarget !== null}
+        onClose={() => setRankCardTarget(null)}
+        institute={institute}
+        paper={paper}
+        submission={rankCardTarget?.entry || null}
+        rank={rankCardTarget?.rank || 1}
+        totalCandidates={submissions.length}
+      />
     </div>
   );
 }

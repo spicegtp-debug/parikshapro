@@ -5,7 +5,10 @@ import {
   Building2,
   CalendarPlus,
   CheckCircle2,
+  Clock,
+  Lock,
   Plus,
+  RotateCcw,
   ShieldAlert,
   ShieldCheck,
   Users,
@@ -21,7 +24,7 @@ import {
   getOrCreateInstituteId,
   setActiveInstituteId,
 } from "@/lib/storage";
-import { isSubscriptionActive } from "@/lib/subscription";
+import { applyDemoTrialControl, getTrialStatus } from "@/lib/trial";
 import {
   Institute,
   SubscriptionPlan,
@@ -48,6 +51,7 @@ export default function AdminPage() {
   const [newPhone, setNewPhone] = useState("");
   const [newPlan, setNewPlan] = useState<SubscriptionPlan>("monthly");
   const [newMaxStudents, setNewMaxStudents] = useState<number>(300);
+  const [demoNotice, setDemoNotice] = useState<string>("");
 
   useEffect(() => {
     let active = true;
@@ -62,12 +66,15 @@ export default function AdminPage() {
 
     const syncLocal = () => {
       setActiveId(getOrCreateInstituteId());
+      setNowDate(new Date());
     };
     window.addEventListener("parikshapro-institutes-updated", syncLocal);
+    window.addEventListener("parikshapro-trial-updated", syncLocal);
     return () => {
       active = false;
       cancelAnimationFrame(raf);
       window.removeEventListener("parikshapro-institutes-updated", syncLocal);
+      window.removeEventListener("parikshapro-trial-updated", syncLocal);
     };
   }, []);
 
@@ -124,6 +131,26 @@ export default function AdminPage() {
       prev.map((item) => (item.id === inst.id ? updated : item))
     );
     await upsertInstitute(updated);
+  };
+
+  const handleDemoTrialAction = async (
+    action: "reset_trial" | "expire_time" | "max_papers" | "activate_annual",
+    label: string
+  ) => {
+    const target =
+      institutes.find((item) => item.id === activeInstituteId) || institutes[0];
+    if (!target) return;
+    const updated = await applyDemoTrialControl(target, action);
+    setInstitutes((prev) =>
+      prev.map((item) => (item.id === updated.id ? updated : item))
+    );
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event("parikshapro-trial-updated"));
+    }
+    setDemoNotice(
+      `Applied "${label}" to ${toInstituteTitleCase(updated.instituteName)}.`
+    );
+    setTimeout(() => setDemoNotice(""), 3500);
   };
 
   const handleSwitchWorkspace = (id: string) => {
@@ -197,6 +224,102 @@ export default function AdminPage() {
           </button>
         </div>
 
+        {/* Reset / Activate Trial (Demo Admin) Controls */}
+        {(() => {
+          const currentInst =
+            institutes.find((item) => item.id === activeInstituteId) ||
+            institutes[0];
+          if (!currentInst) return null;
+          const currentTrial = getTrialStatus(currentInst, nowDate);
+          return (
+            <div className="rounded-lg border border-[#E2E8F0] bg-white p-5 space-y-3">
+              <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-center">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <Clock className="h-4 w-4 text-[#2563EB]" />
+                    <h2 className="text-sm font-semibold text-[#0F172A]">
+                      Reset / Activate Trial (Demo Admin)
+                    </h2>
+                  </div>
+                  <p className="mt-0.5 text-xs text-slate-500">
+                    Active Workspace:{" "}
+                    <strong className="text-[#0F172A]">
+                      {toInstituteTitleCase(currentInst.instituteName)}
+                    </strong>{" "}
+                    • Status:{" "}
+                    <span className="font-semibold uppercase text-[#0F172A]">
+                      {currentTrial.isLocked ? "LOCKED" : currentTrial.state}
+                    </span>{" "}
+                    • {currentTrial.hoursLeft} hrs left •{" "}
+                    {currentTrial.papersUsed}/{currentTrial.papersLimit} papers
+                  </p>
+                </div>
+                {demoNotice && (
+                  <span className="inline-flex items-center gap-1 rounded border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-medium text-emerald-800">
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    {demoNotice}
+                  </span>
+                )}
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    void handleDemoTrialAction(
+                      "reset_trial",
+                      "Reset 3-Day Trial (0/5)"
+                    )
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-1.5 text-xs font-medium text-[#0F172A] hover:bg-slate-100"
+                >
+                  <RotateCcw className="h-3.5 w-3.5 text-[#2563EB]" />
+                  Reset 3-Day Trial (0/5 Papers)
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void handleDemoTrialAction(
+                      "max_papers",
+                      "Simulate 5/5 Paper Limit Lock"
+                    )
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-md border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-900 hover:bg-amber-100"
+                >
+                  <Lock className="h-3.5 w-3.5" />
+                  Lock: 5/5 Papers Used
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void handleDemoTrialAction(
+                      "expire_time",
+                      "Simulate 72h Trial Expired Lock"
+                    )
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-md border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-medium text-red-800 hover:bg-red-100"
+                >
+                  <ShieldAlert className="h-3.5 w-3.5" />
+                  Lock: 72h Trial Expired
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void handleDemoTrialAction(
+                      "activate_annual",
+                      "Activate Annual Pro Plan"
+                    )
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-md bg-[#0F172A] px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
+                >
+                  <ShieldCheck className="h-3.5 w-3.5 text-[#F59E0B]" />
+                  Activate Annual Pro (Unlock)
+                </button>
+              </div>
+            </div>
+          );
+        })()}
+
         {/* Add Institute Form */}
         {showAddForm && (
           <form
@@ -243,7 +366,7 @@ export default function AdminPage() {
                   }
                   className="w-full rounded-md border border-[#E2E8F0] bg-white px-3 py-2 text-xs text-[#0F172A] focus:border-[#0F172A] focus:outline-none"
                 >
-                  <option value="trial">Trial (14 Days)</option>
+                  <option value="trial">Trial (3 Days / 5 Papers)</option>
                   <option value="monthly">Monthly (30 Days)</option>
                   <option value="annual">Annual (365 Days)</option>
                 </select>
@@ -320,12 +443,12 @@ export default function AdminPage() {
               </thead>
               <tbody className="divide-y divide-[#E2E8F0]">
                 {institutes.map((inst) => {
-                  const gate = isSubscriptionActive(inst.subscription, nowDate);
+                  const trial = getTrialStatus(inst, nowDate);
                   const isWorkspaceActive = inst.id === activeInstituteId;
                   const effectiveStatus =
                     inst.subscription.status === "suspended"
                       ? "suspended"
-                      : gate.active
+                      : !trial.isLocked
                       ? "active"
                       : "expired";
 

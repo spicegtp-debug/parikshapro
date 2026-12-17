@@ -6,6 +6,7 @@ import {
   InstituteBranding,
   Paper,
   QuestionItem,
+  QuestionType,
   Submission,
 } from "@/types/schema";
 
@@ -15,6 +16,7 @@ export const DEFAULT_BRANDING: InstituteBranding = {
   instituteName: "Kannur PSC Academy",
   subtitle: "Bank Road, Kannur - 670001",
   phone: "+91 98470 12345",
+  email: "director@kannurpsc.in",
   examTitle: "Kerala PSC Special Mock Test",
   durationMinutes: 15,
   maxMarks: 5,
@@ -26,12 +28,14 @@ export const DEFAULT_INSTITUTE: Institute = {
   id: DEFAULT_INSTITUTE_ID,
   ...DEFAULT_BRANDING,
   subscription: {
-    plan: "annual",
+    plan: "trial",
     status: "active",
-    validUntil: "2027-12-31T23:59:59.000Z",
-    maxStudentsPerExam: 500,
+    validUntil: "2026-12-20T17:10:00.000Z",
+    maxStudentsPerExam: 250,
+    trialStartedAt: "2026-12-17T17:10:00.000Z",
+    trialPapersUsed: 1,
   },
-  createdAt: "2026-12-01T00:00:00.000Z",
+  createdAt: "2026-12-17T17:10:00.000Z",
 };
 
 export const DEFAULT_INSTITUTES_SEED: Institute[] = [
@@ -47,10 +51,10 @@ export const DEFAULT_INSTITUTES_SEED: Institute[] = [
     logoBase64: "",
     whiteLabelMode: true,
     subscription: {
-      plan: "trial",
+      plan: "annual",
       status: "active",
-      validUntil: "2027-01-31T23:59:59.000Z",
-      maxStudentsPerExam: 250,
+      validUntil: "2027-12-31T23:59:59.000Z",
+      maxStudentsPerExam: 500,
     },
     createdAt: "2026-12-10T00:00:00.000Z",
   },
@@ -657,32 +661,104 @@ const TAMIL_TNPSC_POOL: QuestionItem[] = [
   },
 ];
 
+const FILL_BLANK_POOL_ML: QuestionItem[] = [
+  {
+    id: "fb-ml-1",
+    questionType: "fill_blank",
+    marks: 1,
+    question:
+      "1888-ൽ അരുവിപ്പുറം ശിവപ്രതിഷ്ഠ നടത്തിയ നവോത്ഥാന നായകൻ ________ ആണ്.",
+    options: { A: "", B: "", C: "", D: "" },
+    correctAnswer: "ശ്രീനാരായണ ഗുരു",
+    explanation:
+      "Fill in the Blank (1 Mark): ശ്രീനാരായണ ഗുരു (1888-ലെ അരുവിപ്പുറം പ്രതിഷ്ഠ).",
+  },
+  {
+    id: "fb-ml-2",
+    questionType: "fill_blank",
+    marks: 1,
+    question:
+      "ഹരിതകണത്തിലെ ________ എന്ന ഭാഗത്തുവെച്ചാണ് പ്രകാശസംശ്ലേഷണത്തിന്റെ പ്രകാശഘട്ടം (Light Reaction) നടക്കുന്നത്.",
+    options: { A: "", B: "", C: "", D: "" },
+    correctAnswer: "ഗ്രാന (Grana)",
+    explanation:
+      "Fill in the Blank (1 Mark): പ്രകാശഘട്ടം ഗ്രാനയിലും അന്ധകാരഘട്ടം സ്ട്രോമയിലും നടക്കുന്നു.",
+  },
+];
+
+const FILL_BLANK_POOL_EN: QuestionItem[] = [
+  {
+    id: "fb-en-1",
+    questionType: "fill_blank",
+    marks: 1,
+    question:
+      "The SI unit of electrical resistance is ________, and it is represented by the symbol Ω.",
+    options: { A: "", B: "", C: "", D: "" },
+    correctAnswer: "Ohm",
+    explanation:
+      "Fill in the Blank (1 Mark): Resistance R = V / I is measured in Ohm (Ω).",
+  },
+  {
+    id: "fb-en-2",
+    questionType: "fill_blank",
+    marks: 1,
+    question:
+      "Article ________ of the Indian Constitution empowers the Supreme Court to issue writs for enforcing Fundamental Rights.",
+    options: { A: "", B: "", C: "", D: "" },
+    correctAnswer: "32",
+    explanation:
+      "Fill in the Blank (1 Mark): Article 32 guarantees Constitutional Remedies.",
+  },
+  {
+    id: "fb-en-3",
+    questionType: "fill_blank",
+    marks: 1,
+    question:
+      "The powerhouse of a eukaryotic cell responsible for ATP synthesis via cellular respiration is the ________.",
+    options: { A: "", B: "", C: "", D: "" },
+    correctAnswer: "Mitochondria",
+    explanation:
+      "Fill in the Blank (1 Mark): Mitochondria produce cellular energy in the form of ATP.",
+  },
+];
+
 export function buildFallbackQuestions({
   language,
   pattern,
   courseId,
   count,
   topicText,
+  formats,
+  marksPerType,
+  totalMarks,
 }: {
   language: ExamLanguage;
   pattern: ExamPattern;
   courseId?: string;
   count: number;
   topicText?: string;
+  formats?: QuestionType[];
+  marksPerType?: Partial<Record<QuestionType, number>>;
+  totalMarks?: number;
 }): QuestionItem[] {
   const preset = getExamPresetById(courseId);
   let basePool: QuestionItem[];
 
-  if (preset.id === "scert-keam") {
+  if (preset.id === "scert-keam" || preset.categoryId === "entrance") {
     basePool = KEAM_POOL;
-  } else if (preset.categoryId === "central-govt") {
+  } else if (
+    preset.categoryId === "national-exams" ||
+    pattern === "Central Govt"
+  ) {
     basePool = CENTRAL_GOVT_POOL;
   } else if (language === "Tamil" || preset.categoryId === "tamil-nadu") {
     basePool = TAMIL_TNPSC_POOL;
   } else if (
     preset.questionMode === "mixed" ||
     pattern === "Kerala SCERT" ||
-    pattern === "SCERT / School"
+    pattern === "SCERT / School" ||
+    pattern === "School Tuition" ||
+    pattern === "CBSE / ICSE"
   ) {
     basePool = language === "English" ? SCERT_POOL_EN : SCERT_POOL_ML;
   } else {
@@ -691,6 +767,33 @@ export function buildFallbackQuestions({
     else basePool = SAMPLE_PSC_MALAYALAM_QUESTIONS;
   }
 
+  const activeFormats: QuestionType[] =
+    formats && formats.length > 0 ? formats : preset.defaultFormats;
+
+  const isRegionalMl = language === "Malayalam" || language === "Bilingual";
+  const fbPool = isRegionalMl ? FILL_BLANK_POOL_ML : FILL_BLANK_POOL_EN;
+  const scertTypedPool = isRegionalMl ? SCERT_POOL_ML : SCERT_POOL_EN;
+
+  const poolByType: Record<QuestionType, QuestionItem[]> = {
+    mcq: basePool.filter((q) => (q.questionType || "mcq") === "mcq"),
+    fill_blank: fbPool,
+    short: scertTypedPool.filter((q) => q.questionType === "short"),
+    essay: scertTypedPool.filter((q) => q.questionType === "essay"),
+  };
+
+  if (poolByType.mcq.length === 0) {
+    poolByType.mcq = ENGLISH_PSC_POOL;
+  }
+
+  const defaultMark = (t: QuestionType): number => {
+    const custom = marksPerType?.[t];
+    if (typeof custom === "number" && custom > 0) return custom;
+    if (t === "essay") return 5;
+    if (t === "short") return 2;
+    if (t === "fill_blank") return 1;
+    return preset.positiveMark || 1;
+  };
+
   const trimmedTopic = topicText?.trim();
   const topicSnippet = trimmedTopic
     ? trimmedTopic.split(/\s+/).slice(0, 6).join(" ")
@@ -698,23 +801,46 @@ export function buildFallbackQuestions({
 
   const result: QuestionItem[] = [];
   for (let i = 0; i < count; i++) {
-    const template = basePool[i % basePool.length];
-    const cycle = Math.floor(i / basePool.length);
+    const qType = activeFormats[i % activeFormats.length];
+    const typePool = poolByType[qType] || poolByType.mcq;
+    const typeCycle = Math.floor(i / activeFormats.length);
+    const template = typePool[typeCycle % typePool.length];
+    const fullCycle = Math.floor(typeCycle / typePool.length);
+
     const questionText =
-      cycle > 0 && topicSnippet
-        ? `[${topicSnippet} — Set ${cycle + 1}] ${template.question}`
+      fullCycle > 0 && topicSnippet
+        ? `[${topicSnippet} — Set ${fullCycle + 1}] ${template.question}`
         : template.question;
 
     result.push({
       ...template,
       id: `gen-${Date.now()}-${i + 1}`,
-      marks:
-        (template.questionType || "mcq") === "mcq"
-          ? preset.positiveMark
-          : template.marks,
+      questionType: qType,
+      marks: defaultMark(qType),
       question: questionText,
       options: { ...template.options },
     });
   }
+
+  // If the teacher requested a specific target totalMarks on single-format or adjusted mix,
+  // normalize per-question marks smoothly when all questions share one format, or top up the last item.
+  if (typeof totalMarks === "number" && totalMarks > 0 && result.length > 0) {
+    const currentSum = result.reduce((s, q) => s + (q.marks || 1), 0);
+    if (Math.abs(currentSum - totalMarks) >= 0.01) {
+      if (activeFormats.length === 1) {
+        const evenMark = Number((totalMarks / result.length).toFixed(2));
+        for (const item of result) {
+          item.marks = evenMark;
+        }
+      } else {
+        const diff = Number((totalMarks - currentSum).toFixed(2));
+        const last = result[result.length - 1];
+        if ((last.marks || 1) + diff >= 1) {
+          last.marks = Number(((last.marks || 1) + diff).toFixed(2));
+        }
+      }
+    }
+  }
+
   return result;
 }

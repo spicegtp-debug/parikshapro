@@ -25,6 +25,7 @@ import {
   hasDuplicateRegisterNumberLocal,
   normalizeRegisterNumber,
   upsertInstituteLocal,
+  upsertLeaderboardEntry,
 } from "@/lib/storage";
 import {
   Institute,
@@ -419,6 +420,57 @@ export async function submitQuizToFirestore(
 
   addLeaderboardEntry({ ...submission, id: docId }, paperId);
   return { savedToCloud: false, submissionId: docId };
+}
+
+/**
+ * Teacher-facing OMR / manual score saver that appends or updates by Register Number.
+ */
+export async function upsertSubmissionForPaper(
+  paperId: string,
+  submission: Submission
+): Promise<{
+  savedToCloud: boolean;
+  updatedExisting: boolean;
+  submissionId: string;
+}> {
+  const norm = normalizeRegisterNumber(submission.registerNumber);
+  const docId = norm ? `reg_${norm}` : submission.id;
+  const entry: Submission = { ...submission, id: docId };
+
+  const { updatedExisting } = upsertLeaderboardEntry(entry, paperId);
+
+  const db = getFirestoreDb();
+  if (db) {
+    try {
+      await setDoc(
+        doc(db, "papers", paperId, "submissions", docId),
+        {
+          paperId,
+          instituteId: entry.instituteId || "",
+          registerNumber: entry.registerNumber.trim().toUpperCase(),
+          registerNumberNormalized: norm,
+          name: entry.name,
+          phone: entry.phone,
+          maskedPhone: entry.maskedPhone || maskPhoneNumber(entry.phone),
+          score: entry.score,
+          maxScore: entry.maxScore,
+          correctCount: entry.correctCount,
+          wrongCount: entry.wrongCount,
+          skippedCount: entry.skippedCount,
+          timeTakenSeconds: entry.timeTakenSeconds,
+          pattern: entry.pattern || "",
+          submittedAt: entry.submittedAt,
+          timestamp: serverTimestamp(),
+        },
+        { merge: true }
+      );
+      return { savedToCloud: true, updatedExisting, submissionId: docId };
+    } catch {
+      return { savedToCloud: false, updatedExisting, submissionId: docId };
+    }
+  }
+
+  return { savedToCloud: false, updatedExisting, submissionId: docId };
 }
 
 export function subscribeToPaperSubmissions(

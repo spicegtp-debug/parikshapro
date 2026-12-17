@@ -2,13 +2,17 @@ export type ExamLanguage = "Malayalam" | "English" | "Tamil" | "Bilingual";
 
 export type ExamPattern =
   | "Kerala PSC"
+  | "School Tuition"
+  | "CBSE / ICSE"
+  | "Entrance"
+  | "National Exams"
   | "Kerala SCERT"
   | "SCERT / School"
   | "Central Govt"
   | "Tamil Nadu"
   | string;
 
-export type QuestionType = "mcq" | "short" | "essay";
+export type QuestionType = "mcq" | "fill_blank" | "short" | "essay";
 
 export type OptionKey = "A" | "B" | "C" | "D";
 
@@ -37,12 +41,16 @@ export interface InstituteSubscription {
   status: SubscriptionStatus;
   validUntil: string; // ISO timestamp
   maxStudentsPerExam: number;
+  trialStartedAt?: string;
+  trialPapersUsed?: number;
+  deviceFingerprint?: string;
 }
 
 export interface InstituteBranding {
   instituteName: string;
   subtitle: string;
   phone: string;
+  email?: string;
   examTitle: string;
   durationMinutes: number;
   maxMarks: number;
@@ -73,6 +81,7 @@ export interface Paper {
   pattern: ExamPattern;
   courseId?: string;
   courseName?: string;
+  questionFormats?: QuestionType[];
   isPublished: boolean;
   markingScheme: MarkingScheme;
   positiveMark?: number;
