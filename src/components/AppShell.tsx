@@ -1,0 +1,294 @@
+"use client";
+
+import React, { Suspense, useEffect, useState } from "react";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import {
+  Building2,
+  ClipboardCheck,
+  FilePlus2,
+  FileText,
+  LayoutGrid,
+  Menu,
+  Plus,
+  ShieldCheck,
+  X,
+} from "lucide-react";
+import BrandingModal from "@/components/BrandingModal";
+import Footer from "@/components/Footer";
+import { toInstituteTitleCase } from "@/lib/format";
+import { DEFAULT_BRANDING } from "@/lib/sample-data";
+import { getBranding } from "@/lib/storage";
+import { UI_STRINGS, useUiLocale } from "@/lib/ui-i18n";
+import { InstituteBranding } from "@/types/pariksha";
+
+interface AppShellProps {
+  children: React.ReactNode;
+  pageTitle?: string;
+}
+
+interface NavItem {
+  href: string;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+}
+
+function SidebarNavLinks({
+  navItems,
+  onNavigate,
+}: {
+  navItems: NavItem[];
+  onNavigate: () => void;
+}) {
+  const pathname = usePathname();
+  return (
+    <>
+      {navItems.map((item) => {
+        const Icon = item.icon;
+        const active = pathname === item.href;
+        return (
+          <Link
+            key={item.href}
+            href={item.href}
+            onClick={onNavigate}
+            className={`flex items-center gap-2.5 rounded-md px-3 py-2 text-[13px] font-medium transition-colors ${
+              active
+                ? "bg-[#0F172A] text-white"
+                : "text-slate-600 hover:bg-slate-100 hover:text-[#0F172A]"
+            }`}
+          >
+            <Icon className="h-4 w-4 shrink-0" />
+            <span>{item.label}</span>
+          </Link>
+        );
+      })}
+    </>
+  );
+}
+
+export default function AppShell({ children, pageTitle }: AppShellProps) {
+  const [branding, setBranding] = useState<InstituteBranding>(DEFAULT_BRANDING);
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const [brandModalOpen, setBrandModalOpen] = useState(false);
+  const [locale, setLocale] = useUiLocale();
+  const t = UI_STRINGS[locale].nav;
+
+  useEffect(() => {
+    const sync = () => setBranding(getBranding());
+    const raf = requestAnimationFrame(sync);
+    window.addEventListener("parikshapro-branding-updated", sync);
+    window.addEventListener("storage", sync);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener("parikshapro-branding-updated", sync);
+      window.removeEventListener("storage", sync);
+    };
+  }, []);
+
+  const navItems: NavItem[] = [
+    { href: "/", label: t.overview, icon: LayoutGrid },
+    { href: "/create", label: t.createPaper, icon: FilePlus2 },
+    { href: "/paper", label: t.questionPapers, icon: FileText },
+    { href: "/quiz", label: t.mockTests, icon: ClipboardCheck },
+    { href: "/settings", label: t.branding, icon: Building2 },
+    { href: "/admin", label: t.admin, icon: ShieldCheck },
+  ];
+
+  const resolvedTitle = pageTitle || t.overview;
+  const formattedInstitute = toInstituteTitleCase(branding.instituteName);
+
+  const sidebarBody = (
+    <div className="flex h-full flex-col bg-white">
+      {/* Top Brand Logo (blends cleanly onto #FFFFFF surface) */}
+      <div className="flex h-14 shrink-0 items-center justify-between border-b border-[#E2E8F0] px-4">
+        <Link
+          href="/"
+          onClick={() => setMobileOpen(false)}
+          className="flex items-center gap-2.5"
+        >
+          <div className="h-8 w-8 shrink-0 overflow-hidden bg-white">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src="/parikshapro-logo.jpg"
+              alt="ParikshaPro"
+              className="h-full w-full object-cover scale-[1.85] translate-y-[10%] mix-blend-multiply"
+            />
+          </div>
+          <span className="text-[15px] font-bold tracking-tight text-[#0F172A]">
+            ParikshaPro
+          </span>
+        </Link>
+        <button
+          type="button"
+          onClick={() => setMobileOpen(false)}
+          className="rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-[#0F172A] lg:hidden"
+          aria-label="Close navigation"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
+
+      {/* Navigation Links */}
+      <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-4">
+        <Suspense
+          fallback={
+            <div className="space-y-1">
+              {navItems.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    className="flex items-center gap-2.5 rounded-md px-3 py-2 text-[13px] font-medium text-slate-600"
+                  >
+                    <Icon className="h-4 w-4 shrink-0" />
+                    <span>{item.label}</span>
+                  </Link>
+                );
+              })}
+            </div>
+          }
+        >
+          <SidebarNavLinks
+            navItems={navItems}
+            onNavigate={() => setMobileOpen(false)}
+          />
+        </Suspense>
+      </nav>
+
+      {/* Bottom Active Institute White-Label Profile */}
+      <div className="border-t border-[#E2E8F0] bg-[#F8FAFC] p-3.5">
+        <div className="flex items-start gap-2.5">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-md border border-[#E2E8F0] bg-white">
+            {branding.logoBase64 ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={branding.logoBase64}
+                alt={formattedInstitute}
+                className="h-full w-full object-contain p-0.5"
+              />
+            ) : (
+              <Building2 className="h-4 w-4 text-slate-600" />
+            )}
+          </div>
+          <div className="min-w-0 flex-1">
+            <p className="text-xs font-semibold leading-snug text-[#0F172A] break-words">
+              {formattedInstitute}
+            </p>
+            {branding.subtitle && (
+              <p className="mt-0.5 text-[11px] leading-snug text-slate-500 break-words">
+                {branding.subtitle}
+              </p>
+            )}
+          </div>
+        </div>
+        <div className="mt-3 flex items-center justify-between border-t border-[#E2E8F0] pt-2.5 text-[11px]">
+          <span className="font-medium text-slate-500">
+            {branding.whiteLabelMode ? t.whiteLabelActive : t.standardMode}
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              setMobileOpen(false);
+              setBrandModalOpen(true);
+            }}
+            className="font-semibold text-[#2563EB] hover:underline"
+          >
+            {t.editBrand}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="min-h-screen bg-[#F8FAFC] text-[#0F172A] print:bg-white">
+      {/* Desktop Fixed 240px Sidebar */}
+      <aside className="no-print fixed inset-y-0 left-0 z-30 hidden w-60 border-r border-[#E2E8F0] bg-white lg:block">
+        {sidebarBody}
+      </aside>
+
+      {/* Mobile Collapsible Sidebar Drawer */}
+      {mobileOpen && (
+        <div className="no-print fixed inset-0 z-50 flex lg:hidden">
+          <div
+            className="fixed inset-0 bg-[#0F172A]/40"
+            onClick={() => setMobileOpen(false)}
+          />
+          <aside className="relative z-10 w-60 border-r border-[#E2E8F0] bg-white">
+            {sidebarBody}
+          </aside>
+        </div>
+      )}
+
+      {/* Main Content Shell */}
+      <div className="flex min-h-screen flex-col lg:pl-60 print:pl-0">
+        {/* Minimal 56px Top Header Bar */}
+        <header className="no-print sticky top-0 z-20 flex h-14 items-center justify-between border-b border-[#E2E8F0] bg-white px-4 sm:px-6">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setMobileOpen(true)}
+              className="rounded-md border border-[#E2E8F0] p-1.5 text-slate-600 hover:bg-slate-50 hover:text-[#0F172A] lg:hidden"
+              aria-label="Open navigation"
+            >
+              <Menu className="h-4 w-4" />
+            </button>
+            <span className="text-sm font-semibold text-[#0F172A]">
+              {resolvedTitle}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2.5">
+            {/* EN / ML UI Switcher */}
+            <div
+              className="inline-flex items-center rounded-md border border-[#E2E8F0] bg-[#F8FAFC] p-0.5 text-[11px] font-semibold"
+              role="group"
+              aria-label="Interface Language"
+            >
+              <button
+                type="button"
+                onClick={() => setLocale("en")}
+                className={`rounded px-2 py-1 transition ${
+                  locale === "en"
+                    ? "bg-[#0F172A] text-white"
+                    : "text-slate-600 hover:text-[#0F172A]"
+                }`}
+              >
+                EN
+              </button>
+              <button
+                type="button"
+                onClick={() => setLocale("ml")}
+                className={`rounded px-2 py-1 transition ${
+                  locale === "ml"
+                    ? "bg-[#0F172A] text-white"
+                    : "text-slate-600 hover:text-[#0F172A]"
+                }`}
+              >
+                മലയാളം
+              </button>
+            </div>
+
+            <Link
+              href="/create"
+              className="inline-flex items-center gap-1.5 rounded-md bg-[#0F172A] px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>{t.newPaper}</span>
+            </Link>
+          </div>
+        </header>
+
+        <main className="flex-1 print:p-0">{children}</main>
+
+        <Footer />
+      </div>
+
+      <BrandingModal
+        open={brandModalOpen}
+        onClose={() => setBrandModalOpen(false)}
+      />
+    </div>
+  );
+}

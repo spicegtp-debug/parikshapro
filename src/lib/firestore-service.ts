@@ -1,0 +1,488 @@
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  onSnapshot,
+  orderBy,
+  query,
+  runTransaction,
+  serverTimestamp,
+  setDoc,
+} from "firebase/firestore";
+import { getFirestoreDb, isFirebaseConfigured } from "@/lib/firebase";
+import { DEFAULT_INSTITUTE } from "@/lib/sample-data";
+import {
+  addLeaderboardEntry,
+  findSavedPaperById,
+  getActiveInstitute,
+  getActivePaper,
+  getAllInstitutesLocal,
+  getBranding,
+  getLeaderboard,
+  getOrCreateInstituteId,
+  hasDuplicateRegisterNumberLocal,
+  normalizeRegisterNumber,
+  upsertInstituteLocal,
+} from "@/lib/storage";
+import {
+  Institute,
+  InstituteBranding,
+  Paper,
+  Submission,
+} from "@/types/schema";
+
+export function maskPhoneNumber(rawPhone: string): string {
+  const clean = rawPhone.trim();
+  if (!clean) return "—";
+  if (clean.length >= 6) {
+    return `${clean.slice(0, 5)}***${clean.slice(-2)}`;
+  }
+  return clean;
+}
+
+export async function fetchAllInstitutes(): Promise<Institute[]> {
+  const localList = getAllInstitutesLocal();
+  const db = getFirestoreDb();
+  if (!db) return localList;
+
+  try {
+    const snap = await getDocs(collection(db, "institutes"));
+    if (snap.empty) return localList;
+
+    const cloudMap = new Map<string, Institute>();
+    for (const item of localList) {
+      cloudMap.set(item.id, item);
+    }
+    snap.forEach((d) => {
+      const data = d.data() as Partial<Institute>;
+      const merged: Institute = {
+        ...DEFAULT_INSTITUTE,
+        ...data,
+        id: String(data.id || d.id),
+        subscription: {
+          ...DEFAULT_INSTITUTE.subscription,
+          ...(data.subscription || {}),
+        },
+      };
+      cloudMap.set(merged.id, merged);
+    });
+    return Array.from(cloudMap.values());
+  } catch {
+    return localList;
+  }
+}
+
+export async function upsertInstitute(institute: Institute): Promise<boolean> {
+  upsertInstituteLocal(institute);
+  const db = getFirestoreDb();
+  if (!db) return false;
+
+  try {
+    await setDoc(
+      doc(db, "institutes", institute.id),
+      {
+        ...institute,
+        updatedAt: new Date().toISOString(),
+      },
+      { merge: true }
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function syncInstituteToFirestore(
+  branding: InstituteBranding
+): Promise<string | null> {
+  const currentInst = getActiveInstitute();
+  const updatedInst: Institute = {
+    ...currentInst,
+    ...branding,
+    id: currentInst.id || getOrCreateInstituteId(),
+    updatedAt: new Date().toISOString(),
+  };
+  const saved = await upsertInstitute(updatedInst);
+  return saved ? updatedInst.id : null;
+}
+
+export async function fetchInstituteFromFirestore(
+  instituteId: string
+): Promise<Institute | null> {
+  if (!instituteId) return null;
+  const db = getFirestoreDb();
+  if (db) {
+    try {
+      const snap = await getDoc(doc(db, "institutes", instituteId));
+      if (snap.exists()) {
+        const data = snap.data() as Partial<Institute>;
+        return {
+          ...DEFAULT_INSTITUTE,
+          ...data,
+          id: String(data.id || instituteId),
+          subscription: {
+            ...DEFAULT_INSTITUTE.subscription,
+            ...(data.subscription || {}),
+          },
+        };
+      }
+    } catch {
+      // Fall back to local
+    }
+  }
+
+  const localList = getAllInstitutesLocal();
+  return localList.find((item) => item.id === instituteId) || null;
+}
+
+export async function syncPaperToFirestore(
+  paper: Paper,
+  branding?: InstituteBranding
+): Promise<boolean> {
+  const db = getFirestoreDb();
+  if (!db) return false;
+
+  const activeInst = getActiveInstitute();
+  const activeBranding = branding || getBranding();
+  const instituteId = paper.instituteId || activeInst.id;
+
+  try {
+    await upsertInstitute({
+      ...activeInst,
+      ...activeBranding,
+      id: instituteId,
+      updatedAt: new Date().toISOString(),
+    });
+
+    await setDoc(
+      doc(db, "papers", paper.id),
+      {
+        id: paper.id,
+        instituteId,
+        title: paper.title,
+        examTitle: activeBranding.examTitle || paper.title,
+        durationMinutes: activeBranding.durationMinutes || 15,
+        maxMarks: activeBranding.maxMarks || paper.questions.length,
+        language: paper.language,
+        pattern: paper.pattern,
+        courseId: paper.courseId || "",
+        courseName: paper.courseName || "",
+        isPublished: paper.isPublished ?? true,
+        markingScheme: paper.markingScheme || {
+          positiveMark: paper.positiveMark ?? 1,
+          negativeMark:
+            paper.negativeMark ?? (paper.pattern === "Kerala PSC" ? 0.33 : 0),
+        },
+        positiveMark:
+          paper.markingScheme?.positiveMark ?? paper.positiveMark ?? 1,
+        negativeMark:
+          paper.markingScheme?.negativeMark ??
+          paper.negativeMark ??
+          (paper.pattern === "Kerala PSC" ? 0.33 : 0),
+        sourceSummary: paper.sourceSummary || "",
+        usedFallback: Boolean(paper.usedFallback),
+        questions: paper.questions,
+        brandingSnapshot: activeBranding,
+        createdAt: paper.createdAt,
+        updatedAt: new Date().toISOString(),
+      },
+      { merge: true }
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function fetchPaperFromFirestore(paperId: string): Promise<{
+  paper: Paper;
+  institute: Institute;
+  fromCloud: boolean;
+} | null> {
+  const db = getFirestoreDb();
+  if (db) {
+    try {
+      const snap = await getDoc(doc(db, "papers", paperId));
+      if (snap.exists()) {
+        const data = snap.data() as Record<string, unknown>;
+        const snapshotBrand = (data.brandingSnapshot ||
+          {}) as Partial<InstituteBranding>;
+        const instituteId =
+          typeof data.instituteId === "string" && data.instituteId
+            ? data.instituteId
+            : DEFAULT_INSTITUTE.id;
+
+        const cloudInst = await fetchInstituteFromFirestore(instituteId);
+        const resolvedInstitute: Institute = {
+          ...(cloudInst || DEFAULT_INSTITUTE),
+          ...snapshotBrand,
+          ...(cloudInst ? {
+            instituteName: cloudInst.instituteName,
+            subtitle: cloudInst.subtitle,
+            phone: cloudInst.phone,
+            logoBase64: cloudInst.logoBase64 || snapshotBrand.logoBase64 || "",
+            whiteLabelMode: cloudInst.whiteLabelMode,
+            subscription: cloudInst.subscription,
+          } : {}),
+          id: instituteId,
+          examTitle:
+            typeof data.examTitle === "string"
+              ? data.examTitle
+              : snapshotBrand.examTitle ||
+                cloudInst?.examTitle ||
+                DEFAULT_INSTITUTE.examTitle,
+          durationMinutes:
+            typeof data.durationMinutes === "number"
+              ? data.durationMinutes
+              : snapshotBrand.durationMinutes ||
+                cloudInst?.durationMinutes ||
+                15,
+          maxMarks:
+            typeof data.maxMarks === "number"
+              ? data.maxMarks
+              : snapshotBrand.maxMarks || cloudInst?.maxMarks || 5,
+        };
+
+        const rawScheme = (data.markingScheme || {}) as Partial<{
+          positiveMark: number;
+          negativeMark: number;
+        }>;
+        const pos =
+          typeof rawScheme.positiveMark === "number"
+            ? rawScheme.positiveMark
+            : typeof data.positiveMark === "number"
+            ? data.positiveMark
+            : 1;
+        const neg =
+          typeof rawScheme.negativeMark === "number"
+            ? rawScheme.negativeMark
+            : typeof data.negativeMark === "number"
+            ? data.negativeMark
+            : 0;
+
+        const paper: Paper = {
+          id: String(data.id || paperId),
+          instituteId,
+          title: String(data.title || "Mock Examination"),
+          examTitle:
+            typeof data.examTitle === "string" ? data.examTitle : undefined,
+          durationMinutes:
+            typeof data.durationMinutes === "number"
+              ? data.durationMinutes
+              : undefined,
+          maxMarks:
+            typeof data.maxMarks === "number" ? data.maxMarks : undefined,
+          language: (data.language as Paper["language"]) || "Malayalam",
+          pattern: String(data.pattern || "Kerala PSC"),
+          courseId:
+            typeof data.courseId === "string" ? data.courseId : undefined,
+          courseName:
+            typeof data.courseName === "string" ? data.courseName : undefined,
+          isPublished:
+            typeof data.isPublished === "boolean" ? data.isPublished : true,
+          markingScheme: { positiveMark: pos, negativeMark: neg },
+          positiveMark: pos,
+          negativeMark: neg,
+          createdAt: String(data.createdAt || new Date().toISOString()),
+          sourceSummary:
+            typeof data.sourceSummary === "string"
+              ? data.sourceSummary
+              : undefined,
+          usedFallback: Boolean(data.usedFallback),
+          questions: Array.isArray(data.questions)
+            ? (data.questions as Paper["questions"])
+            : [],
+        };
+
+        if (paper.questions.length > 0) {
+          return { paper, institute: resolvedInstitute, fromCloud: true };
+        }
+      }
+    } catch {
+      // Fall through to localStorage fallback
+    }
+  }
+
+  const saved = findSavedPaperById(paperId);
+  const localPaper =
+    saved || (getActivePaper().id === paperId ? getActivePaper() : null);
+  if (localPaper) {
+    const localInsts = getAllInstitutesLocal();
+    const matchedInst =
+      localInsts.find((i) => i.id === localPaper.instituteId) ||
+      getActiveInstitute();
+    return { paper: localPaper, institute: matchedInst, fromCloud: false };
+  }
+  return null;
+}
+
+export async function checkDuplicateRegisterNumber(
+  paperId: string,
+  registerNumber: string
+): Promise<boolean> {
+  const norm = normalizeRegisterNumber(registerNumber);
+  if (!norm) return false;
+
+  if (hasDuplicateRegisterNumberLocal(paperId, norm)) {
+    return true;
+  }
+
+  const db = getFirestoreDb();
+  if (!db) return false;
+
+  try {
+    const subDoc = await getDoc(
+      doc(db, "papers", paperId, "submissions", `reg_${norm}`)
+    );
+    return subDoc.exists();
+  } catch {
+    return false;
+  }
+}
+
+export async function submitQuizToFirestore(
+  paperId: string,
+  submission: Submission
+): Promise<{
+  savedToCloud: boolean;
+  duplicateError?: string;
+  submissionId: string;
+}> {
+  const norm = normalizeRegisterNumber(submission.registerNumber);
+  if (!norm) {
+    return {
+      savedToCloud: false,
+      duplicateError: "Valid Register Number is required.",
+      submissionId: submission.id,
+    };
+  }
+
+  if (hasDuplicateRegisterNumberLocal(paperId, norm)) {
+    return {
+      savedToCloud: false,
+      duplicateError: `Register Number "${submission.registerNumber}" has already submitted this exam.`,
+      submissionId: submission.id,
+    };
+  }
+
+  const db = getFirestoreDb();
+  const docId = `reg_${norm}`;
+
+  if (db) {
+    try {
+      const subRef = doc(db, "papers", paperId, "submissions", docId);
+      await runTransaction(db, async (tx) => {
+        const existing = await tx.get(subRef);
+        if (existing.exists()) {
+          throw new Error("DUPLICATE_REGISTER_NUMBER");
+        }
+        tx.set(subRef, {
+          paperId,
+          instituteId: submission.instituteId || "",
+          registerNumber: submission.registerNumber.trim().toUpperCase(),
+          registerNumberNormalized: norm,
+          name: submission.name,
+          phone: submission.phone,
+          maskedPhone:
+            submission.maskedPhone || maskPhoneNumber(submission.phone),
+          score: submission.score,
+          maxScore: submission.maxScore,
+          correctCount: submission.correctCount,
+          wrongCount: submission.wrongCount,
+          skippedCount: submission.skippedCount,
+          timeTakenSeconds: submission.timeTakenSeconds,
+          pattern: submission.pattern || "",
+          submittedAt: submission.submittedAt,
+          timestamp: serverTimestamp(),
+        });
+      });
+
+      addLeaderboardEntry({ ...submission, id: docId }, paperId);
+      return { savedToCloud: true, submissionId: docId };
+    } catch (err) {
+      if (
+        err instanceof Error &&
+        err.message === "DUPLICATE_REGISTER_NUMBER"
+      ) {
+        return {
+          savedToCloud: false,
+          duplicateError: `Register Number "${submission.registerNumber}" has already submitted this exam.`,
+          submissionId: docId,
+        };
+      }
+      addLeaderboardEntry({ ...submission, id: docId }, paperId);
+      return { savedToCloud: false, submissionId: docId };
+    }
+  }
+
+  addLeaderboardEntry({ ...submission, id: docId }, paperId);
+  return { savedToCloud: false, submissionId: docId };
+}
+
+export function subscribeToPaperSubmissions(
+  paperId: string,
+  onUpdate: (entries: Submission[], source: "firestore" | "local") => void
+): () => void {
+  const db = getFirestoreDb();
+  if (!db || !isFirebaseConfigured()) {
+    onUpdate(getLeaderboard(paperId), "local");
+    const syncLocal = () => onUpdate(getLeaderboard(paperId), "local");
+    window.addEventListener("parikshapro-leaderboard-updated", syncLocal);
+    window.addEventListener("storage", syncLocal);
+    return () => {
+      window.removeEventListener("parikshapro-leaderboard-updated", syncLocal);
+      window.removeEventListener("storage", syncLocal);
+    };
+  }
+
+  const q = query(
+    collection(db, "papers", paperId, "submissions"),
+    orderBy("score", "desc"),
+    limit(500)
+  );
+
+  const unsubscribe = onSnapshot(
+    q,
+    (snapshot) => {
+      const entries: Submission[] = snapshot.docs.map((d) => {
+        const data = d.data() as Record<string, unknown>;
+        const phone = String(data.phone || "");
+        return {
+          id: d.id,
+          paperId,
+          instituteId:
+            typeof data.instituteId === "string" ? data.instituteId : undefined,
+          registerNumber: String(data.registerNumber || d.id),
+          name: String(data.name || data.studentName || "Candidate"),
+          phone,
+          maskedPhone:
+            typeof data.maskedPhone === "string"
+              ? data.maskedPhone
+              : maskPhoneNumber(phone),
+          score: Number(data.score ?? 0),
+          maxScore: Number(data.maxScore ?? 0),
+          correctCount: Number(data.correctCount ?? 0),
+          wrongCount: Number(data.wrongCount ?? 0),
+          skippedCount: Number(data.skippedCount ?? 0),
+          timeTakenSeconds: Number(data.timeTakenSeconds ?? 0),
+          submittedAt: String(data.submittedAt || new Date().toISOString()),
+          pattern: typeof data.pattern === "string" ? data.pattern : "",
+        };
+      });
+
+      entries.sort((a, b) => {
+        if (b.score !== a.score) return b.score - a.score;
+        return a.timeTakenSeconds - b.timeTakenSeconds;
+      });
+
+      onUpdate(entries, "firestore");
+    },
+    () => {
+      onUpdate(getLeaderboard(paperId), "local");
+    }
+  );
+
+  return unsubscribe;
+}

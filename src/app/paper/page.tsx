@@ -1,0 +1,904 @@
+"use client";
+
+import React, { useEffect, useState } from "react";
+import Link from "next/link";
+import {
+  Building2,
+  Check,
+  Columns2,
+  Copy,
+  Edit3,
+  Eye,
+  FileKey2,
+  FolderOpen,
+  GraduationCap,
+  Grid2x2Check,
+  MessageCircle,
+  Plus,
+  Printer,
+  RotateCcw,
+  Rows3,
+  Save,
+  Share2,
+  Trash2,
+  X,
+} from "lucide-react";
+import AppShell from "@/components/AppShell";
+import BrandingModal from "@/components/BrandingModal";
+import OmrSheet from "@/components/OmrSheet";
+import { toInstituteTitleCase } from "@/lib/format";
+import {
+  buildShareableQuizUrl,
+  buildWhatsAppShareUrl,
+} from "@/lib/share";
+import { DEFAULT_BRANDING, DEFAULT_SAMPLE_PAPER } from "@/lib/sample-data";
+import {
+  deleteSavedPaper,
+  duplicateSavedPaper,
+  getActivePaper,
+  getBranding,
+  getSavedPapers,
+  saveActivePaper,
+} from "@/lib/storage";
+import { syncPaperToFirestore } from "@/lib/firestore-service";
+import {
+  ExamPaper,
+  InstituteBranding,
+  QuestionItem,
+} from "@/types/pariksha";
+
+export default function PaperPage() {
+  const [paper, setPaper] = useState<ExamPaper>(DEFAULT_SAMPLE_PAPER);
+  const [savedPapers, setSavedPapers] = useState<ExamPaper[]>([
+    DEFAULT_SAMPLE_PAPER,
+  ]);
+  const [branding, setBranding] = useState<InstituteBranding>(DEFAULT_BRANDING);
+  const [mode, setMode] = useState<"student" | "teacher" | "omr">("student");
+  const [columns, setColumns] = useState<1 | 2>(1);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [draftQuestion, setDraftQuestion] = useState<QuestionItem | null>(null);
+  const [brandModalOpen, setBrandModalOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
+
+  useEffect(() => {
+    const loadAll = () => {
+      setPaper(getActivePaper());
+      setSavedPapers(getSavedPapers());
+      setBranding(getBranding());
+    };
+    const raf = requestAnimationFrame(() => {
+      loadAll();
+      try {
+        const params = new URLSearchParams(window.location.search);
+        if (params.get("view") === "omr") {
+          setMode("omr");
+        }
+      } catch {
+        // Ignore URL search parsing errors
+      }
+    });
+    window.addEventListener("parikshapro-branding-updated", loadAll);
+    window.addEventListener("parikshapro-paper-updated", loadAll);
+    window.addEventListener("parikshapro-papers-updated", loadAll);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener("parikshapro-branding-updated", loadAll);
+      window.removeEventListener("parikshapro-paper-updated", loadAll);
+      window.removeEventListener("parikshapro-papers-updated", loadAll);
+    };
+  }, []);
+
+  const totalMarksCalculated = paper.questions.reduce(
+    (sum, q) => sum + (q.marks || 1),
+    0
+  );
+
+  const startEdit = (q: QuestionItem) => {
+    setEditingId(q.id);
+    setDraftQuestion({
+      ...q,
+      options: { ...q.options },
+    });
+  };
+
+  const cancelEdit = () => {
+    setEditingId(null);
+    setDraftQuestion(null);
+  };
+
+  const saveEdit = () => {
+    if (!draftQuestion) return;
+    const updatedPaper: ExamPaper = {
+      ...paper,
+      questions: paper.questions.map((q) =>
+        q.id === draftQuestion.id ? draftQuestion : q
+      ),
+    };
+    setPaper(updatedPaper);
+    saveActivePaper(updatedPaper);
+    void syncPaperToFirestore(updatedPaper, branding);
+    setEditingId(null);
+    setDraftQuestion(null);
+  };
+
+  const deleteQuestion = (id: string) => {
+    if (paper.questions.length <= 1) return;
+    const updatedPaper: ExamPaper = {
+      ...paper,
+      questions: paper.questions.filter((q) => q.id !== id),
+    };
+    setPaper(updatedPaper);
+    saveActivePaper(updatedPaper);
+    void syncPaperToFirestore(updatedPaper, branding);
+    if (editingId === id) cancelEdit();
+  };
+
+  const addBlankQuestion = () => {
+    const newQ: QuestionItem = {
+      id: `custom-${Date.now()}`,
+      questionType: "mcq",
+      marks: 1,
+      question: "പുതിയ ചോദ്യം ഇവിടെ ടൈപ്പ് ചെയ്യുക / Type new question here...",
+      options: {
+        A: "Option A",
+        B: "Option B",
+        C: "Option C",
+        D: "Option D",
+      },
+      correctAnswer: "A",
+      explanation: "Add explanation or SCERT reference note here.",
+    };
+    const updatedPaper: ExamPaper = {
+      ...paper,
+      questions: [...paper.questions, newQ],
+    };
+    setPaper(updatedPaper);
+    saveActivePaper(updatedPaper);
+    void syncPaperToFirestore(updatedPaper, branding);
+    startEdit(newQ);
+  };
+
+  const loadSamplePaper = () => {
+    setPaper(DEFAULT_SAMPLE_PAPER);
+    saveActivePaper(DEFAULT_SAMPLE_PAPER);
+    void syncPaperToFirestore(DEFAULT_SAMPLE_PAPER, branding);
+    cancelEdit();
+  };
+
+  const handlePrint = () => {
+    cancelEdit();
+    setTimeout(() => {
+      window.print();
+    }, 60);
+  };
+
+  const handleCopyShareLink = async () => {
+    void syncPaperToFirestore(paper, branding);
+    const url = buildShareableQuizUrl(paper, branding);
+    await navigator.clipboard.writeText(url).catch(() => {});
+    setCopiedLink(true);
+    setTimeout(() => setCopiedLink(false), 2500);
+  };
+
+  const handleOpenSavedPaper = (target: ExamPaper) => {
+    saveActivePaper(target, false);
+    setPaper(target);
+    cancelEdit();
+    setHistoryOpen(false);
+  };
+
+  const handleDuplicatePaper = (id: string) => {
+    const copied = duplicateSavedPaper(id);
+    if (copied) {
+      setPaper(copied);
+      setSavedPapers(getSavedPapers());
+      void syncPaperToFirestore(copied, branding);
+      cancelEdit();
+    }
+  };
+
+  const handleDeleteSavedPaper = (id: string) => {
+    const updated = deleteSavedPaper(id);
+    setSavedPapers(updated);
+    setPaper(getActivePaper());
+    cancelEdit();
+  };
+
+  const whatsAppUrl = buildWhatsAppShareUrl(paper, branding);
+
+  const mcqQuestions = paper.questions.filter(
+    (q) => (q.questionType || "mcq") === "mcq"
+  );
+
+  return (
+    <AppShell pageTitle="Question Papers">
+      {/* Teacher Control Bar */}
+      <div className="no-print sticky top-14 z-10 border-b border-[#E2E8F0] bg-white">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2.5 px-4 py-2.5 sm:px-6">
+          {/* Left: Paper Modes */}
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex flex-wrap rounded-md border border-[#E2E8F0] bg-[#F8FAFC] p-0.5">
+              <button
+                type="button"
+                onClick={() => setMode("student")}
+                className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1.5 text-xs font-medium transition ${
+                  mode === "student"
+                    ? "bg-[#0F172A] text-white"
+                    : "text-slate-600 hover:text-[#0F172A]"
+                }`}
+              >
+                <Eye className="h-3.5 w-3.5" />
+                Student Paper
+              </button>
+              <button
+                type="button"
+                onClick={() => setMode("teacher")}
+                className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1.5 text-xs font-medium transition ${
+                  mode === "teacher"
+                    ? "bg-[#0F172A] text-white"
+                    : "text-slate-600 hover:text-[#0F172A]"
+                }`}
+              >
+                <FileKey2 className="h-3.5 w-3.5" />
+                Answer Key
+              </button>
+              <button
+                type="button"
+                onClick={() => setMode("omr")}
+                className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1.5 text-xs font-medium transition ${
+                  mode === "omr"
+                    ? "bg-[#0F172A] text-white"
+                    : "text-slate-600 hover:text-[#0F172A]"
+                }`}
+              >
+                <Grid2x2Check className="h-3.5 w-3.5" />
+                OMR Sheet (A4)
+              </button>
+            </div>
+
+            {mode !== "omr" && (
+              <div className="inline-flex rounded-md border border-[#E2E8F0] bg-white p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setColumns(1)}
+                  className={`inline-flex items-center gap-1 rounded px-2 py-1 text-xs font-medium transition ${
+                    columns === 1
+                      ? "bg-[#0F172A] text-white"
+                      : "text-slate-600 hover:bg-slate-50"
+                  }`}
+                  title="Single-column A4 sheet"
+                >
+                  <Rows3 className="h-3.5 w-3.5" />
+                  1-Col
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setColumns(2)}
+                  className={`inline-flex items-center gap-1 rounded px-2 py-1 text-xs font-medium transition ${
+                    columns === 2
+                      ? "bg-[#0F172A] text-white"
+                      : "text-slate-600 hover:bg-slate-50"
+                  }`}
+                  title="Two-column A4 exam sheet"
+                >
+                  <Columns2 className="h-3.5 w-3.5" />
+                  2-Col
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Right: Actions */}
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setHistoryOpen((prev) => !prev)}
+              className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition ${
+                historyOpen
+                  ? "border-[#0F172A] bg-[#0F172A] text-white"
+                  : "border-[#E2E8F0] bg-white text-slate-700 hover:bg-slate-50"
+              }`}
+            >
+              <FolderOpen className="h-3.5 w-3.5" />
+              Saved ({savedPapers.length})
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setBrandModalOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            >
+              <Building2 className="h-3.5 w-3.5 text-slate-500" />
+              Brand
+            </button>
+
+            {mode !== "omr" && (
+              <button
+                type="button"
+                onClick={addBlankQuestion}
+                className="inline-flex items-center gap-1.5 rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              >
+                <Plus className="h-3.5 w-3.5 text-slate-500" />
+                Add Q
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={loadSamplePaper}
+              className="inline-flex items-center gap-1.5 rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              title="Reset to 5-question Kerala PSC sample"
+            >
+              <RotateCcw className="h-3.5 w-3.5 text-slate-500" />
+              Sample
+            </button>
+
+            <button
+              type="button"
+              onClick={handleCopyShareLink}
+              className="inline-flex items-center gap-1.5 rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-medium text-[#2563EB] hover:bg-blue-50/60"
+            >
+              {copiedLink ? (
+                <>
+                  <Check className="h-3.5 w-3.5" />
+                  Copied!
+                </>
+              ) : (
+                <>
+                  <Share2 className="h-3.5 w-3.5" />
+                  Copy Link
+                </>
+              )}
+            </button>
+
+            <a
+              href={whatsAppUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-medium text-emerald-800 hover:bg-emerald-100"
+            >
+              <MessageCircle className="h-3.5 w-3.5" />
+              WhatsApp
+            </a>
+
+            <Link
+              href={`/quiz/${paper.id}`}
+              className="inline-flex items-center gap-1.5 rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-medium text-[#0F172A] hover:bg-slate-50"
+            >
+              <GraduationCap className="h-3.5 w-3.5 text-slate-500" />
+              Quiz
+            </Link>
+
+            <button
+              type="button"
+              onClick={handlePrint}
+              className="inline-flex items-center gap-1.5 rounded-md bg-[#0F172A] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-slate-800"
+            >
+              <Printer className="h-3.5 w-3.5" />
+              {mode === "omr" ? "Print OMR A4" : "Print / Download A4 PDF"}
+            </button>
+          </div>
+        </div>
+
+        {/* Collapsible Saved Paper History Panel */}
+        {historyOpen && (
+          <div className="border-t border-slate-200 bg-slate-50/90 px-4 py-4 sm:px-6 lg:px-8">
+            <div className="mx-auto max-w-7xl">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-bold text-[#0F172A]">
+                    Saved Paper History
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Open, duplicate, or manage previously generated exam papers
+                    stored in your browser.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleDuplicatePaper(paper.id)}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F172A] px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
+                  >
+                    <Copy className="h-3.5 w-3.5 text-[#F59E0B]" />
+                    Save Current as Copy
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setHistoryOpen(false)}
+                    className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-200 hover:text-slate-700"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                {savedPapers.map((item) => {
+                  const isActive = item.id === paper.id;
+                  return (
+                    <div
+                      key={item.id}
+                      className={`flex flex-col justify-between rounded-xl border p-3.5 transition ${
+                        isActive
+                          ? "border-[#2563EB] bg-blue-50/50 ring-1 ring-[#2563EB]/30"
+                          : "border-slate-200 bg-white hover:border-slate-300"
+                      }`}
+                    >
+                      <div>
+                        <div className="flex items-start justify-between gap-2">
+                          <p className="text-xs font-bold text-[#0F172A] line-clamp-2">
+                            {item.title}
+                          </p>
+                          {isActive && (
+                            <span className="shrink-0 rounded-full bg-[#2563EB] px-2 py-0.5 text-[10px] font-bold text-white">
+                              Active
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-1 text-[11px] text-slate-500">
+                          {item.pattern} • {item.language} •{" "}
+                          {item.questions.length} Qs
+                        </p>
+                      </div>
+
+                      <div className="mt-3 flex items-center justify-between gap-2 border-t border-slate-100 pt-2.5">
+                        <button
+                          type="button"
+                          onClick={() => handleOpenSavedPaper(item)}
+                          className="rounded-md bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-[#0F172A] hover:bg-[#2563EB] hover:text-white"
+                        >
+                          {isActive ? "Editing" : "Open Paper"}
+                        </button>
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => handleDuplicatePaper(item.id)}
+                            className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-[#0F172A]"
+                            title="Duplicate paper"
+                          >
+                            <Copy className="h-3.5 w-3.5" />
+                          </button>
+                          {savedPapers.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteSavedPaper(item.id)}
+                              className="rounded-md p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                              title="Delete paper"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Main A4 Sheet Container */}
+      <div className="mx-auto w-full max-w-[230mm] px-3 py-6 sm:px-6 print:max-w-none print:p-0">
+        {mode === "omr" ? (
+          <OmrSheet paper={paper} branding={branding} />
+        ) : (
+        <div className="a4-sheet mx-auto min-h-[297mm] w-full max-w-[210mm] rounded-lg border border-[#E2E8F0] bg-white p-6 sm:p-[13mm] print:border-0">
+          {/* Institute White-Label Header */}
+          <div className="border-b-2 border-[#0F172A] pb-3.5 mb-4">
+            <div className="flex items-center justify-between gap-4">
+              {/* Left Logo */}
+              <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-slate-200 bg-white">
+                {branding.whiteLabelMode && branding.logoBase64 ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={branding.logoBase64}
+                    alt={branding.instituteName}
+                    className="h-full w-full object-contain p-0.5"
+                  />
+                ) : branding.whiteLabelMode ? (
+                  <Building2 className="h-8 w-8 text-[#0F172A]" />
+                ) : (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src="/parikshapro-logo.jpg"
+                    alt="ParikshaPro"
+                    className="h-full w-full object-cover"
+                  />
+                )}
+              </div>
+
+              {/* Center Institute & Exam Info */}
+              <div className="flex-1 text-center">
+                <h1 className="text-xl font-extrabold tracking-tight text-[#0F172A] sm:text-2xl">
+                  {toInstituteTitleCase(branding.instituteName)}
+                </h1>
+                {branding.subtitle && (
+                  <p className="text-xs text-slate-600 mt-0.5">
+                    {branding.subtitle}
+                  </p>
+                )}
+                {branding.phone && (
+                  <p className="text-[11px] font-medium text-slate-500">
+                    Contact: {branding.phone}
+                  </p>
+                )}
+                <p className="mt-1.5 inline-block rounded-md bg-[#0F172A] px-3 py-0.5 text-xs font-bold text-white print:border print:border-[#0F172A] print:bg-white print:text-[#0F172A]">
+                  {branding.examTitle || paper.title}
+                </p>
+              </div>
+
+              {/* Right Badge */}
+              <div className="hidden w-28 shrink-0 text-right sm:block">
+                <div className="rounded-lg border border-slate-300 px-2 py-1.5 text-center">
+                  <p className="text-[10px] font-semibold uppercase text-slate-500">
+                    {paper.courseName ? "Course" : "Pattern"}
+                  </p>
+                  <p className="text-[11px] font-bold text-[#0F172A] leading-tight">
+                    {paper.courseName || paper.pattern}
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {/* Exam Metadata Strip */}
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-md border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-[#0F172A] print:bg-transparent">
+              <span>Duration: {branding.durationMinutes} Minutes</span>
+              <span>
+                Max Marks: {branding.maxMarks || totalMarksCalculated}
+              </span>
+              <span>Questions: {paper.questions.length}</span>
+              <span>
+                {(paper.negativeMark ?? (paper.pattern === "Kerala PSC" ? 0.33 : 0)) > 0
+                  ? `Marking: +${paper.positiveMark ?? 1} / -${paper.negativeMark ?? 0.33}`
+                  : paper.pattern === "Kerala SCERT" || paper.pattern === "SCERT / School"
+                  ? "SCERT Evaluation"
+                  : `Marking: +${paper.positiveMark ?? 1} (No Neg)`}
+              </span>
+            </div>
+
+            {/* Candidate Info Line (Student Mode) */}
+            {mode === "student" ? (
+              <div className="mt-2.5 grid grid-cols-2 gap-4 text-xs text-slate-700">
+                <div className="border-b border-dotted border-slate-400 pb-1">
+                  Name: ____________________________________
+                </div>
+                <div className="border-b border-dotted border-slate-400 pb-1 text-right">
+                  Reg No / Roll No: ______________________
+                </div>
+              </div>
+            ) : (
+              <div className="mt-2.5 rounded-md border border-blue-200 bg-blue-50 px-3 py-1.5 text-center text-xs font-bold uppercase tracking-wider text-[#2563EB]">
+                Teacher&apos;s Master Copy — Answer Key &amp; Detailed
+                Explanations
+              </div>
+            )}
+          </div>
+
+          {/* Questions List */}
+          <div
+            className={
+              columns === 2
+                ? "print-two-col md:columns-2 md:gap-7 space-y-4"
+                : "space-y-4"
+            }
+          >
+            {paper.questions.map((q, idx) => {
+              const isEditing = editingId === q.id && draftQuestion !== null;
+              const qType = q.questionType || "mcq";
+
+              return (
+                <div
+                  key={q.id}
+                  className="question-block group relative rounded-lg border border-transparent p-2 transition hover:border-slate-200 hover:bg-slate-50/60 print:border-0 print:p-0 print:hover:bg-transparent"
+                >
+                  {isEditing && draftQuestion ? (
+                    <div className="no-print space-y-3 rounded-xl border-2 border-[#2563EB] bg-white p-4 shadow-md">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-bold text-[#2563EB]">
+                          Editing Question {idx + 1}
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <label className="text-[11px] font-semibold text-slate-600">
+                            Marks:
+                            <input
+                              type="number"
+                              min={1}
+                              max={20}
+                              value={draftQuestion.marks || 1}
+                              onChange={(e) =>
+                                setDraftQuestion({
+                                  ...draftQuestion,
+                                  marks: Math.max(1, Number(e.target.value) || 1),
+                                })
+                              }
+                              className="ml-1.5 w-14 rounded border border-slate-300 px-1.5 py-0.5 text-xs"
+                            />
+                          </label>
+                        </div>
+                      </div>
+
+                      <textarea
+                        rows={3}
+                        value={draftQuestion.question}
+                        onChange={(e) =>
+                          setDraftQuestion({
+                            ...draftQuestion,
+                            question: e.target.value,
+                          })
+                        }
+                        className="font-malayalam w-full rounded-lg border border-slate-300 p-2.5 text-sm focus:border-[#2563EB] focus:outline-none"
+                      />
+
+                      {(draftQuestion.questionType || "mcq") === "mcq" ? (
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                          {(["A", "B", "C", "D"] as const).map((optKey) => (
+                            <div
+                              key={optKey}
+                              className="flex items-center gap-1.5"
+                            >
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setDraftQuestion({
+                                    ...draftQuestion,
+                                    correctAnswer: optKey,
+                                  })
+                                }
+                                className={`h-7 w-7 shrink-0 rounded-md text-xs font-bold ${
+                                  draftQuestion.correctAnswer === optKey
+                                    ? "bg-emerald-600 text-white"
+                                    : "bg-slate-200 text-slate-700"
+                                }`}
+                                title="Set as correct answer"
+                              >
+                                {optKey}
+                              </button>
+                              <input
+                                type="text"
+                                value={draftQuestion.options[optKey]}
+                                onChange={(e) =>
+                                  setDraftQuestion({
+                                    ...draftQuestion,
+                                    options: {
+                                      ...draftQuestion.options,
+                                      [optKey]: e.target.value,
+                                    },
+                                  })
+                                }
+                                className="font-malayalam w-full rounded-md border border-slate-300 px-2.5 py-1 text-xs focus:border-[#2563EB] focus:outline-none"
+                              />
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                            Model Answer Key
+                          </label>
+                          <textarea
+                            rows={2}
+                            value={draftQuestion.correctAnswer}
+                            onChange={(e) =>
+                              setDraftQuestion({
+                                ...draftQuestion,
+                                correctAnswer: e.target.value,
+                              })
+                            }
+                            className="font-malayalam w-full rounded-lg border border-slate-300 p-2 text-xs"
+                          />
+                        </div>
+                      )}
+
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                          Explanation / Marking Rubric
+                        </label>
+                        <textarea
+                          rows={2}
+                          value={draftQuestion.explanation}
+                          onChange={(e) =>
+                            setDraftQuestion({
+                              ...draftQuestion,
+                              explanation: e.target.value,
+                            })
+                          }
+                          className="font-malayalam w-full rounded-lg border border-slate-300 p-2 text-xs"
+                        />
+                      </div>
+
+                      <div className="flex items-center justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={cancelEdit}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          onClick={saveEdit}
+                          className="inline-flex items-center gap-1 rounded-lg bg-[#2563EB] px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700"
+                        >
+                          <Save className="h-3.5 w-3.5" />
+                          Save Changes
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div>
+                      {/* Hover Edit Controls */}
+                      <div className="no-print float-right ml-2 flex items-center gap-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
+                        <button
+                          type="button"
+                          onClick={() => startEdit(q)}
+                          className="rounded border border-slate-200 bg-white p-1 text-slate-600 hover:border-[#2563EB] hover:text-[#2563EB]"
+                          title="Inline edit question"
+                        >
+                          <Edit3 className="h-3.5 w-3.5" />
+                        </button>
+                        {paper.questions.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => deleteQuestion(q.id)}
+                            className="rounded border border-slate-200 bg-white p-1 text-slate-500 hover:border-red-300 hover:text-red-600"
+                            title="Delete question"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="flex items-start gap-2">
+                        <span className="mt-0.5 text-xs font-bold text-[#0F172A]">
+                          {idx + 1}.
+                        </span>
+                        <div className="flex-1 min-w-0">
+                          <p className="font-malayalam whitespace-pre-line text-[13px] font-medium text-[#0F172A]">
+                            {q.question}
+                            {(paper.pattern === "Kerala SCERT" ||
+                              paper.pattern === "SCERT / School" ||
+                              (q.marks && q.marks > 1)) && (
+                              <span className="ml-2 text-[11px] font-semibold text-slate-500">
+                                ({q.marks || 1} mark
+                                {(q.marks || 1) > 1 ? "s" : ""})
+                              </span>
+                            )}
+                          </p>
+
+                          {qType === "mcq" ? (
+                            <div
+                              className={`mt-1.5 grid gap-x-4 gap-y-1 ${
+                                columns === 2
+                                  ? "grid-cols-1"
+                                  : "grid-cols-1 sm:grid-cols-2"
+                              }`}
+                            >
+                              {(["A", "B", "C", "D"] as const).map((optKey) => {
+                                const isAns =
+                                  mode === "teacher" &&
+                                  q.correctAnswer === optKey;
+                                return (
+                                  <div
+                                    key={optKey}
+                                    className={`font-malayalam text-xs rounded px-1.5 py-0.5 ${
+                                      isAns
+                                        ? "bg-emerald-100 font-bold text-emerald-950 border border-emerald-400"
+                                        : "text-slate-800"
+                                    }`}
+                                  >
+                                    <span className="font-bold mr-1">
+                                      ({optKey})
+                                    </span>
+                                    {q.options[optKey]}
+                                    {isAns && " ✓"}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          ) : mode === "student" ? (
+                            <div className="mt-2 space-y-2.5 pt-1">
+                              {Array.from({
+                                length: qType === "essay" ? 4 : 2,
+                              }).map((_, lineIdx) => (
+                                <div
+                                  key={lineIdx}
+                                  className="h-4 border-b border-dotted border-slate-300"
+                                />
+                              ))}
+                            </div>
+                          ) : (
+                            <div className="mt-2 rounded border border-emerald-300 bg-emerald-50/70 p-2 text-xs text-emerald-950 font-malayalam">
+                              <strong>Model Answer:</strong> {q.correctAnswer}
+                            </div>
+                          )}
+
+                          {mode === "teacher" && (
+                            <div className="font-malayalam mt-2 rounded border-l-2 border-[#2563EB] bg-slate-50 px-2.5 py-1.5 text-[11px] text-slate-700">
+                              <strong className="text-[#0F172A]">
+                                {qType === "mcq"
+                                  ? `Answer (${q.correctAnswer}): `
+                                  : "Rubric: "}
+                              </strong>
+                              {q.explanation}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Answer Key Summary Table in Teacher Mode */}
+          {mode === "teacher" && mcqQuestions.length > 0 && (
+            <div className="question-block mt-6 rounded-lg border border-slate-300 bg-slate-50 p-3">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-[#0F172A] mb-2">
+                Quick Answer Key Summary
+              </h3>
+              <div className="flex flex-wrap gap-2">
+                {paper.questions.map((q, i) =>
+                  (q.questionType || "mcq") === "mcq" ? (
+                    <span
+                      key={q.id}
+                      className="rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-[#0F172A]"
+                    >
+                      Q{i + 1}:{" "}
+                      <strong className="text-[#2563EB]">
+                        {q.correctAnswer}
+                      </strong>
+                    </span>
+                  ) : null
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Subtle Print Footer Watermark */}
+          <div className="mt-8 flex items-center justify-between border-t border-slate-200 pt-3 text-[10px] text-slate-400">
+            <div className="flex items-center gap-1.5">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="/parikshapro-logo.jpg"
+                alt="ParikshaPro"
+                className="h-3.5 w-3.5 rounded-xs object-cover opacity-75"
+              />
+              <span>Powered by ParikshaPro</span>
+            </div>
+            <span>{toInstituteTitleCase(branding.instituteName)}</span>
+          </div>
+        </div>
+        )}
+
+        {/* Bottom CTA */}
+        <div className="no-print mx-auto mt-6 flex max-w-[210mm] items-center justify-between rounded-lg border border-[#E2E8F0] bg-white px-5 py-3.5">
+          <div className="flex items-center gap-2 text-xs text-slate-600">
+            <Copy className="h-4 w-4 text-slate-400" />
+            <span>
+              Want a new question set? Create one from another textbook page or
+              topic.
+            </span>
+          </div>
+          <Link
+            href="/create"
+            className="inline-flex items-center gap-1.5 rounded-md bg-[#0F172A] px-3.5 py-2 text-xs font-medium text-white hover:bg-slate-800"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            New Paper
+          </Link>
+        </div>
+      </div>
+
+      <BrandingModal
+        open={brandModalOpen}
+        onClose={() => setBrandModalOpen(false)}
+      />
+    </AppShell>
+  );
+}

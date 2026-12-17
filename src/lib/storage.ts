@@ -1,0 +1,403 @@
+import {
+  DEFAULT_BRANDING,
+  DEFAULT_INSTITUTE,
+  DEFAULT_INSTITUTES_SEED,
+  DEFAULT_INSTITUTE_ID,
+  DEFAULT_SAMPLE_PAPER,
+  SAMPLE_LEADERBOARD,
+} from "@/lib/sample-data";
+import {
+  Institute,
+  InstituteBranding,
+  Paper,
+  Submission,
+} from "@/types/schema";
+
+const BRANDING_KEY = "parikshapro_branding_v1";
+const INSTITUTE_ID_KEY = "parikshapro_institute_id_v1";
+const INSTITUTES_KEY = "parikshapro_institutes_v1";
+const PAPER_KEY = "parikshapro_active_paper_v1";
+const SAVED_PAPERS_KEY = "parikshapro_saved_papers_v1";
+const LEADERBOARD_KEY = "parikshapro_leaderboard_v1";
+
+function isBrowser(): boolean {
+  return typeof window !== "undefined";
+}
+
+export function normalizeRegisterNumber(reg: string): string {
+  return reg
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, "");
+}
+
+export function getAllInstitutesLocal(): Institute[] {
+  if (!isBrowser()) return DEFAULT_INSTITUTES_SEED;
+  try {
+    const raw = window.localStorage.getItem(INSTITUTES_KEY);
+    if (!raw) {
+      window.localStorage.setItem(
+        INSTITUTES_KEY,
+        JSON.stringify(DEFAULT_INSTITUTES_SEED)
+      );
+      return DEFAULT_INSTITUTES_SEED;
+    }
+    const parsed = JSON.parse(raw) as Institute[];
+    if (!Array.isArray(parsed) || parsed.length === 0) {
+      return DEFAULT_INSTITUTES_SEED;
+    }
+    return parsed;
+  } catch {
+    return DEFAULT_INSTITUTES_SEED;
+  }
+}
+
+export function saveAllInstitutesLocal(institutes: Institute[]): void {
+  if (!isBrowser()) return;
+  try {
+    window.localStorage.setItem(INSTITUTES_KEY, JSON.stringify(institutes));
+    window.dispatchEvent(new CustomEvent("parikshapro-institutes-updated"));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function getOrCreateInstituteId(): string {
+  if (!isBrowser()) return DEFAULT_INSTITUTE_ID;
+  try {
+    const existing = window.localStorage.getItem(INSTITUTE_ID_KEY);
+    if (existing && existing.trim()) return existing;
+    window.localStorage.setItem(INSTITUTE_ID_KEY, DEFAULT_INSTITUTE_ID);
+    return DEFAULT_INSTITUTE_ID;
+  } catch {
+    return DEFAULT_INSTITUTE_ID;
+  }
+}
+
+export function setActiveInstituteId(instituteId: string): void {
+  if (!isBrowser()) return;
+  try {
+    window.localStorage.setItem(INSTITUTE_ID_KEY, instituteId);
+    const list = getAllInstitutesLocal();
+    const match = list.find((inst) => inst.id === instituteId);
+    if (match) {
+      const branding: InstituteBranding = {
+        instituteName: match.instituteName,
+        subtitle: match.subtitle,
+        phone: match.phone,
+        examTitle: match.examTitle,
+        durationMinutes: match.durationMinutes,
+        maxMarks: match.maxMarks,
+        logoBase64: match.logoBase64,
+        whiteLabelMode: match.whiteLabelMode,
+      };
+      window.localStorage.setItem(BRANDING_KEY, JSON.stringify(branding));
+    }
+    window.dispatchEvent(new CustomEvent("parikshapro-branding-updated"));
+    window.dispatchEvent(new CustomEvent("parikshapro-institutes-updated"));
+  } catch {
+    // Ignore
+  }
+}
+
+export function getActiveInstitute(): Institute {
+  if (!isBrowser()) return DEFAULT_INSTITUTE;
+  const activeId = getOrCreateInstituteId();
+  const list = getAllInstitutesLocal();
+  const found = list.find((inst) => inst.id === activeId) || list[0];
+  if (found) return found;
+  return DEFAULT_INSTITUTE;
+}
+
+export function upsertInstituteLocal(institute: Institute): Institute[] {
+  const list = getAllInstitutesLocal();
+  const idx = list.findIndex((item) => item.id === institute.id);
+  const updated =
+    idx >= 0
+      ? list.map((item, i) => (i === idx ? institute : item))
+      : [institute, ...list];
+  saveAllInstitutesLocal(updated);
+
+  if (institute.id === getOrCreateInstituteId()) {
+    const branding: InstituteBranding = {
+      instituteName: institute.instituteName,
+      subtitle: institute.subtitle,
+      phone: institute.phone,
+      examTitle: institute.examTitle,
+      durationMinutes: institute.durationMinutes,
+      maxMarks: institute.maxMarks,
+      logoBase64: institute.logoBase64,
+      whiteLabelMode: institute.whiteLabelMode,
+    };
+    if (isBrowser()) {
+      try {
+        window.localStorage.setItem(BRANDING_KEY, JSON.stringify(branding));
+        window.dispatchEvent(new CustomEvent("parikshapro-branding-updated"));
+      } catch {
+        // Ignore
+      }
+    }
+  }
+  return updated;
+}
+
+export function getBranding(): InstituteBranding {
+  if (!isBrowser()) return DEFAULT_BRANDING;
+  try {
+    const activeInst = getActiveInstitute();
+    const raw = window.localStorage.getItem(BRANDING_KEY);
+    if (!raw) {
+      return {
+        instituteName: activeInst.instituteName,
+        subtitle: activeInst.subtitle,
+        phone: activeInst.phone,
+        examTitle: activeInst.examTitle,
+        durationMinutes: activeInst.durationMinutes,
+        maxMarks: activeInst.maxMarks,
+        logoBase64: activeInst.logoBase64,
+        whiteLabelMode: activeInst.whiteLabelMode,
+      };
+    }
+    const parsed = JSON.parse(raw) as Partial<InstituteBranding>;
+    return { ...DEFAULT_BRANDING, ...parsed };
+  } catch {
+    return DEFAULT_BRANDING;
+  }
+}
+
+export function saveBranding(branding: InstituteBranding): void {
+  if (!isBrowser()) return;
+  try {
+    window.localStorage.setItem(BRANDING_KEY, JSON.stringify(branding));
+    const currentInst = getActiveInstitute();
+    upsertInstituteLocal({
+      ...currentInst,
+      ...branding,
+      updatedAt: new Date().toISOString(),
+    });
+    window.dispatchEvent(new CustomEvent("parikshapro-branding-updated"));
+  } catch {
+    // Ignore storage quota errors gracefully
+  }
+}
+
+function hydratePaper(raw: Partial<Paper>): Paper {
+  const pos = raw.markingScheme?.positiveMark ?? raw.positiveMark ?? 1;
+  const neg =
+    raw.markingScheme?.negativeMark ??
+    raw.negativeMark ??
+    (raw.pattern === "Kerala PSC" ? 0.33 : 0);
+  return {
+    ...DEFAULT_SAMPLE_PAPER,
+    ...raw,
+    instituteId: raw.instituteId || DEFAULT_INSTITUTE_ID,
+    isPublished: raw.isPublished ?? true,
+    markingScheme: { positiveMark: pos, negativeMark: neg },
+    positiveMark: pos,
+    negativeMark: neg,
+    questions: Array.isArray(raw.questions)
+      ? raw.questions
+      : DEFAULT_SAMPLE_PAPER.questions,
+  };
+}
+
+export function getActivePaper(): Paper {
+  if (!isBrowser()) return DEFAULT_SAMPLE_PAPER;
+  try {
+    const raw = window.localStorage.getItem(PAPER_KEY);
+    if (!raw) return DEFAULT_SAMPLE_PAPER;
+    const parsed = JSON.parse(raw) as Partial<Paper>;
+    if (!parsed?.questions || parsed.questions.length === 0) {
+      return DEFAULT_SAMPLE_PAPER;
+    }
+    return hydratePaper(parsed);
+  } catch {
+    return DEFAULT_SAMPLE_PAPER;
+  }
+}
+
+export function getSavedPapers(): Paper[] {
+  if (!isBrowser()) return [DEFAULT_SAMPLE_PAPER];
+  try {
+    const raw = window.localStorage.getItem(SAVED_PAPERS_KEY);
+    if (!raw) return [DEFAULT_SAMPLE_PAPER];
+    const parsed = JSON.parse(raw) as Partial<Paper>[];
+    if (!Array.isArray(parsed) || parsed.length === 0) {
+      return [DEFAULT_SAMPLE_PAPER];
+    }
+    return parsed.map(hydratePaper);
+  } catch {
+    return [DEFAULT_SAMPLE_PAPER];
+  }
+}
+
+export function findSavedPaperById(paperId: string): Paper | null {
+  const list = getSavedPapers();
+  return list.find((p) => p.id === paperId) || null;
+}
+
+function writeSavedPapers(papers: Paper[]): void {
+  if (!isBrowser()) return;
+  try {
+    window.localStorage.setItem(SAVED_PAPERS_KEY, JSON.stringify(papers));
+    window.dispatchEvent(new CustomEvent("parikshapro-papers-updated"));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function savePaperToHistory(paper: Paper): Paper[] {
+  const normalized = hydratePaper(paper);
+  const existing = getSavedPapers();
+  const filtered = existing.filter((p) => p.id !== normalized.id);
+  const updated = [normalized, ...filtered].slice(0, 40);
+  writeSavedPapers(updated);
+  return updated;
+}
+
+export function duplicateSavedPaper(id: string): Paper | null {
+  const existing = getSavedPapers();
+  const source = existing.find((p) => p.id === id);
+  if (!source) return null;
+  const copy: Paper = {
+    ...source,
+    id: `paper-${Date.now()}`,
+    instituteId: getOrCreateInstituteId(),
+    title: `${source.title} (Copy)`,
+    createdAt: new Date().toISOString(),
+    questions: source.questions.map((q, idx) => ({
+      ...q,
+      id: `q-${Date.now()}-${idx + 1}`,
+      options: { ...q.options },
+    })),
+  };
+  savePaperToHistory(copy);
+  saveActivePaper(copy);
+  return copy;
+}
+
+export function deleteSavedPaper(id: string): Paper[] {
+  const existing = getSavedPapers();
+  const remaining = existing.filter((p) => p.id !== id);
+  const nextList = remaining.length > 0 ? remaining : [DEFAULT_SAMPLE_PAPER];
+  writeSavedPapers(nextList);
+
+  const active = getActivePaper();
+  if (active.id === id) {
+    saveActivePaper(nextList[0], false);
+  }
+  return nextList;
+}
+
+export function saveActivePaper(paper: Paper, syncHistory = true): void {
+  if (!isBrowser()) return;
+  try {
+    const normalized = hydratePaper(paper);
+    window.localStorage.setItem(PAPER_KEY, JSON.stringify(normalized));
+    if (syncHistory) {
+      savePaperToHistory(normalized);
+    }
+    window.dispatchEvent(new CustomEvent("parikshapro-paper-updated"));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function getLeaderboardStorageKey(paperId?: string): string {
+  if (!paperId || paperId === DEFAULT_SAMPLE_PAPER.id) {
+    return LEADERBOARD_KEY;
+  }
+  return `${LEADERBOARD_KEY}_${paperId}`;
+}
+
+function normalizeSubmission(
+  raw: Record<string, unknown>,
+  paperId?: string
+): Submission {
+  const name = String(raw.name || raw.studentName || "Candidate");
+  const reg = String(raw.registerNumber || raw.id || "REG-001");
+  return {
+    id: String(raw.id || `sub-${Date.now()}`),
+    paperId: String(raw.paperId || paperId || DEFAULT_SAMPLE_PAPER.id),
+    instituteId:
+      typeof raw.instituteId === "string" ? raw.instituteId : undefined,
+    registerNumber: reg,
+    name,
+    phone: String(raw.phone || ""),
+    maskedPhone:
+      typeof raw.maskedPhone === "string" ? raw.maskedPhone : undefined,
+    score: Number(raw.score ?? 0),
+    maxScore: Number(raw.maxScore ?? 0),
+    correctCount: Number(raw.correctCount ?? 0),
+    wrongCount: Number(raw.wrongCount ?? 0),
+    skippedCount: Number(raw.skippedCount ?? 0),
+    timeTakenSeconds: Number(raw.timeTakenSeconds ?? 0),
+    submittedAt: String(raw.submittedAt || new Date().toISOString()),
+    pattern: typeof raw.pattern === "string" ? raw.pattern : undefined,
+  };
+}
+
+export function getLeaderboard(paperId?: string): Submission[] {
+  const defaultList =
+    !paperId || paperId === DEFAULT_SAMPLE_PAPER.id ? SAMPLE_LEADERBOARD : [];
+  if (!isBrowser()) return defaultList;
+  try {
+    const key = getLeaderboardStorageKey(paperId);
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return defaultList;
+    const parsed = JSON.parse(raw) as Record<string, unknown>[];
+    if (!Array.isArray(parsed)) return defaultList;
+    return parsed.map((item) => normalizeSubmission(item, paperId));
+  } catch {
+    return defaultList;
+  }
+}
+
+export function hasDuplicateRegisterNumberLocal(
+  paperId: string,
+  registerNumber: string
+): boolean {
+  const norm = normalizeRegisterNumber(registerNumber);
+  if (!norm) return false;
+  const list = getLeaderboard(paperId);
+  return list.some((s) => normalizeRegisterNumber(s.registerNumber) === norm);
+}
+
+export function addLeaderboardEntry(
+  entry: Submission,
+  paperId?: string
+): Submission[] {
+  const targetPaperId = paperId || entry.paperId;
+  const current = getLeaderboard(targetPaperId);
+  const updated = [entry, ...current]
+    .sort((a, b) => {
+      if (b.score !== a.score) return b.score - a.score;
+      return a.timeTakenSeconds - b.timeTakenSeconds;
+    })
+    .slice(0, 500);
+  if (isBrowser()) {
+    try {
+      const key = getLeaderboardStorageKey(targetPaperId);
+      window.localStorage.setItem(key, JSON.stringify(updated));
+      window.dispatchEvent(new CustomEvent("parikshapro-leaderboard-updated"));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+  return updated;
+}
+
+export function resetLeaderboard(paperId?: string): Submission[] {
+  const defaultList =
+    !paperId || paperId === DEFAULT_SAMPLE_PAPER.id ? SAMPLE_LEADERBOARD : [];
+  if (isBrowser()) {
+    try {
+      const key = getLeaderboardStorageKey(paperId);
+      window.localStorage.setItem(key, JSON.stringify(defaultList));
+      window.dispatchEvent(new CustomEvent("parikshapro-leaderboard-updated"));
+    } catch {
+      // Ignore
+    }
+  }
+  return defaultList;
+}

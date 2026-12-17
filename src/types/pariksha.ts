@@ -1,0 +1,18 @@
+export type {
+  ExamLanguage,
+  ExamPattern,
+  Institute,
+  InstituteBranding,
+  InstituteSubscription,
+  MarkingScheme,
+  OptionKey,
+  Paper,
+  Paper as ExamPaper,
+  QuestionItem,
+  QuestionOptions,
+  QuestionType,
+  Submission,
+  Submission as LeaderboardEntry,
+  SubscriptionPlan,
+  SubscriptionStatus,
+} from "@/types/schema";

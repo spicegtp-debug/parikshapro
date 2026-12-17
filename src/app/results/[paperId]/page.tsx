@@ -1,0 +1,321 @@
+"use client";
+
+import React, { Suspense, useEffect, useState } from "react";
+import Link from "next/link";
+import { useParams } from "next/navigation";
+import {
+  ArrowLeft,
+  Check,
+  Copy,
+  Download,
+  FileText,
+  Loader2,
+  Play,
+  Trophy,
+} from "lucide-react";
+import AppShell from "@/components/AppShell";
+import { downloadRankListCsv } from "@/lib/csv";
+import { toInstituteTitleCase } from "@/lib/format";
+import {
+  fetchPaperFromFirestore,
+  subscribeToPaperSubmissions,
+} from "@/lib/firestore-service";
+import { buildShareableQuizUrl } from "@/lib/share";
+import { DEFAULT_INSTITUTE, DEFAULT_SAMPLE_PAPER } from "@/lib/sample-data";
+import { Institute, Paper, Submission } from "@/types/schema";
+
+function formatMmSs(seconds: number): string {
+  const mins = Math.floor(seconds / 60);
+  const secs = seconds % 60;
+  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+}
+
+function ResultsContent() {
+  const params = useParams<{ paperId: string }>();
+  const rawId = params?.paperId;
+  const paperId = rawId ? decodeURIComponent(rawId) : "";
+
+  const [paper, setPaper] = useState<Paper>(DEFAULT_SAMPLE_PAPER);
+  const [institute, setInstitute] = useState<Institute>(DEFAULT_INSTITUTE);
+  const [loading, setLoading] = useState(true);
+  const [notFound, setNotFound] = useState(false);
+
+  const [submissions, setSubmissions] = useState<Submission[]>([]);
+  const [syncSource, setSyncSource] = useState<"firestore" | "local">("local");
+  const [copiedUrl, setCopiedUrl] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    async function load() {
+      if (!paperId) {
+        setNotFound(true);
+        setLoading(false);
+        return;
+      }
+      setLoading(true);
+      const res = await fetchPaperFromFirestore(paperId);
+      if (!active) return;
+      if (!res) {
+        setNotFound(true);
+        setLoading(false);
+        return;
+      }
+      setPaper(res.paper);
+      setInstitute(res.institute);
+      setNotFound(false);
+      setLoading(false);
+    }
+    void load();
+    return () => {
+      active = false;
+    };
+  }, [paperId]);
+
+  useEffect(() => {
+    if (!paperId || notFound) return;
+    const unsubscribe = subscribeToPaperSubmissions(
+      paperId,
+      (entries, source) => {
+        setSubmissions(entries);
+        setSyncSource(source);
+      }
+    );
+    return () => unsubscribe();
+  }, [paperId, notFound]);
+
+  if (loading) {
+    return (
+      <div className="mx-auto flex max-w-6xl items-center justify-center px-4 py-16 text-sm text-slate-500">
+        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+        Loading results...
+      </div>
+    );
+  }
+
+  if (notFound) {
+    return (
+      <div className="mx-auto max-w-xl px-4 py-16 text-center">
+        <div className="rounded-lg border border-[#E2E8F0] bg-white p-8">
+          <h1 className="text-base font-semibold text-[#0F172A]">
+            Results Not Found
+          </h1>
+          <p className="mt-1 text-xs text-slate-500">
+            Could not locate a paper with ID &ldquo;{paperId}&rdquo;.
+          </p>
+          <Link
+            href="/"
+            className="mt-4 inline-flex items-center gap-1.5 rounded-md bg-[#0F172A] px-3.5 py-2 text-xs font-medium text-white hover:bg-slate-800"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            Back to Overview
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
+  const highestScore =
+    submissions.length > 0
+      ? Math.max(...submissions.map((s) => s.score))
+      : 0;
+  const averageScore =
+    submissions.length > 0
+      ? Number(
+          (
+            submissions.reduce((sum, s) => sum + s.score, 0) /
+            submissions.length
+          ).toFixed(2)
+        )
+      : 0;
+
+  const handleCopyQuizUrl = async () => {
+    const url = buildShareableQuizUrl(paper);
+    await navigator.clipboard.writeText(url).catch(() => {});
+    setCopiedUrl(true);
+    setTimeout(() => setCopiedUrl(false), 2000);
+  };
+
+  return (
+    <div className="mx-auto max-w-6xl space-y-6 px-4 py-6 sm:px-6">
+      {/* Header */}
+      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+        <div>
+          <div className="flex items-center gap-2 text-xs text-slate-500 mb-1">
+            <Link href="/" className="hover:text-[#0F172A] inline-flex items-center gap-1">
+              <ArrowLeft className="h-3.5 w-3.5" />
+              Overview
+            </Link>
+            <span>/</span>
+            <span>{toInstituteTitleCase(institute.instituteName)}</span>
+          </div>
+          <h1 className="text-xl font-semibold tracking-tight text-[#0F172A]">
+            {paper.title} — Live Results
+          </h1>
+          <p className="mt-0.5 text-xs text-slate-500">
+            {paper.courseName || paper.pattern} • Marking: +
+            {paper.markingScheme?.positiveMark ?? 1} / -
+            {paper.markingScheme?.negativeMark ?? 0} •{" "}
+            {syncSource === "firestore" ? "Firestore Live" : "Local Mode"}
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void handleCopyQuizUrl()}
+            className="inline-flex items-center gap-1.5 rounded-md border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-medium text-[#2563EB] hover:bg-blue-50/50"
+          >
+            {copiedUrl ? (
+              <>
+                <Check className="h-3.5 w-3.5" />
+                Quiz Link Copied
+              </>
+            ) : (
+              <>
+                <Copy className="h-3.5 w-3.5" />
+                Copy /quiz/{paper.id}
+              </>
+            )}
+          </button>
+
+          <Link
+            href={`/quiz/${encodeURIComponent(paper.id)}`}
+            className="inline-flex items-center gap-1.5 rounded-md border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-medium text-[#0F172A] hover:bg-slate-50"
+          >
+            <Play className="h-3.5 w-3.5 text-slate-500" />
+            Open Mock Test
+          </Link>
+
+          <button
+            type="button"
+            disabled={submissions.length === 0}
+            onClick={() => downloadRankListCsv(submissions, paper.title)}
+            className="inline-flex items-center gap-1.5 rounded-md bg-[#0F172A] px-3.5 py-2 text-xs font-medium text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-45"
+          >
+            <Download className="h-3.5 w-3.5" />
+            Download Rank List (CSV)
+          </button>
+        </div>
+      </div>
+
+      {/* KPIs */}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <div className="rounded-lg border border-[#E2E8F0] bg-white p-4">
+          <span className="text-xs font-medium text-slate-500">
+            Total Submissions
+          </span>
+          <p className="mt-1.5 text-2xl font-semibold text-[#0F172A]">
+            {submissions.length}
+          </p>
+        </div>
+        <div className="rounded-lg border border-[#E2E8F0] bg-white p-4">
+          <span className="text-xs font-medium text-slate-500">
+            Highest Score
+          </span>
+          <p className="mt-1.5 text-2xl font-semibold text-[#2563EB]">
+            {highestScore}
+          </p>
+        </div>
+        <div className="rounded-lg border border-[#E2E8F0] bg-white p-4">
+          <span className="text-xs font-medium text-slate-500">
+            Average Score
+          </span>
+          <p className="mt-1.5 text-2xl font-semibold text-[#0F172A]">
+            {averageScore}
+          </p>
+        </div>
+      </div>
+
+      {/* Combined Leaderboard Table */}
+      <div className="rounded-lg border border-[#E2E8F0] bg-white overflow-hidden">
+        <div className="flex items-center justify-between border-b border-[#E2E8F0] px-5 py-3.5">
+          <div className="flex items-center gap-2">
+            <Trophy className="h-4 w-4 text-[#F59E0B]" />
+            <h2 className="text-sm font-semibold text-[#0F172A]">
+              Combined Rank List
+            </h2>
+          </div>
+          <Link
+            href="/paper"
+            className="inline-flex items-center gap-1 text-xs font-medium text-[#2563EB] hover:underline"
+          >
+            <FileText className="h-3.5 w-3.5" />
+            Open A4 Paper
+          </Link>
+        </div>
+
+        <div className="overflow-x-auto">
+          {submissions.length === 0 ? (
+            <div className="px-5 py-10 text-center text-xs text-slate-500">
+              No student submissions recorded yet for this paper.
+            </div>
+          ) : (
+            <table className="w-full border-collapse text-left text-xs">
+              <thead>
+                <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-[11px] font-medium uppercase tracking-wider text-slate-500">
+                  <th className="px-5 py-3">Rank</th>
+                  <th className="px-4 py-3">Register No</th>
+                  <th className="px-4 py-3">Name</th>
+                  <th className="px-4 py-3">Phone</th>
+                  <th className="px-4 py-3">Score</th>
+                  <th className="px-4 py-3">Correct / Wrong</th>
+                  <th className="px-4 py-3">Time</th>
+                  <th className="px-5 py-3 text-right">Submitted Time</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#E2E8F0]">
+                {submissions.map((entry, idx) => (
+                  <tr
+                    key={entry.id}
+                    className="transition-colors hover:bg-[#F8FAFC]"
+                  >
+                    <td className="px-5 py-3 font-semibold text-[#0F172A]">
+                      #{idx + 1}
+                    </td>
+                    <td className="px-4 py-3 font-mono font-medium text-[#0F172A]">
+                      {entry.registerNumber}
+                    </td>
+                    <td className="px-4 py-3 font-medium text-[#0F172A]">
+                      {entry.name}
+                    </td>
+                    <td className="px-4 py-3 font-mono text-slate-600">
+                      {entry.phone || "—"}
+                    </td>
+                    <td className="px-4 py-3 font-semibold text-[#2563EB]">
+                      {entry.score} / {entry.maxScore}
+                    </td>
+                    <td className="px-4 py-3 text-slate-600">
+                      {entry.correctCount}✓ / {entry.wrongCount}✗
+                    </td>
+                    <td className="px-4 py-3 font-mono text-slate-600">
+                      {formatMmSs(entry.timeTakenSeconds)}
+                    </td>
+                    <td className="px-5 py-3 text-right text-slate-500">
+                      {new Date(entry.submittedAt).toLocaleString()}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default function ResultsPage() {
+  return (
+    <AppShell pageTitle="Live Results">
+      <Suspense
+        fallback={
+          <div className="mx-auto max-w-6xl px-4 py-16 text-center text-sm text-slate-500">
+            Loading live results...
+          </div>
+        }
+      >
+        <ResultsContent />
+      </Suspense>
+    </AppShell>
+  );
+}
