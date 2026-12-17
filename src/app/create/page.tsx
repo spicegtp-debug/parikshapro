@@ -657,7 +657,7 @@ export default function CreatePage() {
                     stopVoiceDictation();
                     setInputMode("upload");
                   }}
-                  className={`flex items-center justify-center gap-2 rounded-lg py-2.5 text-xs font-semibold transition ${
+                  className={`flex min-h-[44px] items-center justify-center gap-2 rounded-lg py-2.5 text-xs font-semibold transition ${
                     inputMode === "upload"
                       ? "bg-white text-[#0F172A] shadow-xs"
                       : "text-slate-600 hover:text-[#0F172A]"
@@ -669,7 +669,7 @@ export default function CreatePage() {
                 <button
                   type="button"
                   onClick={() => setInputMode("text")}
-                  className={`flex items-center justify-center gap-2 rounded-lg py-2.5 text-xs font-semibold transition ${
+                  className={`flex min-h-[44px] items-center justify-center gap-2 rounded-lg py-2.5 text-xs font-semibold transition ${
                     inputMode === "text"
                       ? "bg-white text-[#0F172A] shadow-xs"
                       : "text-slate-600 hover:text-[#0F172A]"
@@ -730,7 +730,7 @@ export default function CreatePage() {
                     <button
                       type="button"
                       onClick={() => void openScanner()}
-                      className="flex w-full items-center justify-center gap-2 rounded-lg border border-[#E2E8F0] bg-white px-4 py-2.5 text-xs font-semibold text-[#0F172A] transition hover:bg-[#F8FAFC]"
+                      className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-lg border border-[#E2E8F0] bg-white px-4 py-2.5 text-xs font-semibold text-[#0F172A] transition hover:bg-[#F8FAFC]"
                     >
                       <Camera className="h-4 w-4 text-[#2563EB]" />
                       Scan / Take Photo
@@ -783,7 +783,7 @@ export default function CreatePage() {
                     value={rawText}
                     onChange={(e) => setRawText(e.target.value)}
                     placeholder="e.g., Focus on dates, articles & statement-type traps"
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-[#0F172A] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20"
+                    className="min-h-[44px] w-full rounded-lg border border-slate-300 px-3 py-2 text-base sm:text-sm text-[#0F172A] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20"
                   />
                 </div>
               </div>
@@ -812,7 +812,7 @@ export default function CreatePage() {
                     value={rawText}
                     onChange={(e) => setRawText(e.target.value)}
                     placeholder="Paste or dictate Malayalam / English / Tamil SCERT textbook paragraphs, class notes, or syllabus topics here..."
-                    className={`font-malayalam w-full rounded-xl border p-3.5 pb-12 text-sm text-[#0F172A] transition focus:outline-none ${
+                    className={`font-malayalam w-full rounded-xl border p-3.5 pb-14 text-base sm:text-sm text-[#0F172A] transition focus:outline-none ${
                       isListening
                         ? "border-red-500 ring-2 ring-red-500/25"
                         : "border-slate-300 focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/20"
@@ -820,7 +820,7 @@ export default function CreatePage() {
                   />
 
                   {/* Bottom-left Listening status / browser hint */}
-                  <div className="pointer-events-none absolute bottom-3 left-3.5 flex items-center gap-2 max-w-[75%]">
+                  <div className="pointer-events-none absolute bottom-3 left-3.5 flex items-center gap-2 max-w-[72%]">
                     {isListening ? (
                       <span className="inline-flex items-center gap-1.5 rounded-full bg-red-50 px-2.5 py-0.5 text-[11px] font-medium text-red-700 border border-red-200">
                         <span className="h-2 w-2 rounded-full bg-red-600 animate-pulse" />
@@ -839,7 +839,7 @@ export default function CreatePage() {
                     ) : null}
                   </div>
 
-                  {/* Circular Voice Dictation Mic Button */}
+                  {/* Circular Voice Dictation Mic Button (44px touch target) */}
                   {speechSupported && (
                     <button
                       type="button"
@@ -856,16 +856,16 @@ export default function CreatePage() {
                               language
                             )})`
                       }
-                      className={`absolute bottom-2.5 right-2.5 flex h-8 w-8 items-center justify-center rounded-full border transition ${
+                      className={`absolute bottom-2.5 right-2.5 flex h-11 w-11 items-center justify-center rounded-full border transition ${
                         isListening
                           ? "border-red-500 bg-red-600 text-white animate-pulse"
                           : "border-[#E2E8F0] bg-[#F8FAFC] text-slate-600 hover:border-[#0F172A] hover:bg-[#0F172A] hover:text-white"
                       }`}
                     >
                       {isListening ? (
-                        <MicOff className="h-4 w-4" />
+                        <MicOff className="h-5 w-5" />
                       ) : (
-                        <Mic className="h-4 w-4" />
+                        <Mic className="h-5 w-5" />
                       )}
                     </button>
                   )}
@@ -883,7 +883,7 @@ export default function CreatePage() {
                 value={paperTitle}
                 onChange={(e) => setPaperTitle(e.target.value)}
                 placeholder="e.g., LDC RankMaker Unit Test - 04"
-                className="w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-[#0F172A] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20"
+                className="min-h-[44px] w-full rounded-lg border border-slate-300 px-3.5 py-2 text-base sm:text-sm text-[#0F172A] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20"
               />
             </div>
 
@@ -900,7 +900,7 @@ export default function CreatePage() {
                 id="language-select"
                 value={language}
                 onChange={(e) => setLanguage(e.target.value as ExamLanguage)}
-                className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-semibold text-[#0F172A] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20"
+                className="min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-base sm:text-sm font-semibold text-[#0F172A] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20"
               >
                 <option value="Malayalam">Malayalam (മലയാളം)</option>
                 <option value="English">English</option>
@@ -1013,7 +1013,7 @@ export default function CreatePage() {
                         <button
                           type="button"
                           onClick={() => toggleFormat(fmt.id)}
-                          className="flex items-start gap-2 text-left flex-1 min-w-0"
+                          className="flex min-h-[44px] items-center gap-2.5 text-left flex-1 min-w-0"
                         >
                           <span
                             className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
@@ -1057,7 +1057,7 @@ export default function CreatePage() {
                               }));
                             }}
                             aria-label={`Marks per ${fmt.label} question`}
-                            className="w-16 rounded border border-[#E2E8F0] bg-white px-2 py-0.5 text-right text-xs font-semibold text-[#0F172A] focus:border-[#2563EB] focus:outline-none"
+                            className="min-h-[38px] w-20 rounded border border-[#E2E8F0] bg-white px-2 py-1 text-right text-base sm:text-xs font-semibold text-[#0F172A] focus:border-[#2563EB] focus:outline-none"
                           />
                         </div>
                       )}
@@ -1088,7 +1088,7 @@ export default function CreatePage() {
                     value={customTotalMarks}
                     placeholder={String(estimatedTotalMarks)}
                     onChange={(e) => setCustomTotalMarks(e.target.value)}
-                    className="w-24 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-right text-xs font-bold text-[#0F172A] focus:border-[#2563EB] focus:outline-none"
+                    className="min-h-[44px] w-24 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-right text-base sm:text-xs font-bold text-[#0F172A] focus:border-[#2563EB] focus:outline-none"
                   />
                   {customTotalMarks.trim() && (
                     <button
@@ -1114,7 +1114,7 @@ export default function CreatePage() {
                     key={n}
                     type="button"
                     onClick={() => setCount(n)}
-                    className={`rounded-lg border py-2 text-xs font-bold transition ${
+                    className={`min-h-[44px] rounded-lg border py-2 text-xs font-bold transition ${
                       count === n
                         ? "border-[#0F172A] bg-[#0F172A] text-[#F59E0B]"
                         : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
@@ -1133,23 +1133,29 @@ export default function CreatePage() {
               </div>
             )}
 
-            <button
-              type="submit"
-              disabled={loading || trialStatus.isLocked || !subCheck.active}
-              className="flex w-full items-center justify-center gap-2 rounded-md bg-[#0F172A] px-4 py-3 text-xs font-semibold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              {loading ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  <span>Generating {count} Questions...</span>
-                </>
-              ) : (
-                <>
-                  <FilePlus2 className="h-4 w-4" />
-                  <span>Generate {count} Questions</span>
-                </>
-              )}
-            </button>
+            {/* Sticky bottom bar on mobile, static inline button on tablet/desktop */}
+            <div className="sticky bottom-[58px] z-20 -mx-5 border-t border-[#E2E8F0] bg-white/95 px-5 py-3 backdrop-blur md:static md:mx-0 md:border-t-0 md:bg-transparent md:p-0 md:backdrop-blur-none">
+              <button
+                type="submit"
+                disabled={loading || trialStatus.isLocked || !subCheck.active}
+                className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-md bg-[#0F172A] px-4 py-3 text-sm sm:text-xs font-semibold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {loading ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <span>Generating {count} Questions...</span>
+                  </>
+                ) : (
+                  <>
+                    <FilePlus2 className="h-4 w-4" />
+                    <span>
+                      Generate Question Paper ({count} Qs •{" "}
+                      {effectiveTotalMarks}m)
+                    </span>
+                  </>
+                )}
+              </button>
+            </div>
           </form>
 
           {/* Output Preview Panel */}

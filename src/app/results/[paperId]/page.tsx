@@ -170,7 +170,7 @@ function ResultsContent() {
           <button
             type="button"
             onClick={() => void handleCopyQuizUrl()}
-            className="inline-flex items-center gap-1.5 rounded-md border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-medium text-[#2563EB] hover:bg-blue-50/50"
+            className="inline-flex min-h-[44px] sm:min-h-0 items-center gap-1.5 rounded-md border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-medium text-[#2563EB] hover:bg-blue-50/50"
           >
             {copiedUrl ? (
               <>
@@ -187,7 +187,7 @@ function ResultsContent() {
 
           <Link
             href={`/quiz/${encodeURIComponent(paper.id)}`}
-            className="inline-flex items-center gap-1.5 rounded-md border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-medium text-[#0F172A] hover:bg-slate-50"
+            className="inline-flex min-h-[44px] sm:min-h-0 items-center gap-1.5 rounded-md border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-medium text-[#0F172A] hover:bg-slate-50"
           >
             <Play className="h-3.5 w-3.5 text-slate-500" />
             Open Mock Test
@@ -195,7 +195,7 @@ function ResultsContent() {
 
           <Link
             href={`/results/${encodeURIComponent(paper.id)}/scan`}
-            className="inline-flex items-center gap-1.5 rounded-md border border-[#2563EB]/30 bg-blue-50 px-3 py-2 text-xs font-semibold text-[#2563EB] hover:bg-blue-100/70"
+            className="inline-flex min-h-[44px] sm:min-h-0 items-center gap-1.5 rounded-md border border-[#2563EB]/30 bg-blue-50 px-3 py-2 text-xs font-semibold text-[#2563EB] hover:bg-blue-100/70"
           >
             <ScanLine className="h-3.5 w-3.5" />
             Scan OMR Sheet
@@ -205,7 +205,7 @@ function ResultsContent() {
             type="button"
             disabled={submissions.length === 0}
             onClick={() => downloadRankListCsv(submissions, paper.title)}
-            className="inline-flex items-center gap-1.5 rounded-md bg-[#0F172A] px-3.5 py-2 text-xs font-medium text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-45"
+            className="inline-flex min-h-[44px] sm:min-h-0 items-center gap-1.5 rounded-md bg-[#0F172A] px-3.5 py-2 text-xs font-medium text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-45"
           >
             <Download className="h-3.5 w-3.5" />
             Download Rank List (CSV)
@@ -259,74 +259,124 @@ function ResultsContent() {
           </Link>
         </div>
 
-        <div className="overflow-x-auto">
-          {submissions.length === 0 ? (
-            <div className="px-5 py-10 text-center text-xs text-slate-500">
-              No student submissions recorded yet for this paper.
-            </div>
-          ) : (
-            <table className="w-full border-collapse text-left text-xs">
-              <thead>
-                <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-[11px] font-medium uppercase tracking-wider text-slate-500">
-                  <th className="px-5 py-3">Rank</th>
-                  <th className="px-4 py-3">Register No</th>
-                  <th className="px-4 py-3">Name</th>
-                  <th className="px-4 py-3">Phone</th>
-                  <th className="px-4 py-3">Score</th>
-                  <th className="px-4 py-3">Correct / Wrong</th>
-                  <th className="px-4 py-3">Time</th>
-                  <th className="px-4 py-3">Submitted Time</th>
-                  <th className="px-5 py-3 text-right">Rank Card</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#E2E8F0]">
-                {submissions.map((entry, idx) => (
-                  <tr
-                    key={entry.id}
-                    className="transition-colors hover:bg-[#F8FAFC]"
-                  >
-                    <td className="px-5 py-3 font-semibold text-[#0F172A]">
-                      #{idx + 1}
-                    </td>
-                    <td className="px-4 py-3 font-mono font-medium text-[#0F172A]">
-                      {entry.registerNumber}
-                    </td>
-                    <td className="px-4 py-3 font-medium text-[#0F172A]">
-                      {entry.name}
-                    </td>
-                    <td className="px-4 py-3 font-mono text-slate-600">
-                      {entry.phone || "—"}
-                    </td>
-                    <td className="px-4 py-3 font-semibold text-[#2563EB]">
-                      {entry.score} / {entry.maxScore}
-                    </td>
-                    <td className="px-4 py-3 text-slate-600">
-                      {entry.correctCount}✓ / {entry.wrongCount}✗
-                    </td>
-                    <td className="px-4 py-3 font-mono text-slate-600">
-                      {formatMmSs(entry.timeTakenSeconds)}
-                    </td>
-                    <td className="px-4 py-3 text-slate-500">
-                      {new Date(entry.submittedAt).toLocaleString()}
-                    </td>
-                    <td className="px-5 py-3 text-right">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setRankCardTarget({ entry, rank: idx + 1 })
-                        }
-                        className="inline-flex items-center gap-1.5 rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100"
+        {submissions.length === 0 ? (
+          <div className="px-5 py-10 text-center text-xs text-slate-500">
+            No student submissions recorded yet for this paper.
+          </div>
+        ) : (
+          <>
+            {/* Mobile Compact Stacked Cards (< 768px) */}
+            <div className="divide-y divide-[#E2E8F0] md:hidden">
+              {submissions.map((entry, idx) => (
+                <div key={entry.id} className="space-y-3 p-4">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span
+                        className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
+                          idx === 0
+                            ? "bg-[#0F172A] text-[#F59E0B]"
+                            : "bg-slate-100 text-[#0F172A]"
+                        }`}
                       >
-                        <MessageCircle className="h-3.5 w-3.5" />
-                        Share Rank Card
-                      </button>
-                    </td>
+                        #{idx + 1}
+                      </span>
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-semibold text-[#0F172A]">
+                          {entry.name}
+                        </p>
+                        <p className="font-mono text-[11px] text-slate-500">
+                          {entry.registerNumber} •{" "}
+                          {formatMmSs(entry.timeTakenSeconds)}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="shrink-0 text-right">
+                      <p className="text-sm font-bold text-[#2563EB]">
+                        {entry.score} / {entry.maxScore}
+                      </p>
+                      <p className="text-[11px] text-slate-500">
+                        {entry.correctCount}✓ / {entry.wrongCount}✗
+                      </p>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setRankCardTarget({ entry, rank: idx + 1 })}
+                    className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
+                  >
+                    <MessageCircle className="h-4 w-4" />
+                    Share Rank Card
+                  </button>
+                </div>
+              ))}
+            </div>
+
+            {/* Tablet & Desktop Overflow Table */}
+            <div className="hidden overflow-x-auto md:block">
+              <table className="w-full border-collapse text-left text-xs">
+                <thead>
+                  <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-[11px] font-medium uppercase tracking-wider text-slate-500">
+                    <th className="px-5 py-3">Rank</th>
+                    <th className="px-4 py-3">Register No</th>
+                    <th className="px-4 py-3">Name</th>
+                    <th className="px-4 py-3">Phone</th>
+                    <th className="px-4 py-3">Score</th>
+                    <th className="px-4 py-3">Correct / Wrong</th>
+                    <th className="px-4 py-3">Time</th>
+                    <th className="px-4 py-3">Submitted Time</th>
+                    <th className="px-5 py-3 text-right">Rank Card</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </div>
+                </thead>
+                <tbody className="divide-y divide-[#E2E8F0]">
+                  {submissions.map((entry, idx) => (
+                    <tr
+                      key={entry.id}
+                      className="transition-colors hover:bg-[#F8FAFC]"
+                    >
+                      <td className="px-5 py-3 font-semibold text-[#0F172A]">
+                        #{idx + 1}
+                      </td>
+                      <td className="px-4 py-3 font-mono font-medium text-[#0F172A]">
+                        {entry.registerNumber}
+                      </td>
+                      <td className="px-4 py-3 font-medium text-[#0F172A]">
+                        {entry.name}
+                      </td>
+                      <td className="px-4 py-3 font-mono text-slate-600">
+                        {entry.phone || "—"}
+                      </td>
+                      <td className="px-4 py-3 font-semibold text-[#2563EB]">
+                        {entry.score} / {entry.maxScore}
+                      </td>
+                      <td className="px-4 py-3 text-slate-600">
+                        {entry.correctCount}✓ / {entry.wrongCount}✗
+                      </td>
+                      <td className="px-4 py-3 font-mono text-slate-600">
+                        {formatMmSs(entry.timeTakenSeconds)}
+                      </td>
+                      <td className="px-4 py-3 text-slate-500">
+                        {new Date(entry.submittedAt).toLocaleString()}
+                      </td>
+                      <td className="px-5 py-3 text-right">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setRankCardTarget({ entry, rank: idx + 1 })
+                          }
+                          className="inline-flex min-h-[36px] items-center gap-1.5 rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100"
+                        >
+                          <MessageCircle className="h-3.5 w-3.5" />
+                          Share Rank Card
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
       </div>
 
       <RankCardModal

@@ -575,14 +575,14 @@ export default function QuizRunner({
                   {t.studentNameLabel} *
                 </label>
                 <div className="relative">
-                  <User className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+                  <User className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-slate-400" />
                   <input
                     type="text"
                     required
                     value={studentName}
                     onChange={(e) => setStudentName(e.target.value)}
                     placeholder={t.studentNamePlaceholder}
-                    className="w-full rounded-md border border-[#E2E8F0] pl-9 pr-3.5 py-2 text-sm text-[#0F172A] focus:border-[#0F172A] focus:outline-none"
+                    className="min-h-[44px] w-full rounded-md border border-[#E2E8F0] pl-9 pr-3.5 py-2.5 text-base sm:text-sm text-[#0F172A] focus:border-[#0F172A] focus:outline-none"
                   />
                 </div>
               </div>
@@ -592,14 +592,14 @@ export default function QuizRunner({
                   {t.registerNumberLabel} *
                 </label>
                 <div className="relative">
-                  <Hash className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+                  <Hash className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-slate-400" />
                   <input
                     type="text"
                     required
                     value={registerNumber}
                     onChange={(e) => setRegisterNumber(e.target.value)}
                     placeholder={t.registerNumberPlaceholder}
-                    className="w-full rounded-md border border-[#E2E8F0] pl-9 pr-3.5 py-2 text-sm uppercase text-[#0F172A] focus:border-[#0F172A] focus:outline-none"
+                    className="min-h-[44px] w-full rounded-md border border-[#E2E8F0] pl-9 pr-3.5 py-2.5 text-base sm:text-sm uppercase text-[#0F172A] focus:border-[#0F172A] focus:outline-none"
                   />
                 </div>
               </div>
@@ -609,13 +609,13 @@ export default function QuizRunner({
                   {t.mobileLabel}
                 </label>
                 <div className="relative">
-                  <Phone className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+                  <Phone className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-slate-400" />
                   <input
                     type="tel"
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
                     placeholder={t.mobilePlaceholder}
-                    className="w-full rounded-md border border-[#E2E8F0] pl-9 pr-3.5 py-2 text-sm text-[#0F172A] focus:border-[#0F172A] focus:outline-none"
+                    className="min-h-[44px] w-full rounded-md border border-[#E2E8F0] pl-9 pr-3.5 py-2.5 text-base sm:text-sm text-[#0F172A] focus:border-[#0F172A] focus:outline-none"
                   />
                 </div>
               </div>
@@ -631,7 +631,7 @@ export default function QuizRunner({
             <button
               type="submit"
               disabled={checkingStart}
-              className="flex w-full items-center justify-center gap-2 rounded-md bg-[#0F172A] px-4 py-3 text-xs font-semibold text-white transition hover:bg-slate-800 disabled:opacity-50"
+              className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-md bg-[#0F172A] px-4 py-3 text-sm sm:text-xs font-semibold text-white transition hover:bg-slate-800 disabled:opacity-50"
             >
               {checkingStart ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -781,14 +781,14 @@ export default function QuizRunner({
                         [currentQuestion.id]: optKey,
                       }))
                     }
-                    className={`font-malayalam flex w-full items-start gap-3 rounded-md border p-3.5 text-left text-sm transition ${
+                    className={`font-malayalam flex min-h-[52px] w-full items-center gap-3.5 rounded-lg border p-4 text-left text-base sm:text-sm transition active:scale-[0.99] ${
                       selected
-                        ? "border-[#0F172A] bg-slate-50 font-semibold text-[#0F172A]"
+                        ? "border-[#0F172A] bg-slate-50 font-semibold text-[#0F172A] ring-1 ring-[#0F172A]"
                         : "border-[#E2E8F0] bg-white text-slate-700 hover:bg-[#F8FAFC]"
                     }`}
                   >
                     <span
-                      className={`flex h-6 w-6 shrink-0 items-center justify-center rounded text-xs font-bold ${
+                      className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-xs font-bold ${
                         selected
                           ? "bg-[#0F172A] text-white"
                           : "bg-slate-100 text-slate-700"
@@ -796,7 +796,7 @@ export default function QuizRunner({
                     >
                       {optKey}
                     </span>
-                    <span className="pt-0.5">
+                    <span className="leading-snug">
                       {currentQuestion.options[optKey]}
                     </span>
                   </button>
@@ -804,14 +804,14 @@ export default function QuizRunner({
               })}
             </div>
 
-            {/* Navigation Footer */}
-            <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-[#E2E8F0] pt-4">
+            {/* Sticky Bottom Navigation Footer on Mobile */}
+            <div className="sticky bottom-0 z-20 -mx-5 mt-6 flex flex-wrap items-center justify-between gap-2.5 border-t border-[#E2E8F0] bg-white/95 px-5 py-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] backdrop-blur sm:static sm:mx-0 sm:bg-transparent sm:px-0 sm:pb-0 sm:pt-4 sm:backdrop-blur-none">
               <div className="flex items-center gap-2">
                 <button
                   type="button"
                   disabled={currentIdx === 0}
                   onClick={() => setCurrentIdx((i) => Math.max(0, i - 1))}
-                  className="inline-flex items-center gap-1 rounded-md border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                  className="inline-flex min-h-[44px] items-center gap-1 rounded-md border border-[#E2E8F0] bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40"
                 >
                   <ChevronLeft className="h-4 w-4" />
                   {t.prev}
@@ -826,7 +826,7 @@ export default function QuizRunner({
                         return next;
                       })
                     }
-                    className="rounded-md border border-[#E2E8F0] px-3 py-2 text-xs font-medium text-slate-500 hover:bg-slate-50"
+                    className="min-h-[44px] rounded-md border border-[#E2E8F0] px-3 py-2 text-xs font-medium text-slate-500 hover:bg-slate-50"
                   >
                     {t.clear}
                   </button>
@@ -842,7 +842,7 @@ export default function QuizRunner({
                         Math.min(quizQuestions.length - 1, i + 1)
                       )
                     }
-                    className="inline-flex items-center gap-1 rounded-md border border-[#E2E8F0] bg-white px-3.5 py-2 text-xs font-medium text-[#0F172A] hover:bg-slate-50"
+                    className="inline-flex min-h-[44px] items-center gap-1 rounded-md border border-[#E2E8F0] bg-white px-4 py-2 text-xs font-semibold text-[#0F172A] hover:bg-slate-50"
                   >
                     {t.next}
                     <ChevronRight className="h-4 w-4" />
@@ -853,7 +853,7 @@ export default function QuizRunner({
                   type="button"
                   disabled={submitting}
                   onClick={() => void finalizeQuiz()}
-                  className="inline-flex items-center gap-1.5 rounded-md bg-[#0F172A] px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-md bg-[#0F172A] px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
                 >
                   <Send className="h-3.5 w-3.5" />
                   {t.submitTest}

@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Inter, Noto_Sans_Malayalam, Noto_Sans_Tamil } from "next/font/google";
 import "./globals.css";
 
@@ -22,10 +22,27 @@ const notoTamil = Noto_Sans_Tamil({
   display: "swap",
 });
 
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+  themeColor: "#0F172A",
+};
+
 export const metadata: Metadata = {
   title: "ParikshaPro — Exam Authoring & Mock Test Workspace",
   description:
     "Question paper authoring, white-label A4 & OMR print studio, and online mock test workspace for Kerala coaching centers.",
+  manifest: "/manifest.json",
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "default",
+    title: "ParikshaPro",
+  },
+  icons: {
+    icon: "/parikshapro-logo.jpg",
+    apple: "/parikshapro-logo.jpg",
+  },
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

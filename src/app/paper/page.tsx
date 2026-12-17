@@ -375,7 +375,7 @@ export default function PaperPage() {
             <button
               type="button"
               onClick={handlePrint}
-              className="inline-flex items-center gap-1.5 rounded-md bg-[#0F172A] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-slate-800"
+              className="inline-flex min-h-[44px] sm:min-h-0 items-center gap-1.5 rounded-md bg-[#0F172A] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-slate-800"
             >
               <Printer className="h-3.5 w-3.5" />
               {mode === "omr" ? "Print OMR A4" : "Print / Download A4 PDF"}
@@ -498,7 +498,7 @@ export default function PaperPage() {
               <button
                 type="button"
                 onClick={() => setMode("student")}
-                className={`rounded px-3 py-1.5 text-xs font-semibold transition ${
+                className={`min-h-[44px] sm:min-h-0 rounded px-3 py-1.5 text-xs font-semibold transition ${
                   mode === "student"
                     ? "bg-[#0F172A] text-white"
                     : "text-slate-600 hover:text-[#0F172A]"
@@ -509,7 +509,7 @@ export default function PaperPage() {
               <button
                 type="button"
                 onClick={() => setMode("teacher")}
-                className={`rounded px-3 py-1.5 text-xs font-semibold transition ${
+                className={`min-h-[44px] sm:min-h-0 rounded px-3 py-1.5 text-xs font-semibold transition ${
                   mode === "teacher"
                     ? "bg-[#0F172A] text-white"
                     : "text-slate-600 hover:text-[#0F172A]"
@@ -746,7 +746,7 @@ export default function PaperPage() {
                             question: e.target.value,
                           })
                         }
-                        className="font-malayalam w-full rounded-lg border border-slate-300 p-2.5 text-sm focus:border-[#2563EB] focus:outline-none"
+                        className="font-malayalam w-full rounded-lg border border-slate-300 p-2.5 text-base sm:text-sm focus:border-[#2563EB] focus:outline-none"
                       />
 
                       {(draftQuestion.questionType || "mcq") === "mcq" ? (
@@ -785,7 +785,7 @@ export default function PaperPage() {
                                     },
                                   })
                                 }
-                                className="font-malayalam w-full rounded-md border border-slate-300 px-2.5 py-1 text-xs focus:border-[#2563EB] focus:outline-none"
+                                className="font-malayalam min-h-[40px] sm:min-h-0 w-full rounded-md border border-slate-300 px-2.5 py-1 text-base sm:text-xs focus:border-[#2563EB] focus:outline-none"
                               />
                             </div>
                           ))}
@@ -804,7 +804,7 @@ export default function PaperPage() {
                                 correctAnswer: e.target.value,
                               })
                             }
-                            className="font-malayalam w-full rounded-lg border border-slate-300 p-2 text-xs"
+                            className="font-malayalam w-full rounded-lg border border-slate-300 p-2 text-base sm:text-xs"
                           />
                         </div>
                       )}
@@ -822,7 +822,7 @@ export default function PaperPage() {
                               explanation: e.target.value,
                             })
                           }
-                          className="font-malayalam w-full rounded-lg border border-slate-300 p-2 text-xs"
+                          className="font-malayalam w-full rounded-lg border border-slate-300 p-2 text-base sm:text-xs"
                         />
                       </div>
 

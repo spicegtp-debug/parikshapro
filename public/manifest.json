@@ -1,0 +1,24 @@
+{
+  "name": "ParikshaPro",
+  "short_name": "ParikshaPro",
+  "description": "White-label exam authoring, A4 & OMR print studio, and live mock test workspace for coaching centers.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#FFFFFF",
+  "theme_color": "#0F172A",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "/parikshapro-logo.jpg",
+      "sizes": "192x192",
+      "type": "image/jpeg",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/parikshapro-logo.jpg",
+      "sizes": "512x512",
+      "type": "image/jpeg",
+      "purpose": "any maskable"
+    }
+  ]
+}

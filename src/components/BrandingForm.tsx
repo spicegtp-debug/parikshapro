@@ -214,7 +214,7 @@ export default function BrandingForm({
                   setForm((p) => ({ ...p, instituteName: e.target.value }))
                 }
                 placeholder="e.g., Kannur PSC Academy"
-                className="w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm text-[#0F172A] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20"
+                className="min-h-[44px] w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-base sm:text-sm text-[#0F172A] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20"
               />
             </div>
 
@@ -229,7 +229,7 @@ export default function BrandingForm({
                   setForm((p) => ({ ...p, subtitle: e.target.value }))
                 }
                 placeholder="e.g., Bank Road, Kannur - 670001 • RankMaker Division"
-                className="w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm text-[#0F172A] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20"
+                className="min-h-[44px] w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-base sm:text-sm text-[#0F172A] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20"
               />
             </div>
 
@@ -238,7 +238,7 @@ export default function BrandingForm({
                 Registered Email (Account &amp; Trial ID)
               </label>
               <div className="relative">
-                <Mail className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+                <Mail className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-slate-400" />
                 <input
                   type="email"
                   value={form.email || ""}
@@ -246,7 +246,7 @@ export default function BrandingForm({
                     setForm((p) => ({ ...p, email: e.target.value }))
                   }
                   placeholder="director@kannurpsc.in"
-                  className="w-full rounded-lg border border-slate-300 pl-9 pr-3.5 py-2.5 text-sm text-[#0F172A] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20"
+                  className="min-h-[44px] w-full rounded-lg border border-slate-300 pl-9 pr-3.5 py-2.5 text-base sm:text-sm text-[#0F172A] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20"
                 />
               </div>
             </div>
@@ -256,7 +256,7 @@ export default function BrandingForm({
                 Phone Number
               </label>
               <div className="relative">
-                <Phone className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+                <Phone className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-slate-400" />
                 <input
                   type="text"
                   value={form.phone}
@@ -264,7 +264,7 @@ export default function BrandingForm({
                     setForm((p) => ({ ...p, phone: e.target.value }))
                   }
                   placeholder="+91 98470 12345"
-                  className="w-full rounded-lg border border-slate-300 pl-9 pr-3.5 py-2.5 text-sm text-[#0F172A] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20"
+                  className="min-h-[44px] w-full rounded-lg border border-slate-300 pl-9 pr-3.5 py-2.5 text-base sm:text-sm text-[#0F172A] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20"
                 />
               </div>
             </div>
@@ -280,7 +280,7 @@ export default function BrandingForm({
                   setForm((p) => ({ ...p, examTitle: e.target.value }))
                 }
                 placeholder="Kerala PSC LDC Special Mock Exam"
-                className="w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm text-[#0F172A] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20"
+                className="min-h-[44px] w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-base sm:text-sm text-[#0F172A] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20"
               />
             </div>
 
@@ -289,7 +289,7 @@ export default function BrandingForm({
                 Duration (Minutes)
               </label>
               <div className="relative">
-                <Clock className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+                <Clock className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-slate-400" />
                 <input
                   type="number"
                   min={1}
@@ -301,7 +301,7 @@ export default function BrandingForm({
                       durationMinutes: Math.max(1, Number(e.target.value) || 15),
                     }))
                   }
-                  className="w-full rounded-lg border border-slate-300 pl-9 pr-3.5 py-2.5 text-sm text-[#0F172A] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20"
+                  className="min-h-[44px] w-full rounded-lg border border-slate-300 pl-9 pr-3.5 py-2.5 text-base sm:text-sm text-[#0F172A] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20"
                 />
               </div>
             </div>
@@ -321,7 +321,7 @@ export default function BrandingForm({
                     maxMarks: Math.max(1, Number(e.target.value) || 100),
                   }))
                 }
-                className="w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm text-[#0F172A] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20"
+                className="min-h-[44px] w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-base sm:text-sm text-[#0F172A] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20"
               />
             </div>
           </div>

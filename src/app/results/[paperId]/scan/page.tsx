@@ -483,7 +483,7 @@ function ScanOmrContent() {
 
         <Link
           href={`/results/${encodeURIComponent(paper.id)}`}
-          className="inline-flex items-center gap-1.5 rounded-md border border-[#E2E8F0] bg-white px-3.5 py-2 text-xs font-medium text-[#0F172A] hover:bg-slate-50"
+          className="inline-flex min-h-[44px] sm:min-h-0 items-center gap-1.5 rounded-md border border-[#E2E8F0] bg-white px-3.5 py-2 text-xs font-medium text-[#0F172A] hover:bg-slate-50"
         >
           <Trophy className="h-3.5 w-3.5 text-[#F59E0B]" />
           View Live Rank List
@@ -537,7 +537,7 @@ function ScanOmrContent() {
               <button
                 type="button"
                 onClick={() => cameraInputRef.current?.click()}
-                className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#0F172A] px-4 py-3 text-xs font-semibold text-white transition hover:bg-slate-800"
+                className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-lg bg-[#0F172A] px-4 py-3 text-sm sm:text-xs font-semibold text-white transition hover:bg-slate-800"
               >
                 <Camera className="h-4 w-4 text-[#F59E0B]" />
                 Scan OMR Sheet
@@ -547,7 +547,7 @@ function ScanOmrContent() {
                 <button
                   type="button"
                   onClick={() => uploadInputRef.current?.click()}
-                  className="flex items-center justify-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2.5 text-xs font-semibold text-[#0F172A] hover:bg-slate-100"
+                  className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2.5 text-xs font-semibold text-[#0F172A] hover:bg-slate-100"
                 >
                   <FileUp className="h-3.5 w-3.5 text-[#2563EB]" />
                   Upload Image
@@ -555,7 +555,7 @@ function ScanOmrContent() {
                 <button
                   type="button"
                   onClick={() => void openWebcamModal()}
-                  className="flex items-center justify-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2.5 text-xs font-semibold text-[#0F172A] hover:bg-slate-100"
+                  className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2.5 text-xs font-semibold text-[#0F172A] hover:bg-slate-100"
                 >
                   <ScanLine className="h-3.5 w-3.5 text-[#2563EB]" />
                   Live Webcam
@@ -583,7 +583,7 @@ function ScanOmrContent() {
                 <button
                   type="button"
                   onClick={() => cameraInputRef.current?.click()}
-                  className="rounded-md border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-medium text-[#0F172A] hover:bg-slate-50"
+                  className="min-h-[44px] rounded-md border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-medium text-[#0F172A] hover:bg-slate-50"
                 >
                   Retake Photo
                 </button>
@@ -591,7 +591,7 @@ function ScanOmrContent() {
                   type="button"
                   onClick={() => void handleAnalyzeOmr()}
                   disabled={scanning}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-md bg-[#2563EB] px-3 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-60"
+                  className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-md bg-[#2563EB] px-3 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-60"
                 >
                   {scanning ? (
                     <>
@@ -752,7 +752,7 @@ function ScanOmrContent() {
                                     ? "Mark Unanswered / Skipped"
                                     : `Set marked bubble to ${opt}`
                                 }
-                                className={`h-6 min-w-6 rounded border px-1.5 text-[10px] font-bold transition ${
+                                className={`min-h-[40px] min-w-[36px] sm:min-h-[28px] sm:min-w-[28px] rounded border px-1.5 text-xs sm:text-[10px] font-bold transition ${
                                   active
                                     ? row.status === "correct"
                                       ? "border-emerald-700 bg-emerald-600 text-white"
@@ -796,7 +796,7 @@ function ScanOmrContent() {
                       value={registerNumber}
                       onChange={(e) => setRegisterNumber(e.target.value)}
                       placeholder="e.g., KNR-1045"
-                      className="w-full rounded-md border border-[#E2E8F0] px-3 py-2 text-xs uppercase text-[#0F172A] focus:border-[#0F172A] focus:outline-none"
+                      className="min-h-[44px] w-full rounded-md border border-[#E2E8F0] px-3 py-2 text-base sm:text-xs uppercase text-[#0F172A] focus:border-[#0F172A] focus:outline-none"
                     />
                   </div>
                   <div>
@@ -809,7 +809,7 @@ function ScanOmrContent() {
                       value={studentName}
                       onChange={(e) => setStudentName(e.target.value)}
                       placeholder="e.g., Athira Menon"
-                      className="w-full rounded-md border border-[#E2E8F0] px-3 py-2 text-xs text-[#0F172A] focus:border-[#0F172A] focus:outline-none"
+                      className="min-h-[44px] w-full rounded-md border border-[#E2E8F0] px-3 py-2 text-base sm:text-xs text-[#0F172A] focus:border-[#0F172A] focus:outline-none"
                     />
                   </div>
                   <div>
@@ -821,7 +821,7 @@ function ScanOmrContent() {
                       value={phone}
                       onChange={(e) => setPhone(e.target.value)}
                       placeholder="9847012345"
-                      className="w-full rounded-md border border-[#E2E8F0] px-3 py-2 text-xs text-[#0F172A] focus:border-[#0F172A] focus:outline-none"
+                      className="min-h-[44px] w-full rounded-md border border-[#E2E8F0] px-3 py-2 text-base sm:text-xs text-[#0F172A] focus:border-[#0F172A] focus:outline-none"
                     />
                   </div>
                 </div>
@@ -863,7 +863,7 @@ function ScanOmrContent() {
                   <button
                     type="submit"
                     disabled={saving}
-                    className="inline-flex w-full items-center justify-center gap-2 rounded-md bg-[#0F172A] px-4 py-2.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
+                    className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-md bg-[#0F172A] px-4 py-2.5 text-sm sm:text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
                   >
                     {saving ? (
                       <>
