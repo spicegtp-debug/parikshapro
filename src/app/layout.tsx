@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { Inter, Noto_Sans_Malayalam, Noto_Sans_Tamil } from "next/font/google";
+import PwaServiceWorker from "@/components/PwaServiceWorker";
 import "./globals.css";
 
 const inter = Inter({
@@ -40,8 +41,8 @@ export const metadata: Metadata = {
     title: "ParikshaPro",
   },
   icons: {
-    icon: "/parikshapro-logo.jpg",
-    apple: "/parikshapro-logo.jpg",
+    icon: "/icon-192.png",
+    apple: "/icon-192.png",
   },
 };
 
@@ -52,6 +53,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       className={`${inter.variable} ${notoMalayalam.variable} ${notoTamil.variable} h-full antialiased`}
     >
       <body className="min-h-full flex flex-col bg-white text-[#0F172A] selection:bg-[#2563EB]/15 selection:text-[#0F172A]">
+        <PwaServiceWorker />
         {children}
       </body>
     </html>
