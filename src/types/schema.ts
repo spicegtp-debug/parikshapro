@@ -44,6 +44,21 @@ export interface InstituteSubscription {
   trialStartedAt?: string;
   trialPapersUsed?: number;
   deviceFingerprint?: string;
+  licenseKey?: string;
+}
+
+export interface LicenseRecord {
+  licenseKey: string;
+  instituteId?: string;
+  instituteName: string;
+  ownerEmail: string;
+  phone: string;
+  plan: SubscriptionPlan;
+  status: SubscriptionStatus;
+  createdAt: string;
+  validUntil: string;
+  boundDeviceId: string;
+  activatedAt?: string;
 }
 
 export interface InstituteBranding {

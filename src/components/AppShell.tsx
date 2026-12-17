@@ -201,6 +201,7 @@ function TrialLockGate({
   if (
     pathname?.startsWith("/admin") ||
     pathname?.startsWith("/quiz") ||
+    pathname?.startsWith("/register") ||
     (pathname === "/settings" && searchParams.get("tab") === "billing")
   ) {
     return null;

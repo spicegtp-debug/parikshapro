@@ -2,9 +2,10 @@
 
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
-import { Check, Lock, Receipt } from "lucide-react";
+import { AlertCircle, Check, KeyRound, Lock, Receipt } from "lucide-react";
 import OfflineInvoiceModal from "@/components/OfflineInvoiceModal";
 import { toInstituteTitleCase } from "@/lib/format";
+import { activateLicenseKey } from "@/lib/licenses";
 import { TrialStatusResult } from "@/lib/trial";
 import { Institute } from "@/types/schema";
 
@@ -19,6 +20,12 @@ export default function TrialLockScreen({
 }: TrialLockScreenProps) {
   const [mounted, setMounted] = useState(false);
   const [invoiceOpen, setInvoiceOpen] = useState(false);
+  const [licenseKey, setLicenseKey] = useState("");
+  const [activateEmail, setActivateEmail] = useState(
+    institute.email || trialStatus.email || ""
+  );
+  const [activating, setActivating] = useState(false);
+  const [keyError, setKeyError] = useState("");
 
   useEffect(() => {
     const raf = requestAnimationFrame(() => setMounted(true));
@@ -30,10 +37,29 @@ export default function TrialLockScreen({
   const instituteName = toInstituteTitleCase(institute.instituteName);
   const email = trialStatus.email || institute.email || "director@kannurpsc.in";
 
+  const handleActivateKey = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setKeyError("");
+    setActivating(true);
+    try {
+      const res = await activateLicenseKey({
+        licenseKey,
+        email: activateEmail || email,
+        instituteName: institute.instituteName,
+        phone: institute.phone,
+      });
+      if (!res.ok) {
+        setKeyError(res.message);
+      }
+    } finally {
+      setActivating(false);
+    }
+  };
+
   return (
     <>
-      <div className="no-print fixed inset-0 z-50 flex items-center justify-center bg-[#F8FAFC]/95 p-4 backdrop-blur-xs">
-        <div className="w-full max-w-lg rounded-lg border border-[#E2E8F0] bg-white p-6 sm:p-8">
+      <div className="no-print fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-[#F8FAFC]/95 p-4 backdrop-blur-xs">
+        <div className="my-auto w-full max-w-lg rounded-lg border border-[#E2E8F0] bg-white p-6 sm:p-8">
           {/* Centered Brand Logo */}
           <div className="flex flex-col items-center text-center">
             <div className="h-14 w-14 overflow-hidden bg-white mb-3">
@@ -109,6 +135,56 @@ export default function TrialLockScreen({
               Pay via UPI / Request Activation
             </button>
           </div>
+
+          {/* Inline License Key Activation */}
+          <form
+            onSubmit={(e) => void handleActivateKey(e)}
+            className="mt-5 space-y-2.5 rounded-md border border-[#E2E8F0] bg-[#F8FAFC] p-3.5"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0F172A]">
+                <KeyRound className="h-3.5 w-3.5 text-[#2563EB]" />
+                Have a License Key? Activate Now
+              </span>
+              <Link
+                href="/register"
+                className="text-[11px] font-medium text-[#2563EB] hover:underline"
+              >
+                New Institute →
+              </Link>
+            </div>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <input
+                type="text"
+                required
+                value={licenseKey}
+                onChange={(e) => setLicenseKey(e.target.value.toUpperCase())}
+                placeholder="PP-2026-84K9"
+                className="min-h-[42px] w-full rounded-md border border-slate-300 bg-white px-3 py-1.5 font-mono text-base sm:text-xs uppercase text-[#0F172A] focus:border-[#2563EB] focus:outline-none"
+              />
+              <input
+                type="email"
+                required
+                value={activateEmail}
+                onChange={(e) => setActivateEmail(e.target.value)}
+                placeholder="Registered Email"
+                className="min-h-[42px] w-full rounded-md border border-slate-300 bg-white px-3 py-1.5 text-base sm:text-xs text-[#0F172A] focus:border-[#2563EB] focus:outline-none"
+              />
+            </div>
+            {keyError && (
+              <div className="flex items-start gap-1.5 text-[11px] text-red-700">
+                <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                <span>{keyError}</span>
+              </div>
+            )}
+            <button
+              type="submit"
+              disabled={activating}
+              className="min-h-[42px] w-full rounded-md bg-[#0F172A] px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
+            >
+              {activating ? "Activating Key..." : "Activate License Key"}
+            </button>
+          </form>
 
           <div className="mt-4 flex items-center justify-between border-t border-[#E2E8F0] pt-3 text-[11px] text-slate-400">
             <span>Device ID: {trialStatus.deviceFingerprint}</span>
