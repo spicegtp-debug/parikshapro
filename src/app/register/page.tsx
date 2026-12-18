@@ -183,19 +183,24 @@ function RegisterContent() {
     <div className="flex min-h-screen flex-col bg-[#F8FAFC] text-[#0F172A]">
       {/* Minimal Distraction-Free Top Bar (Logo + EN/Malayalam Switcher only) */}
       <header className="sticky top-0 z-20 border-b border-[#E2E8F0] bg-white/95 backdrop-blur">
-        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between px-4 sm:px-6">
-          <Link href="/" className="flex items-center gap-2.5">
-            <div className="h-8 w-8 shrink-0 overflow-hidden bg-white">
+        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-4 sm:px-6">
+          <Link href="/register" className="flex items-center gap-3">
+            <div className="h-11 w-11 sm:h-12 sm:w-12 shrink-0 overflow-hidden rounded-xl border border-[#E2E8F0] bg-white p-1 shadow-sm">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src="/parikshapro-logo.jpg"
                 alt="ParikshaPro"
-                className="h-full w-full object-cover scale-[1.85] translate-y-[10%] mix-blend-multiply"
+                className="h-full w-full object-contain brightness-105 contrast-105"
               />
             </div>
-            <span className="text-[15px] font-bold tracking-tight text-[#0F172A]">
-              ParikshaPro
-            </span>
+            <div>
+              <span className="block text-base font-bold tracking-tight text-[#0F172A]">
+                ParikshaPro
+              </span>
+              <span className="hidden text-[10px] font-medium tracking-wide text-slate-500 uppercase sm:block">
+                RankMaker Engine
+              </span>
+            </div>
           </Link>
 
           <div
@@ -230,26 +235,26 @@ function RegisterContent() {
       </header>
 
       {/* Responsive Split-Screen Onboarding Container */}
-      <main className="flex flex-1 items-center justify-center px-4 py-5 sm:px-6 lg:py-10">
-        <div className="grid w-full max-w-5xl grid-cols-1 overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white lg:grid-cols-12">
+      <main className="mx-auto flex w-full max-w-6xl flex-1 min-h-[calc(100vh-4rem)] items-start justify-center px-4 pt-6 pb-8 sm:px-6 lg:items-center lg:py-10">
+        <div className="grid w-full max-w-5xl grid-cols-1 overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white shadow-sm lg:grid-cols-12">
           {/* Left Panel: Dark Branded ParikshaPro Showcase */}
           <section className="relative flex flex-col justify-between bg-[#0F172A] p-6 text-white sm:p-8 lg:col-span-5 lg:p-9">
             <div className="space-y-6">
-              {/* Brand Lockup */}
-              <div className="flex items-center gap-3">
-                <div className="h-10 w-10 shrink-0 overflow-hidden rounded-xl border border-slate-700 bg-white p-1">
+              {/* Brand Lockup — Big, Bright, Unclipped Logo Card */}
+              <div className="flex flex-col items-start gap-4 sm:flex-row sm:items-center lg:flex-col lg:items-start">
+                <div className="h-24 w-24 sm:h-28 sm:w-28 shrink-0 overflow-hidden rounded-2xl bg-white p-3 shadow-lg shadow-blue-500/20">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
                     src="/parikshapro-logo.jpg"
                     alt="ParikshaPro"
-                    className="h-full w-full object-cover scale-[1.85] translate-y-[10%]"
+                    className="h-full w-full object-contain brightness-105 contrast-105"
                   />
                 </div>
                 <div>
-                  <p className="text-sm font-bold tracking-tight text-white">
+                  <p className="text-lg font-bold tracking-tight text-white">
                     ParikshaPro
                   </p>
-                  <p className="text-[10px] font-semibold tracking-wider text-[#F59E0B] uppercase">
+                  <p className="text-[11px] font-semibold tracking-wider text-[#F59E0B] uppercase">
                     RankMaker Exam Engine
                   </p>
                 </div>

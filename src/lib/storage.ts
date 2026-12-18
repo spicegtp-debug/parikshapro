@@ -19,6 +19,7 @@ const INSTITUTES_KEY = "parikshapro_institutes_v1";
 const PAPER_KEY = "parikshapro_active_paper_v1";
 const SAVED_PAPERS_KEY = "parikshapro_saved_papers_v1";
 const LEADERBOARD_KEY = "parikshapro_leaderboard_v1";
+const WORKSPACE_ACTIVATED_KEY = "parikshapro_workspace_activated_v1";
 
 function isBrowser(): boolean {
   return typeof window !== "undefined";
@@ -463,4 +464,57 @@ export function resetLeaderboard(paperId?: string): Submission[] {
     }
   }
   return defaultList;
+}
+
+export function markWorkspaceActivated(): void {
+  if (!isBrowser()) return;
+  try {
+    window.localStorage.setItem(WORKSPACE_ACTIVATED_KEY, "true");
+    window.dispatchEvent(new CustomEvent("parikshapro-workspace-updated"));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function clearWorkspaceActivation(): void {
+  if (!isBrowser()) return;
+  try {
+    window.localStorage.setItem(WORKSPACE_ACTIVATED_KEY, "signed_out");
+    window.dispatchEvent(new CustomEvent("parikshapro-workspace-updated"));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function hasActivatedWorkspace(): boolean {
+  if (!isBrowser()) return true;
+  try {
+    const flag = window.localStorage.getItem(WORKSPACE_ACTIVATED_KEY);
+    if (flag === "true") return true;
+    if (flag === "signed_out") return false;
+
+    // Backwards-compatible check without seeding default institutes for new visitors
+    const activeId = window.localStorage.getItem(INSTITUTE_ID_KEY);
+    const rawInsts = window.localStorage.getItem(INSTITUTES_KEY);
+    if (!activeId || !rawInsts) {
+      return false;
+    }
+
+    const list = JSON.parse(rawInsts) as Institute[];
+    if (!Array.isArray(list)) return false;
+    const active = list.find((inst) => inst.id === activeId);
+    if (!active) return false;
+
+    if (
+      active.subscription?.licenseKey ||
+      active.subscription?.plan === "monthly" ||
+      active.subscription?.plan === "annual" ||
+      active.id !== DEFAULT_INSTITUTE_ID
+    ) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
 }

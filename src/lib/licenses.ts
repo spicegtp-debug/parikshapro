@@ -22,6 +22,7 @@ import {
   getActiveInstitute,
   getAllInstitutesLocal,
   getBranding,
+  markWorkspaceActivated,
   saveBranding,
   setActiveInstituteId,
 } from "@/lib/storage";
@@ -475,6 +476,7 @@ export async function activateLicenseKey({
 
   await upsertInstitute(updatedInst);
   setActiveInstituteId(updatedInst.id);
+  markWorkspaceActivated();
 
   const currentBrand = getBranding();
   saveBranding({
@@ -581,6 +583,7 @@ export async function registerFreeTrialInstitute({
 
   await upsertInstitute(inst);
   setActiveInstituteId(inst.id);
+  markWorkspaceActivated();
 
   const currentBrand = getBranding();
   saveBranding({

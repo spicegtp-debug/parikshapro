@@ -2,7 +2,7 @@
 
 import React, { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
-import { usePathname, useSearchParams } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   Building2,
   ClipboardCheck,
@@ -10,6 +10,7 @@ import {
   FilePlus2,
   FileText,
   LayoutGrid,
+  LogOut,
   Menu,
   Plus,
   Trophy,
@@ -20,7 +21,11 @@ import Footer from "@/components/Footer";
 import TrialLockScreen from "@/components/TrialLockScreen";
 import { toInstituteTitleCase } from "@/lib/format";
 import { DEFAULT_BRANDING, DEFAULT_INSTITUTE } from "@/lib/sample-data";
-import { getActiveInstitute, getBranding } from "@/lib/storage";
+import {
+  clearWorkspaceActivation,
+  getActiveInstitute,
+  getBranding,
+} from "@/lib/storage";
 import { getSubscriptionDisplayState } from "@/lib/subscription";
 import { getTrialStatus } from "@/lib/trial";
 import { UI_STRINGS, useUiLocale } from "@/lib/ui-i18n";
@@ -295,6 +300,7 @@ function MobileBottomTabBar({
 }
 
 export default function AppShell({ children, pageTitle }: AppShellProps) {
+  const router = useRouter();
   const [branding, setBranding] = useState<InstituteBranding>(DEFAULT_BRANDING);
   const [institute, setInstitute] = useState<Institute>(DEFAULT_INSTITUTE);
   const [nowDate, setNowDate] = useState<Date | null>(null);
@@ -303,6 +309,13 @@ export default function AppShell({ children, pageTitle }: AppShellProps) {
   const [brandModalOpen, setBrandModalOpen] = useState(false);
   const [locale, setLocale] = useUiLocale();
   const t = UI_STRINGS[locale].nav;
+
+  const handleSignOutWorkspace = () => {
+    clearWorkspaceActivation();
+    setMobileOpen(false);
+    setMoreDrawerOpen(false);
+    router.push("/register");
+  };
 
   useEffect(() => {
     const sync = () => {
@@ -429,20 +442,31 @@ export default function AppShell({ children, pageTitle }: AppShellProps) {
             )}
           </div>
         </div>
-        <div className="mt-3 flex items-center justify-between border-t border-[#E2E8F0] pt-2.5 text-[11px]">
-          <span className="font-medium text-slate-500">
+        <div className="mt-3 flex items-center justify-between gap-2 border-t border-[#E2E8F0] pt-2.5 text-[11px]">
+          <span className="font-medium text-slate-500 truncate">
             {branding.whiteLabelMode ? t.whiteLabelActive : t.standardMode}
           </span>
-          <button
-            type="button"
-            onClick={() => {
-              setMobileOpen(false);
-              setBrandModalOpen(true);
-            }}
-            className="font-semibold text-[#2563EB] hover:underline"
-          >
-            {t.editBrand}
-          </button>
+          <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setMobileOpen(false);
+                setBrandModalOpen(true);
+              }}
+              className="font-semibold text-[#2563EB] hover:underline"
+            >
+              {t.editBrand}
+            </button>
+            <button
+              type="button"
+              onClick={handleSignOutWorkspace}
+              title={locale === "ml" ? "സൈൻ ഔട്ട്" : "Sign out"}
+              className="inline-flex items-center gap-1 font-medium text-slate-500 hover:text-red-600"
+            >
+              <LogOut className="h-3 w-3" />
+              <span>{locale === "ml" ? "സൈൻ ഔട്ട്" : "Sign out"}</span>
+            </button>
+          </div>
         </div>
       </div>
     </div>
@@ -559,20 +583,30 @@ export default function AppShell({ children, pageTitle }: AppShellProps) {
                   )}
                 </div>
               </div>
-              <div className="mt-3 flex items-center justify-between border-t border-[#E2E8F0] pt-2.5 text-xs">
-                <span className="font-medium text-slate-500">
+              <div className="mt-3 flex items-center justify-between gap-2 border-t border-[#E2E8F0] pt-2.5 text-xs">
+                <span className="font-medium text-slate-500 truncate">
                   {branding.whiteLabelMode ? t.whiteLabelActive : t.standardMode}
                 </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMoreDrawerOpen(false);
-                    setBrandModalOpen(true);
-                  }}
-                  className="min-h-[36px] px-2 font-semibold text-[#2563EB] hover:underline"
-                >
-                  {t.editBrand}
-                </button>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMoreDrawerOpen(false);
+                      setBrandModalOpen(true);
+                    }}
+                    className="min-h-[36px] px-2 font-semibold text-[#2563EB] hover:underline"
+                  >
+                    {t.editBrand}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSignOutWorkspace}
+                    className="inline-flex min-h-[36px] items-center gap-1 px-1.5 font-medium text-slate-500 hover:text-red-600"
+                  >
+                    <LogOut className="h-3.5 w-3.5" />
+                    <span>{locale === "ml" ? "സൈൻ ഔട്ട്" : "Sign out"}</span>
+                  </button>
+                </div>
               </div>
             </div>
           </aside>

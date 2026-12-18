@@ -42,6 +42,7 @@ import {
   getActivePaper,
   getBranding,
   getSavedPapers,
+  hasActivatedWorkspace,
   saveActivePaper,
   savePaperToHistory,
   updateSavedPaper,
@@ -77,6 +78,7 @@ export default function HomePage() {
   const [deleteTarget, setDeleteTarget] = useState<ExamPaper | null>(null);
   const [deletingPaper, setDeletingPaper] = useState(false);
   const [toastMsg, setToastMsg] = useState("");
+  const [workspaceReady, setWorkspaceReady] = useState(false);
   const [locale] = useUiLocale();
   const t = UI_STRINGS[locale].home;
 
@@ -88,7 +90,13 @@ export default function HomePage() {
   };
 
   useEffect(() => {
-    const sync = () => {
+    const checkAndSync = () => {
+      if (!hasActivatedWorkspace()) {
+        setWorkspaceReady(false);
+        router.replace("/register");
+        return;
+      }
+      setWorkspaceReady(true);
       const papers = getSavedPapers();
       const active = getActivePaper();
       setSavedPapers(papers);
@@ -97,17 +105,19 @@ export default function HomePage() {
         papers.some((p) => p.id === prev) ? prev : active.id
       );
     };
-    const raf = requestAnimationFrame(sync);
-    window.addEventListener("parikshapro-paper-updated", sync);
-    window.addEventListener("parikshapro-papers-updated", sync);
-    window.addEventListener("storage", sync);
+    const raf = requestAnimationFrame(checkAndSync);
+    window.addEventListener("parikshapro-paper-updated", checkAndSync);
+    window.addEventListener("parikshapro-papers-updated", checkAndSync);
+    window.addEventListener("parikshapro-workspace-updated", checkAndSync);
+    window.addEventListener("storage", checkAndSync);
     return () => {
       cancelAnimationFrame(raf);
-      window.removeEventListener("parikshapro-paper-updated", sync);
-      window.removeEventListener("parikshapro-papers-updated", sync);
-      window.removeEventListener("storage", sync);
+      window.removeEventListener("parikshapro-paper-updated", checkAndSync);
+      window.removeEventListener("parikshapro-papers-updated", checkAndSync);
+      window.removeEventListener("parikshapro-workspace-updated", checkAndSync);
+      window.removeEventListener("storage", checkAndSync);
     };
-  }, []);
+  }, [router]);
 
   useEffect(() => {
     if (!selectedLeaderboardPaperId) return;
@@ -222,6 +232,24 @@ export default function HomePage() {
   const visiblePapers = showArchived
     ? savedPapers
     : savedPapers.filter((p) => p.isPublished !== false);
+
+  if (!workspaceReady) {
+    return (
+      <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-[#F8FAFC] px-4 text-center">
+        <div className="h-12 w-12 overflow-hidden rounded-xl border border-[#E2E8F0] bg-white p-1.5 shadow-sm">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src="/parikshapro-logo.jpg"
+            alt="ParikshaPro"
+            className="h-full w-full object-contain"
+          />
+        </div>
+        <p className="text-xs font-medium text-slate-500">
+          Loading ParikshaPro workspace...
+        </p>
+      </div>
+    );
+  }
 
   return (
     <AppShell pageTitle={t.title}>

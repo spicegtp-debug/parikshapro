@@ -22,7 +22,11 @@ import OfflineInvoiceModal from "@/components/OfflineInvoiceModal";
 import SupportModal from "@/components/SupportModal";
 import { upsertInstitute } from "@/lib/firestore-service";
 import { DEFAULT_INSTITUTE } from "@/lib/sample-data";
-import { getActiveInstitute, getSavedPapers } from "@/lib/storage";
+import {
+  getActiveInstitute,
+  getSavedPapers,
+  markWorkspaceActivated,
+} from "@/lib/storage";
 import { getSubscriptionDisplayState } from "@/lib/subscription";
 import { getTrialStatus, TRIAL_MAX_PAPERS } from "@/lib/trial";
 import { UI_STRINGS, useUiLocale } from "@/lib/ui-i18n";
@@ -102,6 +106,7 @@ export default function SettingsPage() {
 
     setInstitute(updated);
     await upsertInstitute(updated);
+    markWorkspaceActivated();
     if (typeof window !== "undefined") {
       window.dispatchEvent(new Event("parikshapro-trial-updated"));
     }
