@@ -5,10 +5,16 @@ import {
   getDocs,
   setDoc,
 } from "firebase/firestore";
-import { getFirestoreDb } from "@/lib/firebase";
+import {
+  getErrorMessage,
+  getFirestoreDb,
+  stripUndefined,
+  withFirestoreTimeout,
+} from "@/lib/firebase";
 import {
   fetchAllInstitutes,
   upsertInstitute,
+  upsertInstituteWithResult,
 } from "@/lib/firestore-service";
 import { toInstituteTitleCase } from "@/lib/format";
 import { DEFAULT_INSTITUTE } from "@/lib/sample-data";
@@ -137,19 +143,27 @@ function upsertLocalLicense(record: LicenseRecord): void {
   writeLocalLicenses(list);
 }
 
-async function persistLicenseRecord(record: LicenseRecord): Promise<void> {
+async function persistLicenseRecord(
+  record: LicenseRecord
+): Promise<{ ok: boolean; error?: string }> {
   upsertLocalLicense(record);
   const db = getFirestoreDb();
-  if (!db) return;
+  if (!db) return { ok: false };
 
   try {
-    await setDoc(
-      doc(db, "licenses", normalizeKey(record.licenseKey)),
-      record,
-      { merge: true }
+    await withFirestoreTimeout(
+      setDoc(
+        doc(db, "licenses", normalizeKey(record.licenseKey)),
+        stripUndefined(record),
+        { merge: true }
+      ),
+      5000,
+      "Save license key"
     );
-  } catch {
-    // Keep local license record even if Firestore fails
+    return { ok: true };
+  } catch (err) {
+    // Keep local license record even if Firestore fails or times out
+    return { ok: false, error: getErrorMessage(err) };
   }
 }
 
@@ -159,7 +173,11 @@ export async function fetchAllLicenses(): Promise<LicenseRecord[]> {
   if (!db) return local;
 
   try {
-    const snap = await getDocs(collection(db, "licenses"));
+    const snap = await withFirestoreTimeout(
+      getDocs(collection(db, "licenses")),
+      5000,
+      "Fetch licenses"
+    );
     if (snap.empty) return local;
 
     const map = new Map<string, LicenseRecord>();
@@ -228,7 +246,7 @@ export async function createLicenseRecord({
   ownerEmail: string;
   phone: string;
   plan: SubscriptionPlan;
-}): Promise<{ license: LicenseRecord; institute: Institute }> {
+}): Promise<{ license: LicenseRecord; institute: Institute; cloudError?: string }> {
   const existing = readLocalLicenses();
   let key = generateLicenseKeyString();
   while (existing.some((item) => item.licenseKey === key)) {
@@ -268,7 +286,7 @@ export async function createLicenseRecord({
       status: "active",
       validUntil,
       maxStudentsPerExam: maxStudents,
-      trialStartedAt: plan === "trial" ? nowIso : undefined,
+      ...(plan === "trial" ? { trialStartedAt: nowIso } : {}),
       trialPapersUsed: 0,
       licenseKey: key,
     },
@@ -289,9 +307,16 @@ export async function createLicenseRecord({
     boundDeviceId: "",
   };
 
-  await upsertInstitute(institute);
-  await persistLicenseRecord(license);
-  return { license, institute };
+  const [instRes, licRes] = await Promise.all([
+    upsertInstituteWithResult(institute),
+    persistLicenseRecord(license),
+  ]);
+  const errors = [instRes.error, licRes.error].filter(Boolean) as string[];
+  return {
+    license,
+    institute,
+    ...(errors.length > 0 ? { cloudError: errors[0] } : {}),
+  };
 }
 
 export async function syncLicenseFromInstituteAction(

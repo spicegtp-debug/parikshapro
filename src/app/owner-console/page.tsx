@@ -26,16 +26,17 @@ import {
   ShieldCheck,
   TrendingUp,
   Unlock,
+  X,
 } from "lucide-react";
 import {
   buildAdminReplyWhatsAppUrl,
   fetchAllAdminRequests,
-  updateAdminRequest,
+  updateAdminRequestWithResult,
 } from "@/lib/admin-requests";
-import { isFirebaseConfigured } from "@/lib/firebase";
+import { getErrorMessage, isFirebaseConfigured } from "@/lib/firebase";
 import {
   fetchAllInstitutes,
-  upsertInstitute,
+  upsertInstituteWithResult,
 } from "@/lib/firestore-service";
 import { toInstituteTitleCase } from "@/lib/format";
 import {
@@ -103,10 +104,12 @@ export default function OwnerConsolePage() {
   const [lastCreatedLicense, setLastCreatedLicense] =
     useState<LicenseRecord | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [copiedOnlyKey, setCopiedOnlyKey] = useState<string | null>(null);
 
-  // Search & approval loading
+  // Search, approval loading & error banner
   const [searchQuery, setSearchQuery] = useState("");
   const [approvingReqId, setApprovingReqId] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const loadWorkspaceData = useCallback(async () => {
     setRefreshing(true);
@@ -120,6 +123,8 @@ export default function OwnerConsolePage() {
       setInstitutes(instList);
       setLicenses(licList);
       setNowDate(new Date());
+    } catch (err) {
+      setActionError(`Sync error: ${getErrorMessage(err)}`);
     } finally {
       setRefreshing(false);
     }
@@ -317,29 +322,56 @@ export default function OwnerConsolePage() {
   }, [institutes, licenses, searchQuery]);
 
   const handleApproveRegistration = async (req: AdminRequest) => {
+    setActionError(null);
     setApprovingReqId(req.id);
     try {
       const plan: SubscriptionPlan = req.planRequested || "monthly";
-      const { license, institute } = await createLicenseRecord({
+      const {
+        license,
+        institute,
+        cloudError: licenseCloudError,
+      } = await createLicenseRecord({
         instituteName: req.instituteName,
         ownerEmail: req.ownerEmail || `${req.phone}@parikshapro.in`,
         phone: req.phone,
         plan,
       });
 
-      const updatedReq = await updateAdminRequest(req.id, {
-        status: "resolved",
-        licenseKey: license.licenseKey,
-      });
+      const { request: updatedReq, cloudError: reqCloudError } =
+        await updateAdminRequestWithResult(
+          req.id,
+          {
+            status: "resolved",
+            licenseKey: license.licenseKey,
+          },
+          req
+        );
 
-      setInstitutes((prev) => [institute, ...prev]);
-      setLicenses((prev) => [license, ...prev]);
+      setInstitutes((prev) => [
+        institute,
+        ...prev.filter((item) => item.id !== institute.id),
+      ]);
+      setLicenses((prev) => [
+        license,
+        ...prev.filter((item) => item.licenseKey !== license.licenseKey),
+      ]);
       setLastCreatedLicense(license);
-      if (updatedReq) {
-        setRequests((prev) =>
-          prev.map((item) => (item.id === req.id ? updatedReq : item))
+      setRequests((prev) =>
+        prev.map((item) => (item.id === req.id ? updatedReq : item))
+      );
+
+      const cloudErrors = [licenseCloudError, reqCloudError].filter(
+        Boolean
+      ) as string[];
+      if (cloudErrors.length > 0) {
+        setActionError(
+          `Key ${license.licenseKey} was generated locally, but Firestore sync failed: ${cloudErrors[0]}`
         );
       }
+    } catch (err) {
+      setActionError(
+        `Failed to approve registration: ${getErrorMessage(err)}`
+      );
     } finally {
       setApprovingReqId(null);
     }
@@ -349,34 +381,65 @@ export default function OwnerConsolePage() {
     id: string,
     status: AdminRequestStatus
   ) => {
-    const updated = await updateAdminRequest(id, { status });
-    if (updated) {
+    setActionError(null);
+    try {
+      const currentReq = requests.find((r) => r.id === id);
+      const { request: updated, cloudError } = await updateAdminRequestWithResult(
+        id,
+        { status },
+        currentReq
+      );
       setRequests((prev) =>
         prev.map((item) => (item.id === id ? updated : item))
       );
+      if (cloudError) {
+        setActionError(`Updated locally, but Firestore sync failed: ${cloudError}`);
+      }
+    } catch (err) {
+      setActionError(`Failed to update request: ${getErrorMessage(err)}`);
     }
   };
 
   const handleGenerateLicense = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newName.trim() || !newEmail.trim()) return;
+    setActionError(null);
     setCreatingLicense(true);
     try {
-      const { license, institute } = await createLicenseRecord({
+      const { license, institute, cloudError } = await createLicenseRecord({
         instituteName: newName,
         ownerEmail: newEmail,
         phone: newPhone,
         plan: newPlan,
       });
-      setInstitutes((prev) => [institute, ...prev]);
-      setLicenses((prev) => [license, ...prev]);
+      setInstitutes((prev) => [
+        institute,
+        ...prev.filter((item) => item.id !== institute.id),
+      ]);
+      setLicenses((prev) => [
+        license,
+        ...prev.filter((item) => item.licenseKey !== license.licenseKey),
+      ]);
       setLastCreatedLicense(license);
       setNewName("");
       setNewEmail("");
       setNewPhone("");
+      if (cloudError) {
+        setActionError(
+          `Key ${license.licenseKey} was generated locally, but Firestore sync failed: ${cloudError}`
+        );
+      }
+    } catch (err) {
+      setActionError(`Failed to generate license key: ${getErrorMessage(err)}`);
     } finally {
       setCreatingLicense(false);
     }
+  };
+
+  const handleCopyKey = async (licenseKey: string) => {
+    await navigator.clipboard.writeText(licenseKey).catch(() => {});
+    setCopiedOnlyKey(licenseKey);
+    setTimeout(() => setCopiedOnlyKey(null), 2400);
   };
 
   const handleCopyInvite = async (license: LicenseRecord) => {
@@ -387,6 +450,7 @@ export default function OwnerConsolePage() {
   };
 
   const handlePaidExtension = async (inst: Institute, days: 30 | 365) => {
+    setActionError(null);
     const targetPlan: SubscriptionPlan =
       days === 365
         ? "annual"
@@ -408,14 +472,22 @@ export default function OwnerConsolePage() {
     setInstitutes((prev) =>
       prev.map((item) => (item.id === inst.id ? updated : item))
     );
-    await upsertInstitute(updated);
-    await syncLicenseFromInstituteAction(updated, {
-      upgradePaidPlan: targetPlan,
-    });
-    setLicenses(await fetchAllLicenses());
+    try {
+      const res = await upsertInstituteWithResult(updated);
+      await syncLicenseFromInstituteAction(updated, {
+        upgradePaidPlan: targetPlan,
+      });
+      setLicenses(await fetchAllLicenses());
+      if (!res.ok && res.error) {
+        setActionError(`Updated locally, but Firestore sync failed: ${res.error}`);
+      }
+    } catch (err) {
+      setActionError(`Failed to extend subscription: ${getErrorMessage(err)}`);
+    }
   };
 
   const handleToggleLock = async (inst: Institute) => {
+    setActionError(null);
     const nextStatus: SubscriptionStatus =
       inst.subscription.status === "suspended" ? "active" : "suspended";
     const updated: Institute = {
@@ -429,9 +501,16 @@ export default function OwnerConsolePage() {
     setInstitutes((prev) =>
       prev.map((item) => (item.id === inst.id ? updated : item))
     );
-    await upsertInstitute(updated);
-    await syncLicenseFromInstituteAction(updated);
-    setLicenses(await fetchAllLicenses());
+    try {
+      const res = await upsertInstituteWithResult(updated);
+      await syncLicenseFromInstituteAction(updated);
+      setLicenses(await fetchAllLicenses());
+      if (!res.ok && res.error) {
+        setActionError(`Updated locally, but Firestore sync failed: ${res.error}`);
+      }
+    } catch (err) {
+      setActionError(`Failed to update status: ${getErrorMessage(err)}`);
+    }
   };
 
   const renderRequestCard = (req: AdminRequest) => {
@@ -494,15 +573,55 @@ export default function OwnerConsolePage() {
           </p>
         )}
 
-        {req.licenseKey && (
-          <div className="inline-flex items-center gap-2 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-xs text-emerald-300">
-            <KeyRound className="h-3.5 w-3.5" />
-            <span>Issued Key:</span>
-            <code className="font-mono font-bold text-white">
-              {req.licenseKey}
-            </code>
-          </div>
-        )}
+        {req.licenseKey && (() => {
+          const matchedLic = licenses.find(
+            (l) => l.licenseKey.toUpperCase() === req.licenseKey!.toUpperCase()
+          );
+          const waHref = matchedLic
+            ? buildLicenseWhatsAppUrl(matchedLic)
+            : buildAdminReplyWhatsAppUrl(req);
+          return (
+            <div className="flex flex-col justify-between gap-2.5 rounded-lg border border-emerald-500/35 bg-emerald-500/10 p-3 sm:flex-row sm:items-center">
+              <div className="flex flex-wrap items-center gap-2 text-xs text-emerald-300">
+                <KeyRound className="h-4 w-4 shrink-0 text-[#F59E0B]" />
+                <span className="font-medium text-emerald-200">
+                  Generated License Key:
+                </span>
+                <code className="rounded border border-emerald-400/40 bg-[#0B1120] px-2.5 py-0.5 font-mono text-xs font-bold text-[#F59E0B]">
+                  {req.licenseKey}
+                </code>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleCopyKey(req.licenseKey!)}
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-700 bg-[#1E293B] px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-700"
+                >
+                  {copiedOnlyKey === req.licenseKey ? (
+                    <>
+                      <Check className="h-3.5 w-3.5 text-emerald-400" />
+                      Copied Key!
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3.5 w-3.5" />
+                      Copy Key
+                    </>
+                  )}
+                </button>
+                <a
+                  href={waHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                >
+                  <MessageCircle className="h-3.5 w-3.5" />
+                  Send via WhatsApp
+                </a>
+              </div>
+            </div>
+          );
+        })()}
 
         <div className="flex flex-wrap gap-2 pt-1">
           {req.type === "registration" && !req.licenseKey && (
@@ -825,6 +944,31 @@ export default function OwnerConsolePage() {
       </header>
 
       <main className="mx-auto max-w-6xl space-y-5 px-4 py-5 sm:px-6">
+        {actionError && (
+          <div
+            role="alert"
+            className="flex items-start justify-between gap-3 rounded-xl border border-red-500/40 bg-red-950/90 px-4 py-3 text-xs text-red-100 shadow-lg"
+          >
+            <div className="flex items-start gap-2.5">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-400" />
+              <div className="space-y-0.5">
+                <p className="font-semibold text-red-100">
+                  Sync / Action Warning
+                </p>
+                <p className="break-words text-red-200">{actionError}</p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActionError(null)}
+              aria-label="Dismiss error"
+              className="rounded-md p-1 text-red-300 hover:bg-red-500/20 hover:text-white"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        )}
+
         {/* Back to Menu Grid bar on sub-views */}
         {activeView !== "home" && (
           <div className="flex items-center justify-between gap-2">
@@ -954,6 +1098,67 @@ export default function OwnerConsolePage() {
                 ))}
               </div>
             </div>
+
+            {lastCreatedLicense && (
+              <div className="flex flex-col justify-between gap-3 rounded-xl border border-emerald-500/35 bg-emerald-500/10 p-4 sm:flex-row sm:items-center">
+                <div className="space-y-1 text-xs">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+                    <span className="font-semibold text-white">
+                      {lastCreatedLicense.instituteName}
+                    </span>
+                    <code className="rounded border border-emerald-400/40 bg-[#0B1120] px-2.5 py-0.5 font-mono text-xs font-bold text-[#F59E0B]">
+                      {lastCreatedLicense.licenseKey}
+                    </code>
+                  </div>
+                  <p className="text-[11px] text-slate-300">
+                    Plan: {lastCreatedLicense.plan.toUpperCase()} • Valid until{" "}
+                    {new Date(
+                      lastCreatedLicense.validUntil
+                    ).toLocaleDateString()}
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void handleCopyKey(lastCreatedLicense.licenseKey)
+                    }
+                    className="inline-flex min-h-[42px] items-center gap-1.5 rounded-lg border border-slate-700 bg-[#1E293B] px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-700"
+                  >
+                    {copiedOnlyKey === lastCreatedLicense.licenseKey ? (
+                      <>
+                        <Check className="h-3.5 w-3.5 text-emerald-400" />
+                        Copied Key!
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3.5 w-3.5" />
+                        Copy Key
+                      </>
+                    )}
+                  </button>
+                  <a
+                    href={buildLicenseWhatsAppUrl(lastCreatedLicense)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex min-h-[42px] items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                  >
+                    <MessageCircle className="h-3.5 w-3.5" />
+                    Send via WhatsApp
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => setLastCreatedLicense(null)}
+                    aria-label="Close generated key banner"
+                    className="rounded-md p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+            )}
 
             {filteredRequests.length === 0 ? (
               <div className="rounded-xl border border-slate-800 bg-[#111827] p-10 text-center">
@@ -1106,13 +1311,32 @@ export default function OwnerConsolePage() {
                   <div className="flex flex-wrap gap-2">
                     <button
                       type="button"
+                      onClick={() =>
+                        void handleCopyKey(lastCreatedLicense.licenseKey)
+                      }
+                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-slate-700 bg-[#1E293B] px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-700"
+                    >
+                      {copiedOnlyKey === lastCreatedLicense.licenseKey ? (
+                        <>
+                          <Check className="h-3.5 w-3.5 text-emerald-400" />
+                          Copied Key!
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3.5 w-3.5" />
+                          Copy Key
+                        </>
+                      )}
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => void handleCopyInvite(lastCreatedLicense)}
                       className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-slate-700 bg-[#1E293B] px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-700"
                     >
                       {copiedKey === lastCreatedLicense.licenseKey ? (
                         <>
                           <Check className="h-3.5 w-3.5 text-emerald-400" />
-                          Copied!
+                          Copied Invite!
                         </>
                       ) : (
                         <>
@@ -1128,7 +1352,7 @@ export default function OwnerConsolePage() {
                       className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
                     >
                       <MessageCircle className="h-3.5 w-3.5" />
-                      Send on WhatsApp
+                      Send via WhatsApp
                     </a>
                   </div>
                 </div>

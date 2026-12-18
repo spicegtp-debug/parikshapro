@@ -6,7 +6,12 @@ import {
   query,
   setDoc,
 } from "firebase/firestore";
-import { getFirestoreDb } from "@/lib/firebase";
+import {
+  getErrorMessage,
+  getFirestoreDb,
+  stripUndefined,
+  withFirestoreTimeout,
+} from "@/lib/firebase";
 import { toInstituteTitleCase } from "@/lib/format";
 import {
   AdminRequest,
@@ -92,9 +97,13 @@ export async function submitAdminRequest({
   const db = getFirestoreDb();
   if (db) {
     try {
-      await setDoc(doc(db, "admin_requests", record.id), record, {
-        merge: true,
-      });
+      await withFirestoreTimeout(
+        setDoc(doc(db, "admin_requests", record.id), stripUndefined(record), {
+          merge: true,
+        }),
+        5000,
+        "Submit request"
+      );
     } catch {
       // Keep local request intact if offline/unconfigured
     }
@@ -118,7 +127,11 @@ export async function fetchAllAdminRequests(): Promise<AdminRequest[]> {
       collection(db, "admin_requests"),
       orderBy("createdAt", "desc")
     );
-    const snap = await getDocs(q);
+    const snap = await withFirestoreTimeout(
+      getDocs(q),
+      5000,
+      "Fetch admin requests"
+    );
     if (snap.empty) return local;
 
     const map = new Map<string, AdminRequest>();
@@ -157,12 +170,13 @@ export async function fetchAllAdminRequests(): Promise<AdminRequest[]> {
   }
 }
 
-export async function updateAdminRequest(
+export async function updateAdminRequestWithResult(
   id: string,
-  patch: Partial<Pick<AdminRequest, "status" | "licenseKey" | "message">>
-): Promise<AdminRequest | null> {
+  patch: Partial<Pick<AdminRequest, "status" | "licenseKey" | "message">>,
+  baseRequest?: AdminRequest
+): Promise<{ request: AdminRequest; cloudError?: string }> {
   const list = readLocalRequests();
-  const existing = list.find((r) => r.id === id);
+  const existing = list.find((r) => r.id === id) || baseRequest;
   const updated: AdminRequest = {
     ...(existing || {
       id,
@@ -179,15 +193,30 @@ export async function updateAdminRequest(
   upsertLocalRequest(updated);
 
   const db = getFirestoreDb();
-  if (db) {
-    try {
-      await setDoc(doc(db, "admin_requests", id), updated, { merge: true });
-    } catch {
-      // Ignore cloud write error
-    }
+  if (!db) {
+    return { request: updated };
   }
 
-  return updated;
+  try {
+    await withFirestoreTimeout(
+      setDoc(doc(db, "admin_requests", id), stripUndefined(updated), {
+        merge: true,
+      }),
+      5000,
+      "Update request status"
+    );
+    return { request: updated };
+  } catch (err) {
+    return { request: updated, cloudError: getErrorMessage(err) };
+  }
+}
+
+export async function updateAdminRequest(
+  id: string,
+  patch: Partial<Pick<AdminRequest, "status" | "licenseKey" | "message">>
+): Promise<AdminRequest | null> {
+  const { request } = await updateAdminRequestWithResult(id, patch);
+  return request;
 }
 
 export function buildAdminReplyWhatsAppUrl(req: AdminRequest): string {

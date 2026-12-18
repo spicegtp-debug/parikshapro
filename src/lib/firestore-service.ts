@@ -12,7 +12,13 @@ import {
   serverTimestamp,
   setDoc,
 } from "firebase/firestore";
-import { getFirestoreDb, isFirebaseConfigured } from "@/lib/firebase";
+import {
+  getErrorMessage,
+  getFirestoreDb,
+  isFirebaseConfigured,
+  stripUndefined,
+  withFirestoreTimeout,
+} from "@/lib/firebase";
 import { DEFAULT_INSTITUTE } from "@/lib/sample-data";
 import {
   addLeaderboardEntry,
@@ -51,7 +57,11 @@ export async function fetchAllInstitutes(): Promise<Institute[]> {
   if (!db) return localList;
 
   try {
-    const snap = await getDocs(collection(db, "institutes"));
+    const snap = await withFirestoreTimeout(
+      getDocs(collection(db, "institutes")),
+      5000,
+      "Fetch institutes"
+    );
     if (snap.empty) return localList;
 
     const cloudMap = new Map<string, Institute>();
@@ -77,24 +87,32 @@ export async function fetchAllInstitutes(): Promise<Institute[]> {
   }
 }
 
-export async function upsertInstitute(institute: Institute): Promise<boolean> {
+export async function upsertInstituteWithResult(
+  institute: Institute
+): Promise<{ ok: boolean; error?: string }> {
   upsertInstituteLocal(institute);
   const db = getFirestoreDb();
-  if (!db) return false;
+  if (!db) return { ok: false };
 
   try {
-    await setDoc(
-      doc(db, "institutes", institute.id),
-      {
-        ...institute,
-        updatedAt: new Date().toISOString(),
-      },
-      { merge: true }
+    const payload = stripUndefined({
+      ...institute,
+      updatedAt: new Date().toISOString(),
+    });
+    await withFirestoreTimeout(
+      setDoc(doc(db, "institutes", institute.id), payload, { merge: true }),
+      5000,
+      "Save institute"
     );
-    return true;
-  } catch {
-    return false;
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: getErrorMessage(err) };
   }
+}
+
+export async function upsertInstitute(institute: Institute): Promise<boolean> {
+  const res = await upsertInstituteWithResult(institute);
+  return res.ok;
 }
 
 export async function syncInstituteToFirestore(
