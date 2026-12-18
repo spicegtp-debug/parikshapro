@@ -221,7 +221,11 @@ async function findLicenseRecord(key: string): Promise<LicenseRecord | null> {
   const db = getFirestoreDb();
   if (db) {
     try {
-      const snap = await getDoc(doc(db, "licenses", norm));
+      const snap = await withFirestoreTimeout(
+        getDoc(doc(db, "licenses", norm)),
+        5000,
+        "Lookup license key"
+      );
       if (snap.exists()) {
         const data = snap.data() as LicenseRecord;
         upsertLocalLicense(data);
