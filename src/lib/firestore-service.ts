@@ -1,5 +1,6 @@
 import {
   collection,
+  deleteDoc,
   doc,
   getDoc,
   getDocs,
@@ -15,6 +16,7 @@ import { getFirestoreDb, isFirebaseConfigured } from "@/lib/firebase";
 import { DEFAULT_INSTITUTE } from "@/lib/sample-data";
 import {
   addLeaderboardEntry,
+  deleteSavedPaper,
   findSavedPaperById,
   getActiveInstitute,
   getActivePaper,
@@ -194,6 +196,23 @@ export async function syncPaperToFirestore(
     return true;
   } catch {
     return false;
+  }
+}
+
+export async function deletePaperFromFirestoreAndLocal(
+  paperId: string
+): Promise<{ remaining: Paper[]; deletedFromCloud: boolean }> {
+  const remaining = deleteSavedPaper(paperId);
+  const db = getFirestoreDb();
+  if (!db) {
+    return { remaining, deletedFromCloud: false };
+  }
+
+  try {
+    await deleteDoc(doc(db, "papers", paperId));
+    return { remaining, deletedFromCloud: true };
+  } catch {
+    return { remaining, deletedFromCloud: false };
   }
 }
 

@@ -220,9 +220,9 @@ export function getSavedPapers(): Paper[] {
   if (!isBrowser()) return [DEFAULT_SAMPLE_PAPER];
   try {
     const raw = window.localStorage.getItem(SAVED_PAPERS_KEY);
-    if (!raw) return [DEFAULT_SAMPLE_PAPER];
+    if (raw === null) return [DEFAULT_SAMPLE_PAPER];
     const parsed = JSON.parse(raw) as Partial<Paper>[];
-    if (!Array.isArray(parsed) || parsed.length === 0) {
+    if (!Array.isArray(parsed)) {
       return [DEFAULT_SAMPLE_PAPER];
     }
     return parsed.map(hydratePaper);
@@ -278,15 +278,45 @@ export function duplicateSavedPaper(id: string): Paper | null {
 
 export function deleteSavedPaper(id: string): Paper[] {
   const existing = getSavedPapers();
-  const remaining = existing.filter((p) => p.id !== id);
-  const nextList = remaining.length > 0 ? remaining : [DEFAULT_SAMPLE_PAPER];
+  const nextList = existing.filter((p) => p.id !== id);
   writeSavedPapers(nextList);
 
   const active = getActivePaper();
   if (active.id === id) {
-    saveActivePaper(nextList[0], false);
+    if (nextList.length > 0) {
+      saveActivePaper(nextList[0], false);
+    } else if (isBrowser()) {
+      try {
+        window.localStorage.removeItem(PAPER_KEY);
+        window.dispatchEvent(new CustomEvent("parikshapro-paper-updated"));
+      } catch {
+        // Ignore
+      }
+    }
   }
   return nextList;
+}
+
+export function updateSavedPaper(
+  id: string,
+  patch: Partial<Pick<Paper, "title" | "pattern" | "courseId" | "courseName" | "language" | "isPublished" | "positiveMark" | "negativeMark" | "markingScheme">>
+): Paper | null {
+  const existing = getSavedPapers();
+  const target = existing.find((p) => p.id === id);
+  if (!target) return null;
+
+  const updated = hydratePaper({
+    ...target,
+    ...patch,
+  });
+  const nextList = existing.map((p) => (p.id === id ? updated : p));
+  writeSavedPapers(nextList);
+
+  const active = getActivePaper();
+  if (active.id === id) {
+    saveActivePaper(updated, false);
+  }
+  return updated;
 }
 
 export function saveActivePaper(paper: Paper, syncHistory = true): void {

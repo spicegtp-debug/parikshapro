@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   Building2,
   Check,
@@ -27,6 +28,14 @@ import {
 import AppShell from "@/components/AppShell";
 import BrandingModal from "@/components/BrandingModal";
 import OmrSheet from "@/components/OmrSheet";
+import {
+  DeletePaperModal,
+  downloadPaperAnswerKey,
+  PaperMoreMenuButton,
+  PaperPrimaryActionsBar,
+  PaperToast,
+  RenamePaperModal,
+} from "@/components/PaperActionsControl";
 import { toInstituteTitleCase } from "@/lib/format";
 import {
   buildShareableQuizUrl,
@@ -34,14 +43,17 @@ import {
 } from "@/lib/share";
 import { DEFAULT_BRANDING, DEFAULT_SAMPLE_PAPER } from "@/lib/sample-data";
 import {
-  deleteSavedPaper,
   duplicateSavedPaper,
   getActivePaper,
   getBranding,
   getSavedPapers,
   saveActivePaper,
+  updateSavedPaper,
 } from "@/lib/storage";
-import { syncPaperToFirestore } from "@/lib/firestore-service";
+import {
+  deletePaperFromFirestoreAndLocal,
+  syncPaperToFirestore,
+} from "@/lib/firestore-service";
 import {
   ExamPaper,
   InstituteBranding,
@@ -50,6 +62,7 @@ import {
 } from "@/types/pariksha";
 
 export default function PaperPage() {
+  const router = useRouter();
   const [paper, setPaper] = useState<ExamPaper>(DEFAULT_SAMPLE_PAPER);
   const [savedPapers, setSavedPapers] = useState<ExamPaper[]>([
     DEFAULT_SAMPLE_PAPER,
@@ -62,6 +75,18 @@ export default function PaperPage() {
   const [brandModalOpen, setBrandModalOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [copiedPaperId, setCopiedPaperId] = useState<string | null>(null);
+  const [renameTarget, setRenameTarget] = useState<ExamPaper | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<ExamPaper | null>(null);
+  const [deletingPaper, setDeletingPaper] = useState(false);
+  const [toastMsg, setToastMsg] = useState("");
+
+  const showToast = (msg: string) => {
+    setToastMsg(msg);
+    setTimeout(() => {
+      setToastMsg((curr) => (curr === msg ? "" : curr));
+    }, 2800);
+  };
 
   useEffect(() => {
     const loadAll = () => {
@@ -175,12 +200,17 @@ export default function PaperPage() {
     }, 60);
   };
 
-  const handleCopyShareLink = async () => {
-    void syncPaperToFirestore(paper, branding);
-    const url = buildShareableQuizUrl(paper, branding);
+  const handleCopyShareLink = async (targetPaper: ExamPaper = paper) => {
+    void syncPaperToFirestore(targetPaper, branding);
+    const url = buildShareableQuizUrl(targetPaper, branding);
     await navigator.clipboard.writeText(url).catch(() => {});
     setCopiedLink(true);
-    setTimeout(() => setCopiedLink(false), 2500);
+    setCopiedPaperId(targetPaper.id);
+    showToast("Quiz link copied");
+    setTimeout(() => {
+      setCopiedLink(false);
+      setCopiedPaperId(null);
+    }, 2500);
   };
 
   const handleOpenSavedPaper = (target: ExamPaper) => {
@@ -197,14 +227,54 @@ export default function PaperPage() {
       setSavedPapers(getSavedPapers());
       void syncPaperToFirestore(copied, branding);
       cancelEdit();
+      showToast("Paper duplicated");
     }
   };
 
-  const handleDeleteSavedPaper = (id: string) => {
-    const updated = deleteSavedPaper(id);
-    setSavedPapers(updated);
-    setPaper(getActivePaper());
-    cancelEdit();
+  const handleToggleArchivePaper = (target: ExamPaper) => {
+    const nextPublished = target.isPublished === false;
+    const updated = updateSavedPaper(target.id, { isPublished: nextPublished });
+    if (updated) {
+      setSavedPapers(getSavedPapers());
+      if (paper.id === updated.id) setPaper(updated);
+      void syncPaperToFirestore(updated, branding);
+      showToast(nextPublished ? "Paper set active" : "Paper archived");
+    }
+  };
+
+  const handleSaveRenamePaper = (updates: {
+    title: string;
+    courseId: string;
+    courseName: string;
+    pattern: string;
+    language: ExamPaper["language"];
+  }) => {
+    if (!renameTarget) return;
+    const updated = updateSavedPaper(renameTarget.id, updates);
+    if (updated) {
+      setSavedPapers(getSavedPapers());
+      if (paper.id === updated.id) setPaper(updated);
+      void syncPaperToFirestore(updated, branding);
+      showToast("Paper details updated");
+    }
+    setRenameTarget(null);
+  };
+
+  const handleConfirmDeletePaper = async () => {
+    if (!deleteTarget) return;
+    setDeletingPaper(true);
+    try {
+      const { remaining } = await deletePaperFromFirestoreAndLocal(
+        deleteTarget.id
+      );
+      setSavedPapers(remaining);
+      setPaper(remaining.length > 0 ? getActivePaper() : DEFAULT_SAMPLE_PAPER);
+      cancelEdit();
+      setDeleteTarget(null);
+      showToast("Paper deleted");
+    } finally {
+      setDeletingPaper(false);
+    }
   };
 
   const whatsAppUrl = buildWhatsAppShareUrl(paper, branding);
@@ -338,7 +408,7 @@ export default function PaperPage() {
 
             <button
               type="button"
-              onClick={handleCopyShareLink}
+              onClick={() => void handleCopyShareLink(paper)}
               className="inline-flex items-center gap-1.5 rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-medium text-[#2563EB] hover:bg-blue-50/60"
             >
               {copiedLink ? (
@@ -349,10 +419,22 @@ export default function PaperPage() {
               ) : (
                 <>
                   <Share2 className="h-3.5 w-3.5" />
-                  Copy Link
+                  Share
                 </>
               )}
             </button>
+
+            <PaperMoreMenuButton
+              paper={paper}
+              onRename={(p) => setRenameTarget(p)}
+              onDuplicate={(p) => handleDuplicatePaper(p.id)}
+              onToggleArchive={(p) => handleToggleArchivePaper(p)}
+              onDownloadKey={(p) => {
+                downloadPaperAnswerKey(p);
+                showToast("Answer key downloaded");
+              }}
+              onRequestDelete={(p) => setDeleteTarget(p)}
+            />
 
             <a
               href={whatsAppUrl}
@@ -416,9 +498,10 @@ export default function PaperPage() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                 {savedPapers.map((item) => {
                   const isActive = item.id === paper.id;
+                  const isArchived = item.isPublished === false;
                   return (
                     <div
                       key={item.id}
@@ -433,46 +516,45 @@ export default function PaperPage() {
                           <p className="text-xs font-bold text-[#0F172A] line-clamp-2">
                             {item.title}
                           </p>
-                          {isActive && (
-                            <span className="shrink-0 rounded-full bg-[#2563EB] px-2 py-0.5 text-[10px] font-bold text-white">
-                              Active
-                            </span>
-                          )}
+                          <div className="flex shrink-0 items-center gap-1">
+                            {isArchived && (
+                              <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                                Archived
+                              </span>
+                            )}
+                            {isActive && (
+                              <span className="rounded-full bg-[#2563EB] px-2 py-0.5 text-[10px] font-bold text-white">
+                                Active
+                              </span>
+                            )}
+                          </div>
                         </div>
                         <p className="mt-1 text-[11px] text-slate-500">
-                          {item.pattern} • {item.language} •{" "}
+                          {item.courseName || item.pattern} • {item.language} •{" "}
                           {item.questions.length} Qs
                         </p>
                       </div>
 
-                      <div className="mt-3 flex items-center justify-between gap-2 border-t border-slate-100 pt-2.5">
-                        <button
-                          type="button"
-                          onClick={() => handleOpenSavedPaper(item)}
-                          className="rounded-md bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-[#0F172A] hover:bg-[#2563EB] hover:text-white"
-                        >
-                          {isActive ? "Editing" : "Open Paper"}
-                        </button>
-                        <div className="flex items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() => handleDuplicatePaper(item.id)}
-                            className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-[#0F172A]"
-                            title="Duplicate paper"
-                          >
-                            <Copy className="h-3.5 w-3.5" />
-                          </button>
-                          {savedPapers.length > 1 && (
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteSavedPaper(item.id)}
-                              className="rounded-md p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
-                              title="Delete paper"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          )}
-                        </div>
+                      <div className="mt-3 flex flex-wrap items-center justify-end gap-1.5 border-t border-slate-100 pt-2.5">
+                        <PaperPrimaryActionsBar
+                          paper={item}
+                          copiedPaperId={copiedPaperId}
+                          onOpenA4={(p) => handleOpenSavedPaper(p)}
+                          onLaunchQuiz={(p) => {
+                            saveActivePaper(p, false);
+                            void syncPaperToFirestore(p, branding);
+                            router.push(`/quiz/${encodeURIComponent(p.id)}`);
+                          }}
+                          onShare={(p) => void handleCopyShareLink(p)}
+                          onRename={(p) => setRenameTarget(p)}
+                          onDuplicate={(p) => handleDuplicatePaper(p.id)}
+                          onToggleArchive={(p) => handleToggleArchivePaper(p)}
+                          onDownloadKey={(p) => {
+                            downloadPaperAnswerKey(p);
+                            showToast("Answer key downloaded");
+                          }}
+                          onRequestDelete={(p) => setDeleteTarget(p)}
+                        />
                       </div>
                     </div>
                   );
@@ -1031,6 +1113,21 @@ export default function PaperPage() {
         open={brandModalOpen}
         onClose={() => setBrandModalOpen(false)}
       />
+
+      <RenamePaperModal
+        paper={renameTarget}
+        onCancel={() => setRenameTarget(null)}
+        onSave={handleSaveRenamePaper}
+      />
+
+      <DeletePaperModal
+        paper={deleteTarget}
+        deleting={deletingPaper}
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={() => void handleConfirmDeletePaper()}
+      />
+
+      <PaperToast message={toastMsg} />
     </AppShell>
   );
 }

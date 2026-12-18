@@ -3,6 +3,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertCircle,
+  ArrowLeft,
+  Bell,
   Building2,
   CalendarPlus,
   Check,
@@ -11,14 +13,18 @@ import {
   Copy,
   Inbox,
   KeyRound,
+  LayoutGrid,
+  LifeBuoy,
   Loader2,
   Lock,
   LogOut,
   MessageCircle,
   RefreshCw,
   Search,
+  Settings,
   ShieldAlert,
   ShieldCheck,
+  TrendingUp,
   Unlock,
 } from "lucide-react";
 import {
@@ -26,6 +32,7 @@ import {
   fetchAllAdminRequests,
   updateAdminRequest,
 } from "@/lib/admin-requests";
+import { isFirebaseConfigured } from "@/lib/firebase";
 import {
   fetchAllInstitutes,
   upsertInstitute,
@@ -49,7 +56,15 @@ import {
   SubscriptionStatus,
 } from "@/types/schema";
 
-type ConsoleTab = "inbox" | "licenses" | "institutes";
+type ConsoleView =
+  | "home"
+  | "inbox"
+  | "licenses"
+  | "institutes"
+  | "support"
+  | "revenue"
+  | "settings";
+
 type InboxFilter = "all" | "open" | "registrations" | "support";
 
 function addDaysToIso(baseIso: string, days: number): string {
@@ -68,7 +83,7 @@ export default function OwnerConsolePage() {
   const [pinError, setPinError] = useState("");
   const [verifyingPin, setVerifyingPin] = useState(false);
 
-  const [activeTab, setActiveTab] = useState<ConsoleTab>("inbox");
+  const [activeView, setActiveView] = useState<ConsoleView>("home");
   const [inboxFilter, setInboxFilter] = useState<InboxFilter>("all");
   const [nowDate, setNowDate] = useState<Date | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -89,7 +104,7 @@ export default function OwnerConsolePage() {
     useState<LicenseRecord | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
-  // Search & action feedback
+  // Search & approval loading
   const [searchQuery, setSearchQuery] = useState("");
   const [approvingReqId, setApprovingReqId] = useState<string | null>(null);
 
@@ -182,27 +197,34 @@ export default function OwnerConsolePage() {
     await fetch("/api/admin/verify", { method: "DELETE" }).catch(() => {});
     setAuthenticated(false);
     setPinInput("");
+    setActiveView("home");
   };
 
   const openRequestsCount = useMemo(
+    () => requests.filter((r) => r.status !== "resolved").length,
+    [requests]
+  );
+
+  const openSupportCount = useMemo(
     () =>
       requests.filter(
         (r) =>
-          r.status === "pending" ||
-          r.status === "open" ||
-          r.status === "in_progress"
+          (r.type === "complaint" || r.type === "support") &&
+          r.status !== "resolved"
       ).length,
+    [requests]
+  );
+
+  const supportRequests = useMemo(
+    () =>
+      requests.filter((r) => r.type === "complaint" || r.type === "support"),
     [requests]
   );
 
   const filteredRequests = useMemo(() => {
     return requests.filter((req) => {
-      if (inboxFilter === "open") {
-        return req.status !== "resolved";
-      }
-      if (inboxFilter === "registrations") {
-        return req.type === "registration";
-      }
+      if (inboxFilter === "open") return req.status !== "resolved";
+      if (inboxFilter === "registrations") return req.type === "registration";
       if (inboxFilter === "support") {
         return req.type === "complaint" || req.type === "support";
       }
@@ -212,8 +234,13 @@ export default function OwnerConsolePage() {
 
   const summary = useMemo(() => {
     let activePaid = 0;
+    let monthlyCount = 0;
+    let annualCount = 0;
     let onTrial = 0;
+    let expiringSoon = 0;
     let expiredOrLocked = 0;
+
+    const nowMs = nowDate ? nowDate.getTime() : 0;
 
     for (const inst of institutes) {
       const trial = getTrialStatus(inst, nowDate);
@@ -221,16 +248,37 @@ export default function OwnerConsolePage() {
         expiredOrLocked++;
       } else if (inst.subscription.plan === "trial") {
         onTrial++;
+        expiringSoon++;
       } else {
         activePaid++;
+        if (inst.subscription.plan === "annual") annualCount++;
+        else monthlyCount++;
+
+        if (nowMs > 0) {
+          const validMs = new Date(inst.subscription.validUntil).getTime();
+          if (!Number.isNaN(validMs)) {
+            const daysLeft = (validMs - nowMs) / (1000 * 60 * 60 * 24);
+            if (daysLeft >= 0 && daysLeft <= 7) {
+              expiringSoon++;
+            }
+          }
+        }
       }
     }
+
+    const estimatedAnnualized = monthlyCount * 1500 * 12 + annualCount * 12000;
+    const estimatedMonthly = monthlyCount * 1500 + annualCount * 1000;
 
     return {
       total: institutes.length,
       activePaid,
+      monthlyCount,
+      annualCount,
       onTrial,
+      expiringSoon,
       expiredOrLocked,
+      estimatedMonthly,
+      estimatedAnnualized,
     };
   }, [institutes, nowDate]);
 
@@ -386,7 +434,132 @@ export default function OwnerConsolePage() {
     setLicenses(await fetchAllLicenses());
   };
 
-  // 1. Auth Checking Skeleton
+  const renderRequestCard = (req: AdminRequest) => {
+    const isResolved = req.status === "resolved";
+    return (
+      <div
+        key={req.id}
+        className="rounded-xl border border-slate-800 bg-[#111827] p-4 sm:p-5 space-y-3"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span
+                className={`rounded px-2 py-0.5 text-[10px] font-bold uppercase ${
+                  req.type === "registration"
+                    ? "border border-blue-500/30 bg-blue-500/20 text-blue-300"
+                    : req.type === "complaint"
+                    ? "border border-red-500/30 bg-red-500/20 text-red-300"
+                    : "border border-amber-500/30 bg-amber-500/20 text-amber-300"
+                }`}
+              >
+                {req.type}
+              </span>
+              <span
+                className={`rounded px-2 py-0.5 text-[10px] font-bold uppercase ${
+                  isResolved
+                    ? "border border-emerald-500/30 bg-emerald-500/20 text-emerald-300"
+                    : req.status === "in_progress"
+                    ? "border border-purple-500/30 bg-purple-500/20 text-purple-300"
+                    : "border border-amber-500/30 bg-amber-500/20 text-amber-300"
+                }`}
+              >
+                {req.status.replace("_", " ")}
+              </span>
+              {req.planRequested && (
+                <span className="rounded border border-slate-700 bg-slate-800 px-2 py-0.5 text-[10px] font-semibold uppercase text-slate-300">
+                  Plan: {req.planRequested}
+                </span>
+              )}
+            </div>
+
+            <h3 className="text-sm font-bold text-white">
+              {toInstituteTitleCase(req.instituteName)}
+            </h3>
+            <p className="font-mono text-[11px] text-slate-400">
+              {req.phone || "No phone"}
+              {req.ownerEmail ? ` • ${req.ownerEmail}` : ""}
+            </p>
+          </div>
+
+          <span className="inline-flex items-center gap-1 text-[11px] text-slate-500">
+            <Clock className="h-3 w-3" />
+            {new Date(req.createdAt).toLocaleString()}
+          </span>
+        </div>
+
+        {req.message && (
+          <p className="rounded-lg border border-slate-800 bg-[#0B1120] px-3.5 py-2.5 text-xs text-slate-300 leading-relaxed">
+            {req.message}
+          </p>
+        )}
+
+        {req.licenseKey && (
+          <div className="inline-flex items-center gap-2 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-xs text-emerald-300">
+            <KeyRound className="h-3.5 w-3.5" />
+            <span>Issued Key:</span>
+            <code className="font-mono font-bold text-white">
+              {req.licenseKey}
+            </code>
+          </div>
+        )}
+
+        <div className="flex flex-wrap gap-2 pt-1">
+          {req.type === "registration" && !req.licenseKey && (
+            <button
+              type="button"
+              disabled={approvingReqId === req.id}
+              onClick={() => void handleApproveRegistration(req)}
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg bg-[#2563EB] px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-600 disabled:opacity-60"
+            >
+              {approvingReqId === req.id ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <KeyRound className="h-3.5 w-3.5 text-[#F59E0B]" />
+              )}
+              Approve &amp; Generate License Key
+            </button>
+          )}
+
+          {!isResolved && (
+            <>
+              <button
+                type="button"
+                onClick={() =>
+                  void handleUpdateRequestStatus(req.id, "in_progress")
+                }
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-slate-700 bg-[#1E293B] px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-700"
+              >
+                In Progress
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  void handleUpdateRequestStatus(req.id, "resolved")
+                }
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/15 px-3 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/25"
+              >
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                Mark Resolved
+              </button>
+            </>
+          )}
+
+          <a
+            href={buildAdminReplyWhatsAppUrl(req)}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
+          >
+            <MessageCircle className="h-3.5 w-3.5" />
+            Reply via WhatsApp
+          </a>
+        </div>
+      </div>
+    );
+  };
+
+  // 1. Auth Checking State
   if (checkingAuth) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[#0B1120] p-4 text-xs text-slate-400">
@@ -402,11 +575,16 @@ export default function OwnerConsolePage() {
       <div className="flex min-h-screen flex-col items-center justify-center bg-[#0B1120] px-4 py-10">
         <div className="w-full max-w-sm rounded-xl border border-slate-800 bg-[#111827] p-6 sm:p-8 shadow-2xl">
           <div className="mb-6 flex flex-col items-center text-center">
-            <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-xl border border-slate-700 bg-[#0F172A] text-[#F59E0B]">
-              <Lock className="h-5 w-5" />
+            <div className="mb-3 h-14 w-14 overflow-hidden rounded-xl border border-slate-700 bg-white p-1">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="/icon-192.png"
+                alt="ParikshaPro Owner"
+                className="h-full w-full object-contain"
+              />
             </div>
             <h1 className="text-lg font-semibold tracking-tight text-white">
-              Owner Console
+              ParikshaPro Owner
             </h1>
             <p className="mt-1 text-xs text-slate-400">
               Restricted administrative access
@@ -416,9 +594,7 @@ export default function OwnerConsolePage() {
           {!serverConfigured && (
             <div className="mb-4 flex items-start gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-300">
               <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-              <span>
-                Server PIN environment variable is not configured.
-              </span>
+              <span>Server PIN environment variable is not configured.</span>
             </div>
           )}
 
@@ -467,47 +643,130 @@ export default function OwnerConsolePage() {
     );
   }
 
-  // 3. Authenticated Mobile-First Owner Console
+  const menuCards: Array<{
+    id: ConsoleView;
+    title: string;
+    subtitle: string;
+    icon: React.ComponentType<{ className?: string }>;
+    badge: string;
+    accentBg: string;
+    badgeColor: string;
+  }> = [
+    {
+      id: "inbox",
+      title: "Requests & Inbox",
+      subtitle: "Pending registrations & complaints",
+      icon: Inbox,
+      badge: `${openRequestsCount} Pending`,
+      accentBg: "bg-[#2563EB]/15 text-[#60A5FA] border-[#2563EB]/30",
+      badgeColor:
+        openRequestsCount > 0
+          ? "bg-[#F59E0B] text-[#0F172A]"
+          : "bg-slate-800 text-slate-300",
+    },
+    {
+      id: "licenses",
+      title: "License Keys",
+      subtitle: "Create & copy PP-YYYY-XXXX keys",
+      icon: KeyRound,
+      badge: `${licenses.length} Keys`,
+      accentBg: "bg-amber-500/15 text-[#F59E0B] border-amber-500/30",
+      badgeColor: "bg-slate-800 text-slate-200",
+    },
+    {
+      id: "institutes",
+      title: "Coaching Centers",
+      subtitle: "Active institutes, +30d / +365d / Suspend",
+      icon: Building2,
+      badge: `${summary.total} Total`,
+      accentBg: "bg-emerald-500/15 text-emerald-400 border-emerald-500/30",
+      badgeColor: "bg-slate-800 text-slate-200",
+    },
+    {
+      id: "support",
+      title: "Support Tickets",
+      subtitle: "Open complaints & WhatsApp quick reply",
+      icon: LifeBuoy,
+      badge: `${openSupportCount} Open`,
+      accentBg: "bg-rose-500/15 text-rose-400 border-rose-500/30",
+      badgeColor:
+        openSupportCount > 0
+          ? "bg-rose-500 text-white"
+          : "bg-slate-800 text-slate-300",
+    },
+    {
+      id: "revenue",
+      title: "Revenue / Plans",
+      subtitle: "Active, Trial & Expiring summary",
+      icon: TrendingUp,
+      badge: `${summary.activePaid} Paid`,
+      accentBg: "bg-indigo-500/15 text-indigo-400 border-indigo-500/30",
+      badgeColor: "bg-emerald-500/20 text-emerald-300",
+    },
+    {
+      id: "settings",
+      title: "Settings / PIN",
+      subtitle: "Security status & logout",
+      icon: Settings,
+      badge: serverConfigured ? "PIN Active" : "Unset",
+      accentBg: "bg-slate-700/40 text-slate-300 border-slate-600/50",
+      badgeColor: serverConfigured
+        ? "bg-emerald-500/20 text-emerald-300"
+        : "bg-amber-500/20 text-amber-300",
+    },
+  ];
+
+  // 3. Authenticated Mobile-First Owner Dashboard App
   return (
     <div className="min-h-screen bg-[#0B1120] text-slate-100 pb-24 lg:pb-10">
-      {/* Top Bar */}
+      {/* Header with Official ParikshaPro Logo, Unread Badge, and Lock/Logout */}
       <header className="sticky top-0 z-30 border-b border-slate-800 bg-[#0F172A]/95 backdrop-blur">
-        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between px-4 sm:px-6">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-700 bg-[#1E293B] text-[#F59E0B]">
-              <ShieldCheck className="h-4 w-4" />
+        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-3 px-4 sm:px-6">
+          <button
+            type="button"
+            onClick={() => setActiveView("home")}
+            className="flex items-center gap-3 text-left min-w-0"
+          >
+            <div className="h-9 w-9 shrink-0 overflow-hidden rounded-lg border border-slate-700 bg-white p-0.5">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="/icon-192.png"
+                alt="ParikshaPro Owner"
+                className="h-full w-full object-contain"
+              />
             </div>
-            <div>
-              <p className="text-sm font-bold leading-tight text-white">
+            <div className="min-w-0">
+              <p className="truncate text-sm font-bold leading-tight text-white">
                 ParikshaPro Owner
               </p>
-              <p className="text-[10px] text-slate-400">
-                {openRequestsCount} open requests • {summary.total} institutes
+              <p className="text-[11px] text-slate-400">
+                {summary.activePaid} Paid • {summary.onTrial} Trial
               </p>
             </div>
-          </div>
+          </button>
 
-          {/* Desktop Top Tabs */}
+          {/* Desktop Quick Nav */}
           <div className="hidden items-center gap-1 rounded-lg border border-slate-800 bg-[#0B1120] p-1 lg:flex">
             {(
               [
+                { id: "home", label: "Menu Grid", icon: LayoutGrid },
                 {
                   id: "inbox",
                   label: `Inbox (${openRequestsCount})`,
                   icon: Inbox,
                 },
                 { id: "licenses", label: "Licenses", icon: KeyRound },
-                { id: "institutes", label: "Institutes", icon: Building2 },
+                { id: "institutes", label: "Centers", icon: Building2 },
               ] as const
             ).map((tab) => {
               const Icon = tab.icon;
-              const active = activeTab === tab.id;
+              const active = activeView === tab.id;
               return (
                 <button
                   key={tab.id}
                   type="button"
-                  onClick={() => setActiveTab(tab.id)}
-                  className={`inline-flex items-center gap-1.5 rounded-md px-3.5 py-1.5 text-xs font-semibold transition ${
+                  onClick={() => setActiveView(tab.id)}
+                  className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition ${
                     active
                       ? "bg-[#2563EB] text-white"
                       : "text-slate-400 hover:text-white"
@@ -520,24 +779,45 @@ export default function OwnerConsolePage() {
             })}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setActiveView("inbox")}
+              aria-label="Open unread requests"
+              className="relative inline-flex h-10 items-center gap-1.5 rounded-lg border border-slate-700 bg-[#1E293B] px-2.5 text-xs font-semibold text-slate-200 hover:bg-slate-700"
+            >
+              <Bell className="h-4 w-4 text-[#F59E0B]" />
+              <span
+                className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none ${
+                  openRequestsCount > 0
+                    ? "bg-[#F59E0B] text-[#0F172A]"
+                    : "bg-slate-700 text-slate-300"
+                }`}
+              >
+                {openRequestsCount}
+              </span>
+            </button>
+
             <button
               type="button"
               onClick={() => void loadWorkspaceData()}
               disabled={refreshing}
-              className="flex h-10 w-10 items-center justify-center rounded-lg border border-slate-700 bg-[#1E293B] text-slate-300 hover:text-white"
+              className="hidden sm:flex h-10 w-10 items-center justify-center rounded-lg border border-slate-700 bg-[#1E293B] text-slate-300 hover:text-white"
               aria-label="Refresh data"
             >
               <RefreshCw
                 className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`}
               />
             </button>
+
             <button
               type="button"
               onClick={() => void handleSignOut()}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-700 bg-[#1E293B] px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
+              title="Lock / Logout"
+              aria-label="Lock / Logout"
+              className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-red-500/30 bg-red-500/10 px-3 text-xs font-semibold text-red-300 hover:bg-red-500/20"
             >
-              <LogOut className="h-3.5 w-3.5" />
+              <LogOut className="h-4 w-4" />
               <span className="hidden sm:inline">Lock</span>
             </button>
           </div>
@@ -545,13 +825,104 @@ export default function OwnerConsolePage() {
       </header>
 
       <main className="mx-auto max-w-6xl space-y-5 px-4 py-5 sm:px-6">
-        {/* TAB 1: INBOX / REQUESTS */}
-        {activeTab === "inbox" && (
+        {/* Back to Menu Grid bar on sub-views */}
+        {activeView !== "home" && (
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => setActiveView("home")}
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-800 bg-[#111827] px-3 py-1.5 text-xs font-semibold text-slate-200 hover:border-slate-700 hover:text-white"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              Back to Menu Grid
+            </button>
+            <button
+              type="button"
+              onClick={() => void loadWorkspaceData()}
+              disabled={refreshing}
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-800 bg-[#111827] px-3 py-1.5 text-xs font-medium text-slate-300 sm:hidden"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`}
+              />
+              Sync
+            </button>
+          </div>
+        )}
+
+        {/* HOME VIEW: 2x2 / 3x2 MENU GRID */}
+        {activeView === "home" && (
+          <div className="space-y-5">
+            {/* Compact Greeting + Live Pulse */}
+            <div className="flex flex-col justify-between gap-3 rounded-xl border border-slate-800 bg-[#111827] p-4 sm:flex-row sm:items-center sm:p-5">
+              <div>
+                <h1 className="text-base font-bold text-white sm:text-lg">
+                  Owner Command Center
+                </h1>
+                <p className="mt-0.5 text-xs text-slate-400">
+                  Manage academy approvals, license keys, renewals, and
+                  support tickets from one screen.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2 text-[11px] font-semibold">
+                <span className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-emerald-300">
+                  {summary.activePaid} Paid Active
+                </span>
+                <span className="rounded-md border border-blue-500/30 bg-blue-500/10 px-2.5 py-1 text-blue-300">
+                  {summary.onTrial} Trial
+                </span>
+                <span className="rounded-md border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-amber-300">
+                  {openRequestsCount} Unread
+                </span>
+              </div>
+            </div>
+
+            {/* 2x2 / 3x2 Responsive Touch-Friendly Menu Grid */}
+            <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3">
+              {menuCards.map((card) => {
+                const Icon = card.icon;
+                return (
+                  <button
+                    key={card.id}
+                    type="button"
+                    onClick={() => setActiveView(card.id)}
+                    className="group flex min-h-[146px] flex-col justify-between rounded-xl border border-slate-800 bg-[#111827] p-4 text-left transition hover:border-[#2563EB] hover:bg-[#161F33] active:scale-[0.99] sm:p-5"
+                  >
+                    <div className="flex w-full items-start justify-between gap-2">
+                      <div
+                        className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border ${card.accentBg}`}
+                      >
+                        <Icon className="h-5 w-5" />
+                      </div>
+                      <span
+                        className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${card.badgeColor}`}
+                      >
+                        {card.badge}
+                      </span>
+                    </div>
+
+                    <div className="mt-4">
+                      <p className="text-sm font-bold text-white group-hover:text-[#60A5FA] transition-colors">
+                        {card.title}
+                      </p>
+                      <p className="mt-1 text-[11px] leading-snug text-slate-400">
+                        {card.subtitle}
+                      </p>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* INBOX VIEW */}
+        {activeView === "inbox" && (
           <div className="space-y-4">
             <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
               <div>
                 <h2 className="text-lg font-semibold text-white">
-                  Inbox &amp; Support Requests
+                  Requests &amp; Inbox
                 </h2>
                 <p className="text-xs text-slate-400">
                   Approve academy registrations, issue license keys, and resolve
@@ -572,9 +943,9 @@ export default function OwnerConsolePage() {
                     key={pill.id}
                     type="button"
                     onClick={() => setInboxFilter(pill.id)}
-                    className={`min-h-[36px] rounded-md border px-3 py-1 text-xs font-medium transition ${
+                    className={`min-h-[38px] rounded-md border px-3 py-1 text-xs font-medium transition ${
                       inboxFilter === pill.id
-                        ? "border-[#F59E0B] bg-[#F59E0B] text-[#0F172A] font-semibold"
+                        ? "border-[#F59E0B] bg-[#F59E0B] font-semibold text-[#0F172A]"
                         : "border-slate-700 bg-[#111827] text-slate-300 hover:border-slate-600"
                     }`}
                   >
@@ -591,155 +962,54 @@ export default function OwnerConsolePage() {
                   No requests in this view
                 </p>
                 <p className="mt-1 text-xs text-slate-500">
-                  New registrations from /register and support tickets from Help /
-                  Support appear here.
+                  Registrations from /register and Help / Support tickets appear
+                  here.
                 </p>
               </div>
             ) : (
               <div className="space-y-3">
-                {filteredRequests.map((req) => {
-                  const isResolved = req.status === "resolved";
-                  return (
-                    <div
-                      key={req.id}
-                      className="rounded-xl border border-slate-800 bg-[#111827] p-4 sm:p-5 space-y-3"
-                    >
-                      <div className="flex flex-wrap items-start justify-between gap-2">
-                        <div className="space-y-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span
-                              className={`rounded px-2 py-0.5 text-[10px] font-bold uppercase ${
-                                req.type === "registration"
-                                  ? "bg-blue-500/20 text-blue-300 border border-blue-500/30"
-                                  : req.type === "complaint"
-                                  ? "bg-red-500/20 text-red-300 border border-red-500/30"
-                                  : "bg-amber-500/20 text-amber-300 border border-amber-500/30"
-                              }`}
-                            >
-                              {req.type}
-                            </span>
-                            <span
-                              className={`rounded px-2 py-0.5 text-[10px] font-bold uppercase ${
-                                isResolved
-                                  ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
-                                  : req.status === "in_progress"
-                                  ? "bg-purple-500/20 text-purple-300 border border-purple-500/30"
-                                  : "bg-amber-500/20 text-amber-300 border border-amber-500/30"
-                              }`}
-                            >
-                              {req.status.replace("_", " ")}
-                            </span>
-                            {req.planRequested && (
-                              <span className="rounded border border-slate-700 bg-slate-800 px-2 py-0.5 text-[10px] font-semibold uppercase text-slate-300">
-                                Plan: {req.planRequested}
-                              </span>
-                            )}
-                          </div>
-
-                          <h3 className="text-sm font-bold text-white">
-                            {toInstituteTitleCase(req.instituteName)}
-                          </h3>
-                          <p className="font-mono text-[11px] text-slate-400">
-                            {req.phone || "No phone"}
-                            {req.ownerEmail ? ` • ${req.ownerEmail}` : ""}
-                          </p>
-                        </div>
-
-                        <span className="inline-flex items-center gap-1 text-[11px] text-slate-500">
-                          <Clock className="h-3 w-3" />
-                          {new Date(req.createdAt).toLocaleString()}
-                        </span>
-                      </div>
-
-                      {req.message && (
-                        <p className="rounded-lg border border-slate-800 bg-[#0B1120] px-3.5 py-2.5 text-xs text-slate-300 leading-relaxed">
-                          {req.message}
-                        </p>
-                      )}
-
-                      {req.licenseKey && (
-                        <div className="inline-flex items-center gap-2 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-xs text-emerald-300">
-                          <KeyRound className="h-3.5 w-3.5" />
-                          <span>Issued Key:</span>
-                          <code className="font-mono font-bold text-white">
-                            {req.licenseKey}
-                          </code>
-                        </div>
-                      )}
-
-                      <div className="flex flex-wrap gap-2 pt-1">
-                        {req.type === "registration" && !req.licenseKey && (
-                          <button
-                            type="button"
-                            disabled={approvingReqId === req.id}
-                            onClick={() => void handleApproveRegistration(req)}
-                            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg bg-[#2563EB] px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-600 disabled:opacity-60"
-                          >
-                            {approvingReqId === req.id ? (
-                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                            ) : (
-                              <KeyRound className="h-3.5 w-3.5 text-[#F59E0B]" />
-                            )}
-                            Approve &amp; Generate License Key
-                          </button>
-                        )}
-
-                        {!isResolved && (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                void handleUpdateRequestStatus(
-                                  req.id,
-                                  "in_progress"
-                                )
-                              }
-                              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-slate-700 bg-[#1E293B] px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-700"
-                            >
-                              In Progress
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                void handleUpdateRequestStatus(
-                                  req.id,
-                                  "resolved"
-                                )
-                              }
-                              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/15 px-3 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/25"
-                            >
-                              <CheckCircle2 className="h-3.5 w-3.5" />
-                              Mark Resolved
-                            </button>
-                          </>
-                        )}
-
-                        <a
-                          href={buildAdminReplyWhatsAppUrl(req)}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
-                        >
-                          <MessageCircle className="h-3.5 w-3.5" />
-                          Reply via WhatsApp
-                        </a>
-                      </div>
-                    </div>
-                  );
-                })}
+                {filteredRequests.map((req) => renderRequestCard(req))}
               </div>
             )}
           </div>
         )}
 
-        {/* TAB 2: LICENSES */}
-        {activeTab === "licenses" && (
+        {/* SUPPORT TICKETS VIEW */}
+        {activeView === "support" && (
+          <div className="space-y-4">
+            <div>
+              <h2 className="text-lg font-semibold text-white">
+                Support Tickets &amp; Complaints
+              </h2>
+              <p className="text-xs text-slate-400">
+                Open complaints and assistance tickets submitted by coaching
+                centers.
+              </p>
+            </div>
+
+            {supportRequests.length === 0 ? (
+              <div className="rounded-xl border border-slate-800 bg-[#111827] p-10 text-center">
+                <LifeBuoy className="mx-auto mb-2 h-7 w-7 text-slate-600" />
+                <p className="text-sm font-medium text-slate-300">
+                  No complaints or support tickets yet
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {supportRequests.map((req) => renderRequestCard(req))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* LICENSES VIEW */}
+        {activeView === "licenses" && (
           <div className="space-y-5">
             <div className="rounded-xl border border-slate-800 bg-[#111827] p-5 space-y-4">
               <div className="flex items-center gap-2">
                 <KeyRound className="h-4 w-4 text-[#F59E0B]" />
                 <h2 className="text-base font-semibold text-white">
-                  Generate New License Key (PP-YYYY-XXXX)
+                  Generate License Key (PP-YYYY-XXXX)
                 </h2>
               </div>
 
@@ -817,7 +1087,7 @@ export default function OwnerConsolePage() {
                 <div className="flex flex-col justify-between gap-3 rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-4 sm:flex-row sm:items-center">
                   <div className="space-y-1 text-xs">
                     <div className="flex flex-wrap items-center gap-2">
-                      <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" />
+                      <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
                       <span className="font-semibold text-white">
                         {lastCreatedLicense.instituteName}:
                       </span>
@@ -837,7 +1107,7 @@ export default function OwnerConsolePage() {
                     <button
                       type="button"
                       onClick={() => void handleCopyInvite(lastCreatedLicense)}
-                      className="inline-flex min-h-[42px] items-center gap-1.5 rounded-lg border border-slate-700 bg-[#1E293B] px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-700"
+                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-slate-700 bg-[#1E293B] px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-700"
                     >
                       {copiedKey === lastCreatedLicense.licenseKey ? (
                         <>
@@ -855,7 +1125,7 @@ export default function OwnerConsolePage() {
                       href={buildLicenseWhatsAppUrl(lastCreatedLicense)}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex min-h-[42px] items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
                     >
                       <MessageCircle className="h-3.5 w-3.5" />
                       Send on WhatsApp
@@ -910,7 +1180,7 @@ export default function OwnerConsolePage() {
                         <button
                           type="button"
                           onClick={() => void handleCopyInvite(lic)}
-                          className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-700 bg-[#1E293B] px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
+                          className="inline-flex min-h-[42px] items-center gap-1.5 rounded-lg border border-slate-700 bg-[#1E293B] px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
                         >
                           {copiedKey === lic.licenseKey ? (
                             <Check className="h-3.5 w-3.5 text-emerald-400" />
@@ -923,7 +1193,7 @@ export default function OwnerConsolePage() {
                           href={buildLicenseWhatsAppUrl(lic)}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                          className="inline-flex min-h-[42px] items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
                         >
                           <MessageCircle className="h-3.5 w-3.5" />
                           WhatsApp
@@ -937,48 +1207,13 @@ export default function OwnerConsolePage() {
           </div>
         )}
 
-        {/* TAB 3: INSTITUTES & PAYMENTS */}
-        {activeTab === "institutes" && (
+        {/* COACHING CENTERS / INSTITUTES VIEW */}
+        {activeView === "institutes" && (
           <div className="space-y-4">
-            <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-              <div className="rounded-xl border border-slate-800 bg-[#111827] p-4">
-                <span className="text-[11px] font-medium text-slate-400">
-                  Total Institutes
-                </span>
-                <p className="mt-1 text-2xl font-bold text-white">
-                  {summary.total}
-                </p>
-              </div>
-              <div className="rounded-xl border border-slate-800 bg-[#111827] p-4">
-                <span className="text-[11px] font-medium text-slate-400">
-                  Active Paid
-                </span>
-                <p className="mt-1 text-2xl font-bold text-emerald-400">
-                  {summary.activePaid}
-                </p>
-              </div>
-              <div className="rounded-xl border border-slate-800 bg-[#111827] p-4">
-                <span className="text-[11px] font-medium text-slate-400">
-                  On 3-Day Trial
-                </span>
-                <p className="mt-1 text-2xl font-bold text-[#60A5FA]">
-                  {summary.onTrial}
-                </p>
-              </div>
-              <div className="rounded-xl border border-slate-800 bg-[#111827] p-4">
-                <span className="text-[11px] font-medium text-slate-400">
-                  Expired / Locked
-                </span>
-                <p className="mt-1 text-2xl font-bold text-red-400">
-                  {summary.expiredOrLocked}
-                </p>
-              </div>
-            </div>
-
             <div className="rounded-xl border border-slate-800 bg-[#111827] overflow-hidden">
               <div className="flex flex-col justify-between gap-3 border-b border-slate-800 px-5 py-3.5 sm:flex-row sm:items-center">
                 <h2 className="text-sm font-semibold text-white">
-                  Institutes &amp; License Management ({filteredInstitutes.length})
+                  Coaching Centers ({filteredInstitutes.length})
                 </h2>
 
                 <div className="relative w-full sm:w-72">
@@ -1059,7 +1294,7 @@ export default function OwnerConsolePage() {
                         <button
                           type="button"
                           onClick={() => void handlePaidExtension(inst, 30)}
-                          className="inline-flex min-h-[42px] items-center gap-1.5 rounded-lg border border-slate-700 bg-[#1E293B] px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-700"
+                          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-slate-700 bg-[#1E293B] px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-700"
                         >
                           <CalendarPlus className="h-3.5 w-3.5 text-[#60A5FA]" />
                           +30 Days (Paid)
@@ -1067,7 +1302,7 @@ export default function OwnerConsolePage() {
                         <button
                           type="button"
                           onClick={() => void handlePaidExtension(inst, 365)}
-                          className="inline-flex min-h-[42px] items-center gap-1.5 rounded-lg border border-slate-700 bg-[#1E293B] px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-700"
+                          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-slate-700 bg-[#1E293B] px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-700"
                         >
                           <CalendarPlus className="h-3.5 w-3.5 text-[#F59E0B]" />
                           +365 Days (Paid)
@@ -1075,7 +1310,7 @@ export default function OwnerConsolePage() {
                         <button
                           type="button"
                           onClick={() => void handleToggleLock(inst)}
-                          className={`inline-flex min-h-[42px] items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold ${
+                          className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold ${
                             inst.subscription.status === "suspended"
                               ? "border-emerald-500/30 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25"
                               : "border-red-500/30 bg-red-500/15 text-red-300 hover:bg-red-500/25"
@@ -1101,16 +1336,181 @@ export default function OwnerConsolePage() {
             </div>
           </div>
         )}
+
+        {/* REVENUE / PLANS VIEW */}
+        {activeView === "revenue" && (
+          <div className="space-y-4">
+            <div>
+              <h2 className="text-lg font-semibold text-white">
+                Revenue &amp; Subscription Plans
+              </h2>
+              <p className="text-xs text-slate-400">
+                Live breakdown of Active Paid, Trial, and Expiring Soon coaching
+                centers.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-4">
+              <div className="rounded-xl border border-slate-800 bg-[#111827] p-4">
+                <span className="text-[11px] text-slate-400">
+                  Active Paid Centers
+                </span>
+                <p className="mt-1.5 text-2xl font-bold text-emerald-400">
+                  {summary.activePaid}
+                </p>
+                <p className="mt-1 text-[11px] text-slate-500">
+                  {summary.monthlyCount} Monthly • {summary.annualCount} Annual
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-slate-800 bg-[#111827] p-4">
+                <span className="text-[11px] text-slate-400">
+                  On 3-Day Trial
+                </span>
+                <p className="mt-1.5 text-2xl font-bold text-[#60A5FA]">
+                  {summary.onTrial}
+                </p>
+                <p className="mt-1 text-[11px] text-slate-500">
+                  Follow up via WhatsApp
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-slate-800 bg-[#111827] p-4">
+                <span className="text-[11px] text-slate-400">
+                  Expiring Soon (&le;7d)
+                </span>
+                <p className="mt-1.5 text-2xl font-bold text-[#F59E0B]">
+                  {summary.expiringSoon}
+                </p>
+                <p className="mt-1 text-[11px] text-slate-500">
+                  Renewal candidates
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-slate-800 bg-[#111827] p-4">
+                <span className="text-[11px] text-slate-400">
+                  Expired / Locked
+                </span>
+                <p className="mt-1.5 text-2xl font-bold text-red-400">
+                  {summary.expiredOrLocked}
+                </p>
+                <p className="mt-1 text-[11px] text-slate-500">
+                  Awaiting payment
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div className="rounded-xl border border-slate-800 bg-[#111827] p-5">
+                <span className="text-xs font-medium text-slate-400">
+                  Estimated Monthly Run Rate
+                </span>
+                <p className="mt-2 text-3xl font-bold text-white">
+                  ₹{summary.estimatedMonthly.toLocaleString("en-IN")}
+                </p>
+                <p className="mt-1 text-xs text-slate-500">
+                  Based on ₹1,500/mo Monthly &amp; ₹12,000/yr Annual active plans
+                </p>
+              </div>
+              <div className="rounded-xl border border-slate-800 bg-[#111827] p-5">
+                <span className="text-xs font-medium text-slate-400">
+                  Estimated Annualized Revenue
+                </span>
+                <p className="mt-2 text-3xl font-bold text-[#F59E0B]">
+                  ₹{summary.estimatedAnnualized.toLocaleString("en-IN")}
+                </p>
+                <p className="mt-1 text-xs text-slate-500">
+                  Projected yearly recurring across active paid institutes
+                </p>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* SETTINGS / PIN VIEW */}
+        {activeView === "settings" && (
+          <div className="space-y-4">
+            <div>
+              <h2 className="text-lg font-semibold text-white">
+                Settings &amp; Security Status
+              </h2>
+              <p className="text-xs text-slate-400">
+                Server passcode status, Firebase cloud sync, and standalone PWA
+                info.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
+              <div className="rounded-xl border border-slate-800 bg-[#111827] p-4 space-y-1">
+                <div className="flex items-center gap-2 text-xs font-semibold text-slate-300">
+                  <ShieldCheck className="h-4 w-4 text-emerald-400" />
+                  Server PIN Auth
+                </div>
+                <p className="text-sm font-bold text-white">
+                  {serverConfigured ? "Configured & Active" : "Not Configured"}
+                </p>
+                <p className="text-[11px] text-slate-500">
+                  HTTP-only HMAC signed session
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-slate-800 bg-[#111827] p-4 space-y-1">
+                <div className="flex items-center gap-2 text-xs font-semibold text-slate-300">
+                  <Building2 className="h-4 w-4 text-[#60A5FA]" />
+                  Firestore Cloud Sync
+                </div>
+                <p className="text-sm font-bold text-white">
+                  {isFirebaseConfigured() ? "Connected" : "Local Fallback"}
+                </p>
+                <p className="text-[11px] text-slate-500">
+                  Collections: institutes, licenses, admin_requests
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-slate-800 bg-[#111827] p-4 space-y-1">
+                <div className="flex items-center gap-2 text-xs font-semibold text-slate-300">
+                  <LayoutGrid className="h-4 w-4 text-[#F59E0B]" />
+                  Standalone Owner PWA
+                </div>
+                <p className="text-sm font-bold text-white">PP Owner</p>
+                <p className="text-[11px] text-slate-500">
+                  Manifest: /manifest-owner.json
+                </p>
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-slate-800 bg-[#111827] p-5 flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+              <div>
+                <p className="text-sm font-semibold text-white">
+                  Lock Owner Console Session
+                </p>
+                <p className="text-xs text-slate-400">
+                  Clears your HTTP-only admin cookie immediately and returns to
+                  the PIN gate.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleSignOut()}
+                className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg bg-red-600 px-4 py-2 text-xs font-semibold text-white hover:bg-red-700"
+              >
+                <LogOut className="h-4 w-4" />
+                Lock / Logout Now
+              </button>
+            </div>
+          </div>
+        )}
       </main>
 
-      {/* Mobile & Tablet Fixed Bottom Navigation Bar (Inbox / Licenses / Institutes) */}
+      {/* Mobile & Tablet Fixed Bottom Navigation Bar (Home Grid, Inbox, Licenses, Institutes) */}
       <nav
         aria-label="Owner Console Navigation"
         className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-800 bg-[#0F172A]/95 backdrop-blur lg:hidden pb-[env(safe-area-inset-bottom)]"
       >
-        <div className="grid grid-cols-3">
+        <div className="grid grid-cols-4">
           {(
             [
+              { id: "home", label: "Home Grid", icon: LayoutGrid, badge: 0 },
               {
                 id: "inbox",
                 label: "Inbox",
@@ -1127,24 +1527,24 @@ export default function OwnerConsolePage() {
             ] as const
           ).map((tab) => {
             const Icon = tab.icon;
-            const active = activeTab === tab.id;
+            const active = activeView === tab.id;
             return (
               <button
                 key={tab.id}
                 type="button"
-                onClick={() => setActiveTab(tab.id)}
-                className={`relative flex min-h-[58px] flex-col items-center justify-center gap-1 px-2 py-2 text-[11px] font-semibold transition ${
+                onClick={() => setActiveView(tab.id)}
+                className={`relative flex min-h-[58px] flex-col items-center justify-center gap-1 px-1 py-2 text-[11px] font-semibold transition ${
                   active ? "text-white" : "text-slate-400 hover:text-slate-200"
                 }`}
               >
                 <span
-                  className={`relative flex h-7 w-11 items-center justify-center rounded-full ${
+                  className={`relative flex h-7 w-10 items-center justify-center rounded-full ${
                     active ? "bg-[#2563EB] text-white" : ""
                   }`}
                 >
                   <Icon className="h-4 w-4" />
                   {tab.badge > 0 && (
-                    <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#F59E0B] px-1 text-[9px] font-bold text-[#0F172A]">
+                    <span className="absolute -right-1.5 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#F59E0B] px-1 text-[9px] font-bold text-[#0F172A]">
                       {tab.badge}
                     </span>
                   )}

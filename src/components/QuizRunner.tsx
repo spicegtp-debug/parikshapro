@@ -343,17 +343,20 @@ export default function QuizRunner({
     );
   }
 
-  if (notFound) {
+  if (notFound || (standaloneStudentView && paper.isPublished === false)) {
     return (
       <div className="mx-auto max-w-lg px-4 py-16 text-center">
         <div className="rounded-lg border border-[#E2E8F0] bg-white p-8">
           <AlertCircle className="mx-auto h-8 w-8 text-slate-400 mb-3" />
           <h1 className="text-base font-semibold text-[#0F172A]">
-            Mock Test Not Found
+            {paper.isPublished === false && !notFound
+              ? "Mock Test Archived"
+              : "Mock Test Not Found"}
           </h1>
           <p className="mt-1.5 text-xs text-slate-500">
-            This quiz link may not be synced to Firestore yet or the paper ID is
-            invalid.
+            {paper.isPublished === false && !notFound
+              ? "This mock test has been archived by the institute and is currently unavailable."
+              : "This quiz link may not be synced to Firestore yet or the paper ID is invalid."}
           </p>
           <Link
             href="/"

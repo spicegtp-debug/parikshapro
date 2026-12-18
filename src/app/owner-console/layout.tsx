@@ -8,7 +8,7 @@ export const viewport: Viewport = {
 };
 
 export const metadata: Metadata = {
-  title: "ParikshaPro Owner Console",
+  title: "ParikshaPro Owner",
   description:
     "Private administration console for academy license keys, payments, and support requests.",
   manifest: "/manifest-owner.json",

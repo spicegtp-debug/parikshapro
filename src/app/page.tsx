@@ -5,24 +5,29 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   Building2,
-  Check,
   ClipboardCheck,
-  Copy,
   Download,
   Eye,
   FileText,
   Layers,
   ListChecks,
-  Play,
   Plus,
-  Share2,
+  RotateCcw,
   Trophy,
 } from "lucide-react";
 import AppShell from "@/components/AppShell";
 import BrandingModal from "@/components/BrandingModal";
 import NavigationTiles from "@/components/NavigationTiles";
+import {
+  DeletePaperModal,
+  downloadPaperAnswerKey,
+  PaperPrimaryActionsBar,
+  PaperToast,
+  RenamePaperModal,
+} from "@/components/PaperActionsControl";
 import { downloadRankListCsv } from "@/lib/csv";
 import {
+  deletePaperFromFirestoreAndLocal,
   subscribeToPaperSubmissions,
   syncPaperToFirestore,
 } from "@/lib/firestore-service";
@@ -38,6 +43,8 @@ import {
   getBranding,
   getSavedPapers,
   saveActivePaper,
+  savePaperToHistory,
+  updateSavedPaper,
 } from "@/lib/storage";
 import { UI_STRINGS, useUiLocale } from "@/lib/ui-i18n";
 import { ExamPaper, LeaderboardEntry } from "@/types/pariksha";
@@ -65,8 +72,20 @@ export default function HomePage() {
 
   const [brandModalOpen, setBrandModalOpen] = useState(false);
   const [showSampleAnswers, setShowSampleAnswers] = useState(true);
+  const [showArchived, setShowArchived] = useState(false);
+  const [renameTarget, setRenameTarget] = useState<ExamPaper | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<ExamPaper | null>(null);
+  const [deletingPaper, setDeletingPaper] = useState(false);
+  const [toastMsg, setToastMsg] = useState("");
   const [locale] = useUiLocale();
   const t = UI_STRINGS[locale].home;
+
+  const showToast = (msg: string) => {
+    setToastMsg(msg);
+    setTimeout(() => {
+      setToastMsg((curr) => (curr === msg ? "" : curr));
+    }, 2800);
+  };
 
   useEffect(() => {
     const sync = () => {
@@ -127,18 +146,82 @@ export default function HomePage() {
     const url = buildShareableQuizUrl(paper);
     await navigator.clipboard.writeText(url).catch(() => {});
     setCopiedPaperId(paper.id);
+    showToast("Quiz link copied");
     setTimeout(() => setCopiedPaperId(null), 2200);
   };
 
-  const handleDuplicate = (id: string) => {
-    const copied = duplicateSavedPaper(id);
+  const handleDuplicate = (paper: ExamPaper) => {
+    const copied = duplicateSavedPaper(paper.id);
     if (copied) {
       setSavedPapers(getSavedPapers());
       setActivePaperId(copied.id);
       setSelectedLeaderboardPaperId(copied.id);
       void syncPaperToFirestore(copied, getBranding());
+      showToast("Paper duplicated");
     }
   };
+
+  const handleToggleArchive = (paper: ExamPaper) => {
+    const nextPublished = paper.isPublished === false;
+    const updated = updateSavedPaper(paper.id, { isPublished: nextPublished });
+    if (updated) {
+      setSavedPapers(getSavedPapers());
+      void syncPaperToFirestore(updated, getBranding());
+      showToast(nextPublished ? "Paper set active" : "Paper archived");
+    }
+  };
+
+  const handleSaveRename = (updates: {
+    title: string;
+    courseId: string;
+    courseName: string;
+    pattern: string;
+    language: ExamPaper["language"];
+  }) => {
+    if (!renameTarget) return;
+    const updated = updateSavedPaper(renameTarget.id, updates);
+    if (updated) {
+      setSavedPapers(getSavedPapers());
+      void syncPaperToFirestore(updated, getBranding());
+      showToast("Paper details updated");
+    }
+    setRenameTarget(null);
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return;
+    setDeletingPaper(true);
+    try {
+      const { remaining } = await deletePaperFromFirestoreAndLocal(
+        deleteTarget.id
+      );
+      setSavedPapers(remaining);
+      const nextActive = getActivePaper();
+      setActivePaperId(nextActive.id);
+      if (selectedLeaderboardPaperId === deleteTarget.id) {
+        setSelectedLeaderboardPaperId(
+          remaining[0]?.id || DEFAULT_SAMPLE_PAPER.id
+        );
+      }
+      setDeleteTarget(null);
+      showToast("Paper deleted");
+    } finally {
+      setDeletingPaper(false);
+    }
+  };
+
+  const handleLoadSamplePaper = () => {
+    savePaperToHistory(DEFAULT_SAMPLE_PAPER);
+    saveActivePaper(DEFAULT_SAMPLE_PAPER, false);
+    setSavedPapers(getSavedPapers());
+    setActivePaperId(DEFAULT_SAMPLE_PAPER.id);
+    showToast("Sample paper loaded");
+  };
+
+  const archivedCount = savedPapers.filter((p) => p.isPublished === false).length;
+  const visiblePapers = showArchived
+    ? savedPapers
+    : savedPapers.filter((p) => p.isPublished !== false);
 
   return (
     <AppShell pageTitle={t.title}>
@@ -223,114 +306,131 @@ export default function HomePage() {
 
         {/* Border-lined Table of Recent / Sample Papers */}
         <div className="rounded-lg border border-[#E2E8F0] bg-white overflow-hidden">
-          <div className="border-b border-[#E2E8F0] px-5 py-4">
-            <h2 className="text-sm font-semibold text-[#0F172A]">
-              {t.recentPapersTitle}
-            </h2>
-            <p className="mt-0.5 text-xs text-slate-500">{t.recentPapersSub}</p>
+          <div className="flex flex-col justify-between gap-2 border-b border-[#E2E8F0] px-5 py-4 sm:flex-row sm:items-center">
+            <div>
+              <h2 className="text-sm font-semibold text-[#0F172A]">
+                {t.recentPapersTitle}
+              </h2>
+              <p className="mt-0.5 text-xs text-slate-500">{t.recentPapersSub}</p>
+            </div>
+            {archivedCount > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowArchived((prev) => !prev)}
+                className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-md border px-3 py-1 text-xs font-medium transition ${
+                  showArchived
+                    ? "border-[#0F172A] bg-[#0F172A] text-white"
+                    : "border-[#E2E8F0] bg-[#F8FAFC] text-slate-600 hover:text-[#0F172A]"
+                }`}
+              >
+                {showArchived
+                  ? `Showing All (${savedPapers.length})`
+                  : `Show Archived (${archivedCount})`}
+              </button>
+            )}
           </div>
 
-          <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-left text-xs">
-              <thead>
-                <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-[11px] font-medium uppercase tracking-wider text-slate-500">
-                  <th className="px-5 py-3">{t.colTitle}</th>
-                  <th className="px-4 py-3">{t.colPreset}</th>
-                  <th className="px-4 py-3">{t.colLanguage}</th>
-                  <th className="px-4 py-3">{t.colQuestions}</th>
-                  <th className="px-5 py-3 text-right">{t.colActions}</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#E2E8F0]">
-                {savedPapers.map((paper) => {
-                  const isActive = paper.id === activePaperId;
-                  return (
-                    <tr
-                      key={paper.id}
-                      className="transition-colors hover:bg-[#F8FAFC]"
-                    >
-                      <td className="px-5 py-3.5">
-                        <div className="flex items-center gap-2">
-                          <FileText className="h-4 w-4 shrink-0 text-slate-400" />
-                          <span className="font-medium text-[#0F172A]">
-                            {paper.title}
-                          </span>
-                          {isActive && (
-                            <span className="text-[11px] font-medium text-[#2563EB]">
-                              • Active
+          {visiblePapers.length === 0 ? (
+            <div className="px-5 py-10 text-center space-y-3">
+              <p className="text-xs text-slate-500">
+                {savedPapers.length === 0
+                  ? "No saved question papers yet. Create a new paper or load the Kerala PSC sample."
+                  : "All saved papers are currently archived."}
+              </p>
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <Link
+                  href="/create"
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-md bg-[#0F172A] px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Create Paper
+                </Link>
+                {savedPapers.length === 0 && (
+                  <button
+                    type="button"
+                    onClick={handleLoadSamplePaper}
+                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-md border border-[#E2E8F0] bg-white px-3.5 py-2 text-xs font-medium text-[#0F172A] hover:bg-slate-50"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5 text-slate-500" />
+                    Load Sample Paper
+                  </button>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full border-collapse text-left text-xs">
+                <thead>
+                  <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-[11px] font-medium uppercase tracking-wider text-slate-500">
+                    <th className="px-5 py-3">{t.colTitle}</th>
+                    <th className="px-4 py-3">{t.colPreset}</th>
+                    <th className="px-4 py-3">{t.colLanguage}</th>
+                    <th className="px-4 py-3">{t.colQuestions}</th>
+                    <th className="px-5 py-3 text-right">{t.colActions}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#E2E8F0]">
+                  {visiblePapers.map((paper) => {
+                    const isActive = paper.id === activePaperId;
+                    const isArchived = paper.isPublished === false;
+                    return (
+                      <tr
+                        key={paper.id}
+                        className={`transition-colors hover:bg-[#F8FAFC] ${
+                          isArchived ? "opacity-75" : ""
+                        }`}
+                      >
+                        <td className="px-5 py-3.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <FileText className="h-4 w-4 shrink-0 text-slate-400" />
+                            <span className="font-medium text-[#0F172A]">
+                              {paper.title}
                             </span>
-                          )}
-                        </div>
-                      </td>
-                      <td className="px-4 py-3.5 text-slate-600">
-                        {paper.courseName || paper.pattern}
-                      </td>
-                      <td className="px-4 py-3.5 text-slate-600">
-                        {paper.language}
-                      </td>
-                      <td className="px-4 py-3.5 font-medium text-[#0F172A]">
-                        {paper.questions.length}
-                      </td>
-                      <td className="px-5 py-3.5 text-right">
-                        <div className="inline-flex items-center justify-end gap-2">
-                          <button
-                            type="button"
-                            onClick={() => handleOpenPaper(paper, "paper")}
-                            className="inline-flex items-center gap-1 rounded border border-[#E2E8F0] bg-white px-2.5 py-1 text-[11px] font-medium text-[#0F172A] hover:bg-slate-50"
-                          >
-                            <FileText className="h-3.5 w-3.5 text-slate-500" />
-                            {t.openA4Paper}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleOpenPaper(paper, "quiz")}
-                            className="inline-flex items-center gap-1 rounded border border-[#E2E8F0] bg-white px-2.5 py-1 text-[11px] font-medium text-[#2563EB] hover:bg-blue-50/60"
-                          >
-                            <Play className="h-3.5 w-3.5" />
-                            {t.launchQuiz}
-                          </button>
-                          <Link
-                            href={`/results/${encodeURIComponent(paper.id)}`}
-                            className="inline-flex items-center gap-1 rounded border border-[#E2E8F0] bg-white px-2.5 py-1 text-[11px] font-medium text-[#0F172A] hover:bg-slate-50"
-                          >
-                            <Trophy className="h-3.5 w-3.5 text-[#F59E0B]" />
-                            Results
-                          </Link>
-                          <button
-                            type="button"
-                            onClick={() => void handleCopyQuizUrl(paper)}
-                            className="inline-flex items-center gap-1 rounded border border-[#E2E8F0] bg-white px-2.5 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-50"
-                            title={`/quiz/${paper.id}`}
-                          >
-                            {copiedPaperId === paper.id ? (
-                              <>
-                                <Check className="h-3.5 w-3.5 text-emerald-600" />
-                                Copied
-                              </>
-                            ) : (
-                              <>
-                                <Share2 className="h-3.5 w-3.5" />
-                                Share
-                              </>
+                            {isActive && !isArchived && (
+                              <span className="text-[11px] font-medium text-[#2563EB]">
+                                • Active
+                              </span>
                             )}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDuplicate(paper.id)}
-                            className="inline-flex items-center gap-1 rounded border border-[#E2E8F0] bg-white px-2.5 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-50"
-                            title={t.duplicate}
-                          >
-                            <Copy className="h-3.5 w-3.5" />
-                            {t.duplicate}
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+                            {isArchived && (
+                              <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                                Archived
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3.5 text-slate-600">
+                          {paper.courseName || paper.pattern}
+                        </td>
+                        <td className="px-4 py-3.5 text-slate-600">
+                          {paper.language}
+                        </td>
+                        <td className="px-4 py-3.5 font-medium text-[#0F172A]">
+                          {paper.questions.length}
+                        </td>
+                        <td className="px-5 py-3.5 text-right">
+                          <PaperPrimaryActionsBar
+                            paper={paper}
+                            copiedPaperId={copiedPaperId}
+                            onOpenA4={(p) => handleOpenPaper(p, "paper")}
+                            onLaunchQuiz={(p) => handleOpenPaper(p, "quiz")}
+                            onShare={(p) => void handleCopyQuizUrl(p)}
+                            onRename={(p) => setRenameTarget(p)}
+                            onDuplicate={(p) => handleDuplicate(p)}
+                            onToggleArchive={(p) => handleToggleArchive(p)}
+                            onDownloadKey={(p) => {
+                              downloadPaperAnswerKey(p);
+                              showToast("Answer key downloaded");
+                            }}
+                            onRequestDelete={(p) => setDeleteTarget(p)}
+                          />
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
 
         {/* Live Combined Student Leaderboard + CSV Export */}
@@ -528,6 +628,21 @@ export default function HomePage() {
         open={brandModalOpen}
         onClose={() => setBrandModalOpen(false)}
       />
+
+      <RenamePaperModal
+        paper={renameTarget}
+        onCancel={() => setRenameTarget(null)}
+        onSave={handleSaveRename}
+      />
+
+      <DeletePaperModal
+        paper={deleteTarget}
+        deleting={deletingPaper}
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={() => void handleConfirmDelete()}
+      />
+
+      <PaperToast message={toastMsg} />
     </AppShell>
   );
 }

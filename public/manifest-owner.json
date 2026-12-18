@@ -1,8 +1,8 @@
 {
   "id": "/owner-console",
-  "name": "ParikshaPro Owner Console",
+  "name": "ParikshaPro Owner",
   "short_name": "PP Owner",
-  "description": "Private super admin console for ParikshaPro academy licenses, payments, and support requests.",
+  "description": "Standalone super admin dashboard for ParikshaPro academy licenses, payments, and support requests.",
   "start_url": "/owner-console",
   "scope": "/owner-console",
   "display": "standalone",
