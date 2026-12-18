@@ -260,11 +260,11 @@ export function PaperPrimaryActionsBar({
   onRequestDelete,
 }: PrimaryActionsProps) {
   return (
-    <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+    <div className="flex flex-wrap md:flex-nowrap items-center justify-end gap-1.5 whitespace-nowrap">
       <button
         type="button"
         onClick={() => onOpenA4(paper)}
-        className="inline-flex min-h-[34px] items-center gap-1 rounded border border-[#E2E8F0] bg-white px-2.5 py-1 text-[11px] font-medium text-[#0F172A] hover:bg-slate-50"
+        className="inline-flex min-h-[34px] shrink-0 items-center gap-1 rounded border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-medium text-[#0F172A] hover:bg-slate-50"
       >
         <FileText className="h-3.5 w-3.5 text-slate-500" />
         Open A4
@@ -279,7 +279,7 @@ export function PaperPrimaryActionsBar({
             ? "Unarchive paper before launching student quiz"
             : "Launch timed mock test"
         }
-        className="inline-flex min-h-[34px] items-center gap-1 rounded border border-[#E2E8F0] bg-white px-2.5 py-1 text-[11px] font-medium text-[#2563EB] hover:bg-blue-50/60 disabled:cursor-not-allowed disabled:opacity-45"
+        className="inline-flex min-h-[34px] shrink-0 items-center gap-1 rounded border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-medium text-[#2563EB] hover:bg-blue-50/60 disabled:cursor-not-allowed disabled:opacity-45"
       >
         <Play className="h-3.5 w-3.5" />
         Launch Quiz
@@ -287,7 +287,7 @@ export function PaperPrimaryActionsBar({
 
       <Link
         href={`/results/${encodeURIComponent(paper.id)}`}
-        className="inline-flex min-h-[34px] items-center gap-1 rounded border border-[#E2E8F0] bg-white px-2.5 py-1 text-[11px] font-medium text-[#0F172A] hover:bg-slate-50"
+        className="inline-flex min-h-[34px] shrink-0 items-center gap-1 rounded border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-medium text-[#0F172A] hover:bg-slate-50"
       >
         <Trophy className="h-3.5 w-3.5 text-[#F59E0B]" />
         Results
@@ -296,7 +296,7 @@ export function PaperPrimaryActionsBar({
       <button
         type="button"
         onClick={() => onShare(paper)}
-        className="inline-flex min-h-[34px] items-center gap-1 rounded border border-[#E2E8F0] bg-white px-2.5 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-50"
+        className="inline-flex min-h-[34px] shrink-0 items-center gap-1 rounded border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
         title={`/quiz/${paper.id}`}
       >
         {copiedPaperId === paper.id ? (
@@ -314,6 +314,7 @@ export function PaperPrimaryActionsBar({
 
       <PaperMoreMenuButton
         paper={paper}
+        buttonClassName="shrink-0"
         onRename={onRename}
         onDuplicate={onDuplicate}
         onToggleArchive={onToggleArchive}

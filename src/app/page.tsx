@@ -363,9 +363,9 @@ export default function HomePage() {
                 <thead>
                   <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-[11px] font-medium uppercase tracking-wider text-slate-500">
                     <th className="px-5 py-3">{t.colTitle}</th>
-                    <th className="px-4 py-3">{t.colPreset}</th>
-                    <th className="px-4 py-3">{t.colLanguage}</th>
-                    <th className="px-4 py-3">{t.colQuestions}</th>
+                    <th className="px-3 py-3">{t.colPreset}</th>
+                    <th className="px-3 py-3">{t.colLanguage}</th>
+                    <th className="px-3 py-3">{t.colQuestions}</th>
                     <th className="px-5 py-3 text-right">{t.colActions}</th>
                   </tr>
                 </thead>
@@ -398,16 +398,16 @@ export default function HomePage() {
                             )}
                           </div>
                         </td>
-                        <td className="px-4 py-3.5 text-slate-600">
+                        <td className="px-3 py-3.5 text-slate-600">
                           {paper.courseName || paper.pattern}
                         </td>
-                        <td className="px-4 py-3.5 text-slate-600">
+                        <td className="px-3 py-3.5 text-slate-600">
                           {paper.language}
                         </td>
-                        <td className="px-4 py-3.5 font-medium text-[#0F172A]">
+                        <td className="px-3 py-3.5 font-medium text-[#0F172A]">
                           {paper.questions.length}
                         </td>
-                        <td className="px-5 py-3.5 text-right">
+                        <td className="px-5 py-3.5 text-right md:whitespace-nowrap">
                           <PaperPrimaryActionsBar
                             paper={paper}
                             copiedPaperId={copiedPaperId}
