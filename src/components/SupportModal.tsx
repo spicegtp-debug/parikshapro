@@ -6,11 +6,14 @@ import {
   CheckCircle2,
   LifeBuoy,
   Loader2,
+  MessageCircle,
   Send,
   X,
 } from "lucide-react";
 import { submitAdminRequest } from "@/lib/admin-requests";
+import { buildSupportWhatsAppUrl } from "@/lib/share";
 import { getBranding } from "@/lib/storage";
+import { useUiLocale } from "@/lib/ui-i18n";
 import { AdminRequestType } from "@/types/schema";
 
 interface SupportModalProps {
@@ -19,6 +22,7 @@ interface SupportModalProps {
 }
 
 export default function SupportModal({ open, onClose }: SupportModalProps) {
+  const [locale] = useUiLocale();
   const [reqType, setReqType] = useState<Extract<AdminRequestType, "support" | "complaint">>(
     "support"
   );
@@ -218,6 +222,22 @@ export default function SupportModal({ open, onClose }: SupportModalProps) {
                 )}
                 {submitting ? "Sending..." : "Submit Support Request"}
               </button>
+
+              <div className="pt-1 text-center">
+                <a
+                  href={buildSupportWhatsAppUrl(locale)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 transition hover:text-emerald-700"
+                >
+                  <MessageCircle className="h-3.5 w-3.5 text-emerald-600" />
+                  <span>
+                    {locale === "ml"
+                      ? "വേഗത്തിലുള്ള സഹായത്തിന് WhatsApp-ൽ ചാറ്റ് ചെയ്യുക"
+                      : "Need instant help? Chat on WhatsApp"}
+                  </span>
+                </a>
+              </div>
             </form>
           )}
         </div>

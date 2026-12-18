@@ -24,19 +24,9 @@ import {
   activateLicenseKey,
   registerFreeTrialInstitute,
 } from "@/lib/licenses";
+import { buildSupportWhatsAppUrl } from "@/lib/share";
 import { useUiLocale } from "@/lib/ui-i18n";
 import { SubscriptionPlan } from "@/types/schema";
-
-function buildWhatsAppHelpUrl(locale: "en" | "ml"): string {
-  const configured = (
-    process.env.NEXT_PUBLIC_SUPPORT_WHATSAPP || ""
-  ).replace(/\D/g, "");
-  const message =
-    locale === "ml"
-      ? "നമസ്കാരം ParikshaPro ടീം, എന്റെ കോച്ചിംഗ് സെന്റർ രജിസ്റ്റർ ചെയ്യാനോ ലൈസൻസ് കീ ആക്ടിവേറ്റ് ചെയ്യാനോ സഹായം ആവശ്യമാണ്."
-      : "Hello ParikshaPro team, I need help registering my coaching center or activating my license key.";
-  return `https://wa.me/${configured}?text=${encodeURIComponent(message)}`;
-}
 
 function RegisterContent() {
   const router = useRouter();
@@ -177,7 +167,7 @@ function RegisterContent() {
     },
   ];
 
-  const whatsAppHelpUrl = buildWhatsAppHelpUrl(locale);
+  const whatsAppHelpUrl = buildSupportWhatsAppUrl(locale);
 
   return (
     <div className="flex min-h-screen flex-col bg-[#F8FAFC] text-[#0F172A]">

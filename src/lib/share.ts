@@ -39,3 +39,13 @@ export function buildWhatsAppShareUrl(
 
   return `https://wa.me/?text=${encodeURIComponent(lines.join("\n"))}`;
 }
+
+export const SUPPORT_WHATSAPP_NUMBER = "919744311855";
+
+export function buildSupportWhatsAppUrl(locale: "en" | "ml" = "en"): string {
+  const message =
+    locale === "ml"
+      ? "നമസ്കാരം, ParikshaPro രജിസ്ട്രേഷൻ / ലൈസൻസ് ആക്ടിവേഷൻ സംബന്ധിച്ച് സഹായം ആവശ്യമാണ്."
+      : "Hi, I need help with ParikshaPro registration / license activation.";
+  return `https://wa.me/${SUPPORT_WHATSAPP_NUMBER}?text=${encodeURIComponent(message)}`;
+}

@@ -2,12 +2,22 @@
 
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
-import { AlertCircle, Check, KeyRound, LifeBuoy, Lock, Receipt } from "lucide-react";
+import {
+  AlertCircle,
+  Check,
+  KeyRound,
+  LifeBuoy,
+  Lock,
+  MessageCircle,
+  Receipt,
+} from "lucide-react";
 import OfflineInvoiceModal from "@/components/OfflineInvoiceModal";
 import SupportModal from "@/components/SupportModal";
 import { toInstituteTitleCase } from "@/lib/format";
 import { activateLicenseKey } from "@/lib/licenses";
+import { buildSupportWhatsAppUrl } from "@/lib/share";
 import { TrialStatusResult } from "@/lib/trial";
+import { useUiLocale } from "@/lib/ui-i18n";
 import { Institute } from "@/types/schema";
 
 interface TrialLockScreenProps {
@@ -19,6 +29,7 @@ export default function TrialLockScreen({
   institute,
   trialStatus,
 }: TrialLockScreenProps) {
+  const [locale] = useUiLocale();
   const [mounted, setMounted] = useState(false);
   const [invoiceOpen, setInvoiceOpen] = useState(false);
   const [supportOpen, setSupportOpen] = useState(false);
@@ -188,16 +199,27 @@ export default function TrialLockScreen({
             </button>
           </form>
 
-          <div className="mt-4 flex items-center justify-between border-t border-[#E2E8F0] pt-3 text-[11px] text-slate-400">
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[#E2E8F0] pt-3 text-[11px] text-slate-400">
             <span>Device ID: {trialStatus.deviceFingerprint}</span>
-            <button
-              type="button"
-              onClick={() => setSupportOpen(true)}
-              className="inline-flex items-center gap-1 font-medium text-[#2563EB] hover:underline"
-            >
-              <LifeBuoy className="h-3.5 w-3.5" />
-              Help / Support
-            </button>
+            <div className="flex items-center gap-3">
+              <a
+                href={buildSupportWhatsAppUrl(locale)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 font-medium text-emerald-700 hover:underline"
+              >
+                <MessageCircle className="h-3.5 w-3.5" />
+                WhatsApp Support
+              </a>
+              <button
+                type="button"
+                onClick={() => setSupportOpen(true)}
+                className="inline-flex items-center gap-1 font-medium text-[#2563EB] hover:underline"
+              >
+                <LifeBuoy className="h-3.5 w-3.5" />
+                Help / Support
+              </button>
+            </div>
           </div>
         </div>
       </div>
