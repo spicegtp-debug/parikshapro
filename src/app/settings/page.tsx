@@ -12,12 +12,14 @@ import {
   GraduationCap,
   Landmark,
   Languages,
+  LifeBuoy,
   Receipt,
   Users,
 } from "lucide-react";
 import AppShell from "@/components/AppShell";
 import BrandingForm from "@/components/BrandingForm";
 import OfflineInvoiceModal from "@/components/OfflineInvoiceModal";
+import SupportModal from "@/components/SupportModal";
 import { upsertInstitute } from "@/lib/firestore-service";
 import { DEFAULT_INSTITUTE } from "@/lib/sample-data";
 import { getActiveInstitute, getSavedPapers } from "@/lib/storage";
@@ -36,8 +38,9 @@ export default function SettingsPage() {
   const [nowDate, setNowDate] = useState<Date | null>(null);
   const [planNotice, setPlanNotice] = useState<string>("");
 
-  // Offline Payment / Invoice modal
+  // Offline Payment / Invoice & Support modals
   const [invoiceModalOpen, setInvoiceModalOpen] = useState(false);
+  const [supportModalOpen, setSupportModalOpen] = useState(false);
 
   useEffect(() => {
     const sync = () => {
@@ -140,9 +143,17 @@ export default function SettingsPage() {
           </div>
 
           <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => setSupportModalOpen(true)}
+              className="inline-flex min-h-[40px] sm:min-h-0 items-center gap-1.5 rounded-md border border-[#E2E8F0] bg-white px-3.5 py-2 text-xs font-medium text-[#2563EB] hover:bg-blue-50/50"
+            >
+              <LifeBuoy className="h-4 w-4" />
+              Help / Support
+            </button>
             <Link
               href="/paper"
-              className="inline-flex items-center gap-1.5 rounded-md border border-[#E2E8F0] bg-white px-3.5 py-2 text-xs font-medium text-[#0F172A] hover:bg-slate-50"
+              className="inline-flex min-h-[40px] sm:min-h-0 items-center gap-1.5 rounded-md border border-[#E2E8F0] bg-white px-3.5 py-2 text-xs font-medium text-[#0F172A] hover:bg-slate-50"
             >
               <FileText className="h-4 w-4 text-slate-500" />
               {t.previewPaper}
@@ -471,6 +482,10 @@ export default function SettingsPage() {
         open={invoiceModalOpen}
         onClose={() => setInvoiceModalOpen(false)}
         instituteName={institute.instituteName}
+      />
+      <SupportModal
+        open={supportModalOpen}
+        onClose={() => setSupportModalOpen(false)}
       />
     </AppShell>
   );

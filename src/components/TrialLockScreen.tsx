@@ -2,8 +2,9 @@
 
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
-import { AlertCircle, Check, KeyRound, Lock, Receipt } from "lucide-react";
+import { AlertCircle, Check, KeyRound, LifeBuoy, Lock, Receipt } from "lucide-react";
 import OfflineInvoiceModal from "@/components/OfflineInvoiceModal";
+import SupportModal from "@/components/SupportModal";
 import { toInstituteTitleCase } from "@/lib/format";
 import { activateLicenseKey } from "@/lib/licenses";
 import { TrialStatusResult } from "@/lib/trial";
@@ -20,6 +21,7 @@ export default function TrialLockScreen({
 }: TrialLockScreenProps) {
   const [mounted, setMounted] = useState(false);
   const [invoiceOpen, setInvoiceOpen] = useState(false);
+  const [supportOpen, setSupportOpen] = useState(false);
   const [licenseKey, setLicenseKey] = useState("");
   const [activateEmail, setActivateEmail] = useState(
     institute.email || trialStatus.email || ""
@@ -188,9 +190,14 @@ export default function TrialLockScreen({
 
           <div className="mt-4 flex items-center justify-between border-t border-[#E2E8F0] pt-3 text-[11px] text-slate-400">
             <span>Device ID: {trialStatus.deviceFingerprint}</span>
-            <Link href="/admin" className="text-slate-500 hover:text-[#0F172A]">
-              Owner Admin →
-            </Link>
+            <button
+              type="button"
+              onClick={() => setSupportOpen(true)}
+              className="inline-flex items-center gap-1 font-medium text-[#2563EB] hover:underline"
+            >
+              <LifeBuoy className="h-3.5 w-3.5" />
+              Help / Support
+            </button>
           </div>
         </div>
       </div>
@@ -199,6 +206,10 @@ export default function TrialLockScreen({
         open={invoiceOpen}
         onClose={() => setInvoiceOpen(false)}
         instituteName={institute.instituteName}
+      />
+      <SupportModal
+        open={supportOpen}
+        onClose={() => setSupportOpen(false)}
       />
     </>
   );

@@ -14,10 +14,12 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import AppShell from "@/components/AppShell";
+import { submitAdminRequest } from "@/lib/admin-requests";
 import {
   activateLicenseKey,
   registerFreeTrialInstitute,
 } from "@/lib/licenses";
+import { SubscriptionPlan } from "@/types/schema";
 
 function RegisterContent() {
   const router = useRouter();
@@ -25,10 +27,11 @@ function RegisterContent() {
 
   const [tab, setTab] = useState<"trial" | "activate">("trial");
 
-  // Trial form state
+  // Trial / Registration form state
   const [trialName, setTrialName] = useState("");
   const [trialEmail, setTrialEmail] = useState("");
   const [trialPhone, setTrialPhone] = useState("");
+  const [planRequested, setPlanRequested] = useState<SubscriptionPlan>("trial");
   const [trialLoading, setTrialLoading] = useState(false);
 
   // License activation state
@@ -61,16 +64,32 @@ function RegisterContent() {
     setSuccessMsg("");
     setTrialLoading(true);
     try {
-      const res = await registerFreeTrialInstitute({
+      await submitAdminRequest({
+        type: "registration",
+        status: "pending",
         instituteName: trialName,
-        email: trialEmail,
+        ownerEmail: trialEmail,
         phone: trialPhone,
+        planRequested,
+        message: `New registration request for ${planRequested.toUpperCase()} plan.`,
       });
-      if (!res.ok) {
-        setErrorMsg(res.message);
-        return;
+
+      if (planRequested === "trial") {
+        const res = await registerFreeTrialInstitute({
+          instituteName: trialName,
+          email: trialEmail,
+          phone: trialPhone,
+        });
+        if (!res.ok) {
+          setErrorMsg(res.message);
+          return;
+        }
+        setSuccessMsg(res.message);
+      } else {
+        setSuccessMsg(
+          `Registration request submitted for ${planRequested.toUpperCase()} plan! We will send your PP-YYYY-XXXX license key to ${trialPhone} via WhatsApp shortly.`
+        );
       }
-      setSuccessMsg(res.message);
     } finally {
       setTrialLoading(false);
     }
@@ -242,13 +261,34 @@ function RegisterContent() {
               </div>
             </div>
 
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                Plan Requested
+              </label>
+              <select
+                value={planRequested}
+                onChange={(e) =>
+                  setPlanRequested(e.target.value as SubscriptionPlan)
+                }
+                className="min-h-[44px] w-full rounded-md border border-slate-300 bg-white px-3.5 py-2.5 text-base sm:text-sm font-medium text-[#0F172A] focus:border-[#0F172A] focus:outline-none"
+              >
+                <option value="trial">3-Day Free Trial (Instant Access)</option>
+                <option value="monthly">Monthly Pro Plan (₹1,500 / mo)</option>
+                <option value="annual">Annual Pro Plan (₹12,000 / yr)</option>
+              </select>
+            </div>
+
             <button
               type="submit"
               disabled={trialLoading}
               className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-md bg-[#0F172A] px-4 py-3 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
             >
               <ShieldCheck className="h-4 w-4 text-[#F59E0B]" />
-              {trialLoading ? "Starting Trial..." : "Start 3-Day Free Trial"}
+              {trialLoading
+                ? "Submitting..."
+                : planRequested === "trial"
+                ? "Start 3-Day Free Trial"
+                : "Submit Registration Request"}
             </button>
           </form>
         ) : (

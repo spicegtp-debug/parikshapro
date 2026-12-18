@@ -12,7 +12,6 @@ import {
   LayoutGrid,
   Menu,
   Plus,
-  ShieldCheck,
   Trophy,
   X,
 } from "lucide-react";
@@ -200,6 +199,7 @@ function TrialLockGate({
   if (!nowDate) return null;
   if (
     pathname?.startsWith("/admin") ||
+    pathname?.startsWith("/owner-console") ||
     pathname?.startsWith("/quiz") ||
     pathname?.startsWith("/register") ||
     (pathname === "/settings" && searchParams.get("tab") === "billing")
@@ -330,7 +330,6 @@ export default function AppShell({ children, pageTitle }: AppShellProps) {
     { href: "/paper", label: t.questionPapers, icon: FileText },
     { href: "/quiz", label: t.mockTests, icon: ClipboardCheck },
     { href: "/settings", label: t.branding, icon: Building2 },
-    { href: "/admin", label: t.admin, icon: ShieldCheck },
   ];
 
   const resolvedTitle = pageTitle || t.overview;
@@ -511,7 +510,6 @@ export default function AppShell({ children, pageTitle }: AppShellProps) {
                   label: locale === "ml" ? "സബ്സ്ക്രിപ്ഷൻ" : "Subscription & Billing",
                   icon: CreditCard,
                 },
-                { href: "/admin", label: t.admin, icon: ShieldCheck },
               ].map((item) => {
                 const Icon = item.icon;
                 return (
@@ -661,7 +659,7 @@ export default function AppShell({ children, pageTitle }: AppShellProps) {
         <main className="flex-1 pb-24 md:pb-6 print:p-0">{children}</main>
 
         <div className="pb-16 md:pb-0 print:p-0">
-          <Footer />
+          <Footer showSupport />
         </div>
       </div>
 

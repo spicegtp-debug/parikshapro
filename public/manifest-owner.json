@@ -1,0 +1,26 @@
+{
+  "id": "/owner-console",
+  "name": "ParikshaPro Owner Console",
+  "short_name": "PP Owner",
+  "description": "Private super admin console for ParikshaPro academy licenses, payments, and support requests.",
+  "start_url": "/owner-console",
+  "scope": "/owner-console",
+  "display": "standalone",
+  "orientation": "portrait",
+  "theme_color": "#0F172A",
+  "background_color": "#0F172A",
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

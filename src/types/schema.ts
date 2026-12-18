@@ -61,6 +61,23 @@ export interface LicenseRecord {
   activatedAt?: string;
 }
 
+export type AdminRequestType = "registration" | "complaint" | "support";
+export type AdminRequestStatus = "pending" | "open" | "in_progress" | "resolved";
+
+export interface AdminRequest {
+  id: string;
+  type: AdminRequestType;
+  status: AdminRequestStatus;
+  instituteName: string;
+  ownerEmail?: string;
+  phone: string;
+  planRequested?: SubscriptionPlan;
+  message?: string;
+  licenseKey?: string;
+  createdAt: string;
+  updatedAt?: string;
+}
+
 export interface InstituteBranding {
   instituteName: string;
   subtitle: string;
