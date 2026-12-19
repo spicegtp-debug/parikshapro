@@ -14,6 +14,38 @@ import {
 
 export const maxDuration = 60;
 
+const GEMINI_MODEL_CHAIN = [
+  "gemini-2.5-flash",
+  "gemini-2.5-flash-lite",
+  "gemini-2.0-flash",
+] as const;
+
+const TRANSIENT_RETRY_DELAY_MS = 1500;
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isTransientOverloadError(err: unknown): boolean {
+  if (err && typeof err === "object") {
+    const record = err as { status?: unknown; code?: unknown; message?: unknown };
+    const status = Number(record.status ?? record.code);
+    if (status === 503 || status === 429) return true;
+  }
+  const msg = (
+    err instanceof Error ? err.message : String(err || "")
+  ).toLowerCase();
+  return (
+    msg.includes("503") ||
+    msg.includes("429") ||
+    msg.includes("high demand") ||
+    msg.includes("service unavailable") ||
+    msg.includes("overloaded") ||
+    msg.includes("rate limit") ||
+    msg.includes("resource exhausted")
+  );
+}
+
 interface AttachedFileInput {
   data: string;
   mimeType: string;
@@ -293,15 +325,8 @@ async function generateBatch({
   batchIndex: number;
   totalBatches: number;
   attachedFiles: AttachedFileInput[];
-}): Promise<QuestionItem[]> {
+}): Promise<{ questions: QuestionItem[]; modelUsed: string }> {
   const genAI = new GoogleGenerativeAI(apiKey);
-  const model = genAI.getGenerativeModel({
-    model: "gemini-3.5-flash-lite",
-    generationConfig: {
-      responseMimeType: "application/json",
-      temperature: 0.4,
-    },
-  });
 
   const bilingualPair =
     preset.categoryId === "tamil-nadu"
@@ -400,16 +425,47 @@ ${
   }
   parts.push(prompt);
 
-  const result = await model.generateContent(parts);
-  const responseText = result.response.text();
-  const rawItems = extractJsonArray(responseText);
-  return sanitizeQuestions(
-    rawItems,
-    preset,
-    allowedFormats,
-    marksPerType,
-    `ai-${Date.now()}-b${batchIndex + 1}`
-  );
+  let lastError: unknown = new Error("All Gemini models failed.");
+
+  for (const modelName of GEMINI_MODEL_CHAIN) {
+    const model = genAI.getGenerativeModel({
+      model: modelName,
+      generationConfig: {
+        responseMimeType: "application/json",
+        temperature: 0.4,
+      },
+    });
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const result = await model.generateContent(parts);
+        const responseText = result.response.text();
+        const rawItems = extractJsonArray(responseText);
+        const questions = sanitizeQuestions(
+          rawItems,
+          preset,
+          allowedFormats,
+          marksPerType,
+          `ai-${Date.now()}-b${batchIndex + 1}`
+        );
+        if (questions.length === 0) {
+          throw new Error(`${modelName} returned 0 valid questions.`);
+        }
+        return { questions, modelUsed: modelName };
+      } catch (err) {
+        lastError = err;
+        if (attempt === 0 && isTransientOverloadError(err)) {
+          await sleep(TRANSIENT_RETRY_DELAY_MS);
+          continue;
+        }
+        break;
+      }
+    }
+  }
+
+  throw lastError instanceof Error
+    ? lastError
+    : new Error("All Gemini models in fallback chain failed.");
 }
 
 export async function POST(request: NextRequest) {
@@ -654,7 +710,10 @@ export async function POST(request: NextRequest) {
       )
     );
 
-    const combined = batchResults.flat().slice(0, count);
+    const combined = batchResults
+      .flatMap((batch) => batch.questions)
+      .slice(0, count);
+    const usedModel = batchResults[0]?.modelUsed || GEMINI_MODEL_CHAIN[0];
 
     if (combined.length === 0) {
       throw new Error("Gemini returned 0 valid questions.");
@@ -670,7 +729,7 @@ export async function POST(request: NextRequest) {
         negativeMark: preset.negativeMark,
       },
       usedFallback: false,
-      model: "gemini-3.5-flash-lite",
+      model: usedModel,
     });
   } catch (err) {
     const message =
