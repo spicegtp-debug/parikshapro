@@ -2,6 +2,7 @@
 
 import React from "react";
 import { Building2 } from "lucide-react";
+import { normalizeHexColor } from "@/lib/brand-color";
 import { toInstituteTitleCase } from "@/lib/format";
 import { ExamPaper, InstituteBranding } from "@/types/pariksha";
 
@@ -34,10 +35,24 @@ export default function OmrSheet({ paper, branding }: OmrSheetProps) {
   );
 
   return (
-    <div className="a4-sheet omr-sheet mx-auto w-full max-w-[210mm] rounded-lg border border-[#E2E8F0] bg-white p-5 sm:p-[10mm] print:max-w-none print:border-0 print:p-0">
+    <div
+      className="a4-sheet omr-sheet mx-auto w-full max-w-[210mm] rounded-lg border-2 bg-white p-5 text-slate-900 shadow-sm sm:p-[10mm] print:max-w-none print:border-0 print:p-0"
+      style={
+        {
+          "--brand-primary": normalizeHexColor(branding.brandColor),
+          borderColor: "var(--brand-primary)",
+        } as React.CSSProperties
+      }
+    >
       {/* Header */}
-      <div className="flex items-center justify-between gap-3 border-b-2 border-[#0F172A] pb-2.5">
-        <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-slate-300 bg-white">
+      <div
+        className="flex items-center justify-between gap-3 border-b-2 pb-2.5"
+        style={{ borderColor: "var(--brand-primary)" }}
+      >
+        <div
+          className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-lg border bg-white"
+          style={{ borderColor: "var(--brand-primary)" }}
+        >
           {branding.whiteLabelMode && branding.logoBase64 ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img
@@ -46,7 +61,10 @@ export default function OmrSheet({ paper, branding }: OmrSheetProps) {
               className="h-full w-full object-contain p-0.5"
             />
           ) : branding.whiteLabelMode ? (
-            <Building2 className="h-6 w-6 text-[#0F172A]" />
+            <Building2
+              className="h-6 w-6"
+              style={{ color: "var(--brand-primary)" }}
+            />
           ) : (
             // eslint-disable-next-line @next/next/no-img-element
             <img
@@ -58,10 +76,16 @@ export default function OmrSheet({ paper, branding }: OmrSheetProps) {
         </div>
 
         <div className="flex-1 text-center">
-          <h2 className="text-base font-extrabold tracking-tight text-[#0F172A] sm:text-lg">
+          <h2
+            className="text-base font-extrabold tracking-tight sm:text-lg"
+            style={{ color: "var(--brand-primary)" }}
+          >
             {instituteName}
           </h2>
-          <p className="text-[11px] font-bold text-[#2563EB]">
+          <p
+            className="text-[11px] font-bold"
+            style={{ color: "var(--brand-primary)" }}
+          >
             {branding.examTitle || paper.title} — OMR ANSWER SHEET
           </p>
           {branding.subtitle && (
@@ -69,11 +93,17 @@ export default function OmrSheet({ paper, branding }: OmrSheetProps) {
           )}
         </div>
 
-        <div className="rounded-md border border-[#0F172A] px-2.5 py-1 text-center">
+        <div
+          className="rounded-md border px-2.5 py-1 text-center"
+          style={{ borderColor: "var(--brand-primary)" }}
+        >
           <p className="text-[9px] font-bold uppercase text-slate-500">
             Questions
           </p>
-          <p className="text-sm font-extrabold text-[#0F172A]">
+          <p
+            className="text-sm font-extrabold"
+            style={{ color: "var(--brand-primary)" }}
+          >
             {totalQuestions}
           </p>
         </div>

@@ -90,6 +90,7 @@ export function setActiveInstituteId(instituteId: string): void {
         durationMinutes: match.durationMinutes,
         maxMarks: match.maxMarks,
         logoBase64: match.logoBase64,
+        brandColor: match.brandColor || DEFAULT_BRANDING.brandColor,
         whiteLabelMode: match.whiteLabelMode,
       };
       window.localStorage.setItem(BRANDING_KEY, JSON.stringify(branding));
@@ -128,6 +129,7 @@ export function upsertInstituteLocal(institute: Institute): Institute[] {
       durationMinutes: institute.durationMinutes,
       maxMarks: institute.maxMarks,
       logoBase64: institute.logoBase64,
+      brandColor: institute.brandColor || DEFAULT_BRANDING.brandColor,
       whiteLabelMode: institute.whiteLabelMode,
     };
     if (isBrowser()) {
@@ -156,6 +158,7 @@ export function getBranding(): InstituteBranding {
         durationMinutes: activeInst.durationMinutes,
         maxMarks: activeInst.maxMarks,
         logoBase64: activeInst.logoBase64,
+        brandColor: activeInst.brandColor || DEFAULT_BRANDING.brandColor,
         whiteLabelMode: activeInst.whiteLabelMode,
       };
     }

@@ -13,24 +13,24 @@ export default function Footer({
 
   return (
     <>
-      <footer className="no-print mt-auto border-t border-[#E2E8F0] bg-white py-3.5">
-        <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-2 px-4 text-xs text-slate-500 sm:flex-row sm:px-6">
+      <footer className="no-print mt-auto border-t border-[#E2E8F0] bg-white py-3.5 dark:border-slate-800 dark:bg-slate-900">
+        <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-2 px-4 text-xs text-slate-500 dark:text-slate-100 sm:flex-row sm:px-6">
           <div className="flex items-center gap-2">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src="/parikshapro-logo.jpg"
               alt="ParikshaPro"
-              className="h-5 w-5 object-cover scale-[1.7] mix-blend-multiply opacity-85"
+              className="h-5 w-5 rounded bg-white object-contain p-0.5"
             />
             <span>
               Powered by{" "}
-              <strong className="font-semibold text-[#0F172A]">
+              <strong className="font-semibold text-[#0F172A] dark:text-white">
                 ParikshaPro
               </strong>
             </span>
           </div>
 
-          <div className="flex items-center gap-3 text-[11px] text-slate-400">
+          <div className="flex items-center gap-3 text-[11px] text-slate-400 dark:text-slate-100">
             <span>Kerala PSC &amp; Tuition</span>
             <span>•</span>
             <span>A4 Print &amp; OMR</span>
@@ -40,7 +40,7 @@ export default function Footer({
                 <button
                   type="button"
                   onClick={() => setSupportOpen(true)}
-                  className="inline-flex items-center gap-1 font-semibold text-[#2563EB] hover:underline"
+                  className="inline-flex items-center gap-1 font-semibold text-[#2563EB] dark:text-sky-300 hover:underline"
                 >
                   <LifeBuoy className="h-3.5 w-3.5" />
                   Help / Support

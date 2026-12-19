@@ -83,20 +83,20 @@ export default function RankCardModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0F172A]/60 p-4">
-      <div className="w-full max-w-xl overflow-hidden rounded-lg border border-[#E2E8F0] bg-white">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0F172A]/60 p-4 dark:bg-black/75">
+      <div className="w-full max-w-xl overflow-hidden rounded-lg border border-[#E2E8F0] bg-white dark:border-slate-700 dark:bg-slate-900">
         {/* Modal Top Bar */}
-        <div className="flex items-center justify-between border-b border-[#E2E8F0] px-5 py-3.5">
+        <div className="flex items-center justify-between border-b border-[#E2E8F0] px-5 py-3.5 dark:border-slate-700">
           <div className="flex items-center gap-2">
             <Trophy className="h-4 w-4 text-[#F59E0B]" />
-            <h3 className="text-sm font-semibold text-[#0F172A]">
+            <h3 className="text-sm font-semibold text-[#0F172A] dark:text-white">
               Branded Student Rank Card
             </h3>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+            className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:text-slate-100 dark:hover:bg-slate-800 dark:hover:text-white"
             aria-label="Close rank card preview"
           >
             <X className="h-4 w-4" />
@@ -104,7 +104,7 @@ export default function RankCardModal({
         </div>
 
         {/* White-Label Result Card Preview */}
-        <div className="bg-[#F8FAFC] p-4 sm:p-5">
+        <div className="bg-[#F8FAFC] p-4 sm:p-5 dark:bg-slate-950/60">
           <div className="overflow-hidden rounded-lg border border-[#E2E8F0] bg-white">
             {/* Dark Navy Brand Header */}
             <div className="border-b-4 border-[#F59E0B] bg-[#0F172A] px-5 py-4 text-white">
@@ -239,12 +239,12 @@ export default function RankCardModal({
         </div>
 
         {/* Footer Actions */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#E2E8F0] bg-white px-5 py-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#E2E8F0] bg-white px-5 py-3.5 dark:border-slate-700 dark:bg-slate-900">
           <button
             type="button"
             onClick={() => void handleDownloadPng()}
             disabled={downloading}
-            className="inline-flex min-h-[44px] flex-1 sm:flex-none items-center justify-center gap-1.5 rounded-md border border-[#E2E8F0] bg-white px-3.5 py-2 text-xs font-semibold text-[#0F172A] hover:bg-slate-50 disabled:opacity-60"
+            className="inline-flex min-h-[44px] flex-1 sm:flex-none items-center justify-center gap-1.5 rounded-md border border-[#E2E8F0] bg-white px-3.5 py-2 text-xs font-semibold text-[#0F172A] hover:bg-slate-50 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:hover:bg-slate-700"
           >
             {downloading ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />

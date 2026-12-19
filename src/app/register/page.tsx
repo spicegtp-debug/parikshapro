@@ -18,6 +18,7 @@ import {
   ShieldCheck,
   Trophy,
 } from "lucide-react";
+import LiquidThemeToggle from "@/components/LiquidThemeToggle";
 import { submitAdminRequest } from "@/lib/admin-requests";
 import { getErrorMessage } from "@/lib/firebase";
 import {
@@ -170,12 +171,12 @@ function RegisterContent() {
   const whatsAppHelpUrl = buildSupportWhatsAppUrl(locale);
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#F8FAFC] text-[#0F172A]">
-      {/* Minimal Distraction-Free Top Bar (Logo + EN/Malayalam Switcher only) */}
-      <header className="sticky top-0 z-20 border-b border-[#E2E8F0] bg-white/95 backdrop-blur">
+    <div className="flex min-h-screen flex-col bg-[#F8FAFC] text-[#0F172A] dark:bg-slate-950 dark:text-slate-100">
+      {/* Minimal Distraction-Free Top Bar (Logo + EN/Malayalam + Liquid Theme Toggle) */}
+      <header className="sticky top-0 z-20 border-b border-[#E2E8F0] bg-white/95 backdrop-blur dark:border-slate-800 dark:bg-slate-900/90">
         <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-4 sm:px-6">
           <Link href="/register" className="flex items-center gap-3">
-            <div className="h-11 w-11 sm:h-12 sm:w-12 shrink-0 overflow-hidden rounded-xl border border-[#E2E8F0] bg-white p-1 shadow-sm">
+            <div className="h-11 w-11 sm:h-12 sm:w-12 shrink-0 overflow-hidden rounded-xl border border-[#E2E8F0] bg-white p-1 shadow-sm dark:border-slate-700">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src="/parikshapro-logo.jpg"
@@ -184,49 +185,52 @@ function RegisterContent() {
               />
             </div>
             <div>
-              <span className="block text-base font-bold tracking-tight text-[#0F172A]">
+              <span className="block text-base font-bold tracking-tight text-[#0F172A] dark:text-slate-100">
                 ParikshaPro
               </span>
-              <span className="hidden text-[10px] font-medium tracking-wide text-slate-500 uppercase sm:block">
+              <span className="hidden text-[10px] font-medium tracking-wide text-slate-500 uppercase dark:text-slate-100 sm:block">
                 RankMaker Engine
               </span>
             </div>
           </Link>
 
-          <div
-            className="inline-flex items-center rounded-md border border-[#E2E8F0] bg-[#F8FAFC] p-0.5 text-[11px] font-semibold"
-            role="group"
-            aria-label="Interface Language"
-          >
-            <button
-              type="button"
-              onClick={() => setLocale("en")}
-              className={`min-h-[32px] rounded px-2.5 py-1 transition ${
-                locale === "en"
-                  ? "bg-[#0F172A] text-white"
-                  : "text-slate-600 hover:text-[#0F172A]"
-              }`}
+          <div className="flex items-center gap-2 shrink-0">
+            <div
+              className="inline-flex items-center rounded-md border border-[#E2E8F0] bg-[#F8FAFC] p-0.5 text-[11px] font-semibold dark:border-slate-700 dark:bg-slate-800"
+              role="group"
+              aria-label="Interface Language"
             >
-              EN
-            </button>
-            <button
-              type="button"
-              onClick={() => setLocale("ml")}
-              className={`min-h-[32px] rounded px-2.5 py-1 transition ${
-                locale === "ml"
-                  ? "bg-[#0F172A] text-white"
-                  : "text-slate-600 hover:text-[#0F172A]"
-              }`}
-            >
-              മലയാളം
-            </button>
+              <button
+                type="button"
+                onClick={() => setLocale("en")}
+                className={`min-h-[32px] rounded px-2.5 py-1 transition ${
+                  locale === "en"
+                    ? "bg-[#0F172A] text-white dark:bg-[#2563EB]"
+                    : "text-slate-600 hover:text-[#0F172A] dark:text-slate-100 dark:hover:text-white"
+                }`}
+              >
+                EN
+              </button>
+              <button
+                type="button"
+                onClick={() => setLocale("ml")}
+                className={`min-h-[32px] rounded px-2.5 py-1 transition ${
+                  locale === "ml"
+                    ? "bg-[#0F172A] text-white dark:bg-[#2563EB]"
+                    : "text-slate-600 hover:text-[#0F172A] dark:text-slate-100 dark:hover:text-white"
+                }`}
+              >
+                മലയാളം
+              </button>
+            </div>
+            <LiquidThemeToggle />
           </div>
         </div>
       </header>
 
       {/* Responsive Split-Screen Onboarding Container */}
       <main className="mx-auto flex w-full max-w-6xl flex-1 min-h-[calc(100vh-4rem)] items-start justify-center px-4 pt-6 pb-8 sm:px-6 lg:items-center lg:py-10">
-        <div className="grid w-full max-w-5xl grid-cols-1 overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white shadow-sm lg:grid-cols-12">
+        <div className="grid w-full max-w-5xl grid-cols-1 overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900 lg:grid-cols-12">
           {/* Left Panel: Dark Branded ParikshaPro Showcase */}
           <section className="relative flex flex-col justify-between bg-[#0F172A] p-6 text-white sm:p-8 lg:col-span-5 lg:p-9">
             <div className="space-y-6">
@@ -282,7 +286,7 @@ function RegisterContent() {
                         <p className="text-xs font-semibold text-white">
                           {item.title}
                         </p>
-                        <p className="mt-0.5 text-[11px] leading-snug text-slate-400">
+                        <p className="mt-0.5 text-[11px] leading-snug text-slate-200">
                           {item.desc}
                         </p>
                       </div>
@@ -292,7 +296,7 @@ function RegisterContent() {
               </div>
             </div>
 
-            <div className="mt-6 hidden items-center justify-between border-t border-slate-800 pt-4 text-[11px] text-slate-400 lg:flex">
+            <div className="mt-6 hidden items-center justify-between border-t border-slate-800 pt-4 text-[11px] text-slate-200 lg:flex">
               <span>
                 {isMl
                   ? "3 ദിവസത്തെ സൗജന്യ ട്രയൽ"
@@ -305,15 +309,15 @@ function RegisterContent() {
           </section>
 
           {/* Right Panel: Onboarding & License Activation Form Card */}
-          <section className="flex flex-col justify-center p-5 sm:p-8 lg:col-span-7 lg:p-10">
+          <section className="flex flex-col justify-center p-5 sm:p-8 lg:col-span-7 lg:p-10 dark:bg-slate-900">
             <div className="mx-auto w-full max-w-md space-y-5">
               <div>
-                <h2 className="text-lg font-bold tracking-tight text-[#0F172A] sm:text-xl">
+                <h2 className="text-lg font-bold tracking-tight text-[#0F172A] dark:text-slate-100 sm:text-xl">
                   {isMl
                     ? "നിങ്ങളുടെ കോച്ചിംഗ് സെന്റർ തുടങ്ങൂ"
                     : "Get Started with Your Academy"}
                 </h2>
-                <p className="mt-1 text-xs text-slate-500">
+                <p className="mt-1 text-xs text-slate-500 dark:text-slate-100">
                   {isMl
                     ? "3 ദിവസത്തെ സൗജന്യ ട്രയൽ ആരംഭിക്കുക അല്ലെങ്കിൽ ലൈസൻസ് കീ ആക്ടിവേറ്റ് ചെയ്യുക."
                     : "Start a 3-day free trial or activate an existing license key."}
@@ -321,7 +325,7 @@ function RegisterContent() {
               </div>
 
               {/* Mode Tabs */}
-              <div className="grid grid-cols-2 gap-1.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-1">
+              <div className="grid grid-cols-2 gap-1.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-1 dark:border-slate-700 dark:bg-slate-800">
                 <button
                   type="button"
                   onClick={() => {
@@ -331,8 +335,8 @@ function RegisterContent() {
                   }}
                   className={`min-h-[44px] rounded-md px-3 py-2 text-xs font-semibold transition ${
                     tab === "trial"
-                      ? "bg-[#0F172A] text-white"
-                      : "text-slate-600 hover:text-[#0F172A]"
+                      ? "bg-[#0F172A] text-white dark:bg-[#2563EB]"
+                      : "text-slate-600 hover:text-[#0F172A] dark:text-slate-100 dark:hover:text-white"
                   }`}
                 >
                   {isMl ? "3-ദിവസ സൗജന്യ ട്രയൽ" : "Start 3-Day Free Trial"}
@@ -346,8 +350,8 @@ function RegisterContent() {
                   }}
                   className={`min-h-[44px] rounded-md px-3 py-2 text-xs font-semibold transition ${
                     tab === "activate"
-                      ? "bg-[#0F172A] text-white"
-                      : "text-slate-600 hover:text-[#0F172A]"
+                      ? "bg-[#0F172A] text-white dark:bg-[#2563EB]"
+                      : "text-slate-600 hover:text-[#0F172A] dark:text-slate-100 dark:hover:text-white"
                   }`}
                 >
                   {isMl ? "ലൈസൻസ് കീ ആക്ടിവേറ്റ്" : "Activate License Key"}
@@ -397,7 +401,7 @@ function RegisterContent() {
                   className="space-y-3.5"
                 >
                   <div>
-                    <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                    <label className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-100">
                       {isMl ? "സ്ഥാപനത്തിന്റെ പേര് *" : "Institute Name *"}
                     </label>
                     <div className="relative">
@@ -408,13 +412,13 @@ function RegisterContent() {
                         value={trialName}
                         onChange={(e) => setTrialName(e.target.value)}
                         placeholder="e.g., Malabar PSC & Tuition Academy"
-                        className="min-h-[44px] w-full rounded-md border border-slate-300 pl-9 pr-3.5 py-2.5 text-base sm:text-sm text-[#0F172A] focus:border-[#0F172A] focus:outline-none"
+                        className="min-h-[44px] w-full rounded-md border border-slate-300 bg-white pl-9 pr-3.5 py-2.5 text-base sm:text-sm text-[#0F172A] focus:border-[#0F172A] focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder:text-slate-400 dark:focus:border-[#2563EB]"
                       />
                     </div>
                   </div>
 
                   <div>
-                    <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                    <label className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-100">
                       {isMl ? "ഉടമയുടെ ഇമെയിൽ *" : "Owner Email *"}
                     </label>
                     <div className="relative">
@@ -425,13 +429,13 @@ function RegisterContent() {
                         value={trialEmail}
                         onChange={(e) => setTrialEmail(e.target.value)}
                         placeholder="director@academy.in"
-                        className="min-h-[44px] w-full rounded-md border border-slate-300 pl-9 pr-3.5 py-2.5 text-base sm:text-sm text-[#0F172A] focus:border-[#0F172A] focus:outline-none"
+                        className="min-h-[44px] w-full rounded-md border border-slate-300 bg-white pl-9 pr-3.5 py-2.5 text-base sm:text-sm text-[#0F172A] focus:border-[#0F172A] focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder:text-slate-400 dark:focus:border-[#2563EB]"
                       />
                     </div>
                   </div>
 
                   <div>
-                    <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                    <label className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-100">
                       {isMl
                         ? "WhatsApp / ഫോൺ നമ്പർ *"
                         : "WhatsApp / Phone Number *"}
@@ -444,13 +448,13 @@ function RegisterContent() {
                         value={trialPhone}
                         onChange={(e) => setTrialPhone(e.target.value)}
                         placeholder="+91 98470 12345"
-                        className="min-h-[44px] w-full rounded-md border border-slate-300 pl-9 pr-3.5 py-2.5 text-base sm:text-sm text-[#0F172A] focus:border-[#0F172A] focus:outline-none"
+                        className="min-h-[44px] w-full rounded-md border border-slate-300 bg-white pl-9 pr-3.5 py-2.5 text-base sm:text-sm text-[#0F172A] focus:border-[#0F172A] focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder:text-slate-400 dark:focus:border-[#2563EB]"
                       />
                     </div>
                   </div>
 
                   <div>
-                    <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                    <label className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-100">
                       {isMl ? "പ്ലാൻ തിരഞ്ഞെടുക്കുക" : "Plan Requested"}
                     </label>
                     <select
@@ -458,7 +462,7 @@ function RegisterContent() {
                       onChange={(e) =>
                         setPlanRequested(e.target.value as SubscriptionPlan)
                       }
-                      className="min-h-[44px] w-full rounded-md border border-slate-300 bg-white px-3.5 py-2.5 text-base sm:text-sm font-medium text-[#0F172A] focus:border-[#0F172A] focus:outline-none"
+                      className="min-h-[44px] w-full rounded-md border border-slate-300 bg-white px-3.5 py-2.5 text-base sm:text-sm font-medium text-[#0F172A] focus:border-[#0F172A] focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:border-[#2563EB]"
                     >
                       <option value="trial">
                         3-Day Free Trial (Instant Access)
@@ -475,7 +479,7 @@ function RegisterContent() {
                   <button
                     type="submit"
                     disabled={trialLoading}
-                    className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-md bg-[#0F172A] px-4 py-3 text-xs font-semibold text-white transition hover:bg-slate-800 disabled:opacity-60"
+                    className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-md bg-[#0F172A] px-4 py-3 text-xs font-semibold text-white transition hover:bg-slate-800 disabled:opacity-60 dark:bg-[#2563EB] dark:hover:bg-blue-600"
                   >
                     <ShieldCheck className="h-4 w-4 text-[#F59E0B]" />
                     {trialLoading
@@ -497,7 +501,7 @@ function RegisterContent() {
                   className="space-y-3.5"
                 >
                   <div>
-                    <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                    <label className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-100">
                       {isMl
                         ? "ലൈസൻസ് കീ നൽകുക *"
                         : "Have a License Key? Enter Serial Number *"}
@@ -512,13 +516,13 @@ function RegisterContent() {
                           setLicenseKey(e.target.value.toUpperCase())
                         }
                         placeholder="PP-2026-84K9"
-                        className="min-h-[44px] w-full rounded-md border border-slate-300 pl-9 pr-3.5 py-2.5 font-mono text-base sm:text-sm uppercase text-[#0F172A] focus:border-[#2563EB] focus:outline-none"
+                        className="min-h-[44px] w-full rounded-md border border-slate-300 bg-white pl-9 pr-3.5 py-2.5 font-mono text-base sm:text-sm uppercase text-[#0F172A] focus:border-[#2563EB] focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder:text-slate-400"
                       />
                     </div>
                   </div>
 
                   <div>
-                    <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                    <label className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-100">
                       {isMl ? "രജിസ്റ്റർ ചെയ്ത ഇമെയിൽ *" : "Registered Email *"}
                     </label>
                     <div className="relative">
@@ -529,14 +533,14 @@ function RegisterContent() {
                         value={activateEmail}
                         onChange={(e) => setActivateEmail(e.target.value)}
                         placeholder="owner@academy.in"
-                        className="min-h-[44px] w-full rounded-md border border-slate-300 pl-9 pr-3.5 py-2.5 text-base sm:text-sm text-[#0F172A] focus:border-[#2563EB] focus:outline-none"
+                        className="min-h-[44px] w-full rounded-md border border-slate-300 bg-white pl-9 pr-3.5 py-2.5 text-base sm:text-sm text-[#0F172A] focus:border-[#2563EB] focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder:text-slate-400"
                       />
                     </div>
                   </div>
 
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <div>
-                      <label className="mb-1.5 block text-xs font-medium text-slate-600">
+                      <label className="mb-1.5 block text-xs font-medium text-slate-600 dark:text-slate-100">
                         {isMl
                           ? "സ്ഥാപനത്തിന്റെ പേര് (ഐച്ഛികം)"
                           : "Institute Name (Optional)"}
@@ -546,11 +550,11 @@ function RegisterContent() {
                         value={activateName}
                         onChange={(e) => setActivateName(e.target.value)}
                         placeholder="Override institute name"
-                        className="min-h-[44px] w-full rounded-md border border-slate-300 px-3 py-2 text-base sm:text-xs text-[#0F172A] focus:border-[#2563EB] focus:outline-none"
+                        className="min-h-[44px] w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-base sm:text-xs text-[#0F172A] focus:border-[#2563EB] focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder:text-slate-400"
                       />
                     </div>
                     <div>
-                      <label className="mb-1.5 block text-xs font-medium text-slate-600">
+                      <label className="mb-1.5 block text-xs font-medium text-slate-600 dark:text-slate-100">
                         {isMl ? "ഫോൺ (ഐച്ഛികം)" : "Phone (Optional)"}
                       </label>
                       <input
@@ -558,7 +562,7 @@ function RegisterContent() {
                         value={activatePhone}
                         onChange={(e) => setActivatePhone(e.target.value)}
                         placeholder="+91 98470 00000"
-                        className="min-h-[44px] w-full rounded-md border border-slate-300 px-3 py-2 text-base sm:text-xs text-[#0F172A] focus:border-[#2563EB] focus:outline-none"
+                        className="min-h-[44px] w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-base sm:text-xs text-[#0F172A] focus:border-[#2563EB] focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder:text-slate-400"
                       />
                     </div>
                   </div>
@@ -586,7 +590,7 @@ function RegisterContent() {
                   href={whatsAppHelpUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 transition hover:text-emerald-700"
+                  className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 transition hover:text-emerald-700 dark:text-slate-100 dark:hover:text-emerald-400"
                 >
                   <MessageCircle className="h-3.5 w-3.5 text-emerald-600" />
                   <span>
@@ -608,7 +612,7 @@ export default function RegisterPage() {
   return (
     <Suspense
       fallback={
-        <div className="flex min-h-screen items-center justify-center bg-[#F8FAFC] px-4 text-sm text-slate-500">
+        <div className="flex min-h-screen items-center justify-center bg-[#F8FAFC] px-4 text-sm text-slate-500 dark:bg-slate-950 dark:text-slate-100">
           Loading onboarding...
         </div>
       }

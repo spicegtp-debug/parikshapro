@@ -21,6 +21,7 @@ export const DEFAULT_BRANDING: InstituteBranding = {
   durationMinutes: 15,
   maxMarks: 5,
   logoBase64: "",
+  brandColor: "#0B132B",
   whiteLabelMode: true,
 };
 

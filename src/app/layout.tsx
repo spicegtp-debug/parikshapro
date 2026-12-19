@@ -50,9 +50,17 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html
       lang="ml"
+      suppressHydrationWarning
       className={`${inter.variable} ${notoMalayalam.variable} ${notoTamil.variable} h-full antialiased`}
     >
-      <body className="min-h-full flex flex-col bg-white text-[#0F172A] selection:bg-[#2563EB]/15 selection:text-[#0F172A]">
+      <head>
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `(function(){try{if(localStorage.getItem('parikshapro_theme_v1')==='dark'){document.documentElement.classList.add('dark');}}catch(e){}})();`,
+          }}
+        />
+      </head>
+      <body className="min-h-full flex flex-col bg-white dark:bg-slate-950 text-[#0F172A] dark:text-slate-100 selection:bg-[#2563EB]/15 selection:text-[#0F172A] dark:selection:text-slate-100">
         <PwaServiceWorker />
         {children}
       </body>

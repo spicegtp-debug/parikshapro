@@ -36,6 +36,7 @@ import {
   PaperToast,
   RenamePaperModal,
 } from "@/components/PaperActionsControl";
+import { normalizeHexColor } from "@/lib/brand-color";
 import { toInstituteTitleCase } from "@/lib/format";
 import {
   buildShareableQuizUrl,
@@ -286,18 +287,18 @@ export default function PaperPage() {
   return (
     <AppShell pageTitle="Question Papers">
       {/* Teacher Control Bar */}
-      <div className="no-print sticky top-14 z-10 border-b border-[#E2E8F0] bg-white">
+      <div className="no-print sticky top-14 z-10 border-b border-[#E2E8F0] bg-white dark:border-slate-800 dark:bg-slate-900">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2.5 px-4 py-2.5 sm:px-6">
           {/* Left: Paper Modes */}
           <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex flex-wrap rounded-md border border-[#E2E8F0] bg-[#F8FAFC] p-0.5">
+            <div className="inline-flex flex-wrap rounded-md border border-[#E2E8F0] bg-[#F8FAFC] p-0.5 dark:border-slate-700 dark:bg-slate-800">
               <button
                 type="button"
                 onClick={() => setMode("student")}
                 className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1.5 text-xs font-medium transition ${
                   mode === "student"
-                    ? "bg-[#0F172A] text-white"
-                    : "text-slate-600 hover:text-[#0F172A]"
+                    ? "bg-[#0F172A] text-white dark:bg-[#2563EB]"
+                    : "text-slate-600 hover:text-[#0F172A] dark:text-slate-100 dark:hover:text-white"
                 }`}
               >
                 <Eye className="h-3.5 w-3.5" />
@@ -308,8 +309,8 @@ export default function PaperPage() {
                 onClick={() => setMode("teacher")}
                 className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1.5 text-xs font-medium transition ${
                   mode === "teacher"
-                    ? "bg-[#0F172A] text-white"
-                    : "text-slate-600 hover:text-[#0F172A]"
+                    ? "bg-[#0F172A] text-white dark:bg-[#2563EB]"
+                    : "text-slate-600 hover:text-[#0F172A] dark:text-slate-100 dark:hover:text-white"
                 }`}
               >
                 <FileKey2 className="h-3.5 w-3.5" />
@@ -320,8 +321,8 @@ export default function PaperPage() {
                 onClick={() => setMode("omr")}
                 className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1.5 text-xs font-medium transition ${
                   mode === "omr"
-                    ? "bg-[#0F172A] text-white"
-                    : "text-slate-600 hover:text-[#0F172A]"
+                    ? "bg-[#0F172A] text-white dark:bg-[#2563EB]"
+                    : "text-slate-600 hover:text-[#0F172A] dark:text-slate-100 dark:hover:text-white"
                 }`}
               >
                 <Grid2x2Check className="h-3.5 w-3.5" />
@@ -330,14 +331,14 @@ export default function PaperPage() {
             </div>
 
             {mode !== "omr" && (
-              <div className="inline-flex rounded-md border border-[#E2E8F0] bg-white p-0.5">
+              <div className="inline-flex rounded-md border border-[#E2E8F0] bg-white p-0.5 dark:border-slate-700 dark:bg-slate-800">
                 <button
                   type="button"
                   onClick={() => setColumns(1)}
                   className={`inline-flex items-center gap-1 rounded px-2 py-1 text-xs font-medium transition ${
                     columns === 1
-                      ? "bg-[#0F172A] text-white"
-                      : "text-slate-600 hover:bg-slate-50"
+                      ? "bg-[#0F172A] text-white dark:bg-[#2563EB]"
+                      : "text-slate-600 hover:bg-slate-50 dark:text-slate-100 dark:hover:bg-slate-700"
                   }`}
                   title="Single-column A4 sheet"
                 >
@@ -349,8 +350,8 @@ export default function PaperPage() {
                   onClick={() => setColumns(2)}
                   className={`inline-flex items-center gap-1 rounded px-2 py-1 text-xs font-medium transition ${
                     columns === 2
-                      ? "bg-[#0F172A] text-white"
-                      : "text-slate-600 hover:bg-slate-50"
+                      ? "bg-[#0F172A] text-white dark:bg-[#2563EB]"
+                      : "text-slate-600 hover:bg-slate-50 dark:text-slate-100 dark:hover:bg-slate-700"
                   }`}
                   title="Two-column A4 exam sheet"
                 >
@@ -368,8 +369,8 @@ export default function PaperPage() {
               onClick={() => setHistoryOpen((prev) => !prev)}
               className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition ${
                 historyOpen
-                  ? "border-[#0F172A] bg-[#0F172A] text-white"
-                  : "border-[#E2E8F0] bg-white text-slate-700 hover:bg-slate-50"
+                  ? "border-[#0F172A] bg-[#0F172A] text-white dark:border-[#2563EB] dark:bg-[#2563EB]"
+                  : "border-[#E2E8F0] bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:hover:bg-slate-700"
               }`}
             >
               <FolderOpen className="h-3.5 w-3.5" />
@@ -379,9 +380,9 @@ export default function PaperPage() {
             <button
               type="button"
               onClick={() => setBrandModalOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              className="inline-flex items-center gap-1.5 rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:hover:bg-slate-700"
             >
-              <Building2 className="h-3.5 w-3.5 text-slate-500" />
+              <Building2 className="h-3.5 w-3.5 text-slate-500 dark:text-slate-100" />
               Brand
             </button>
 
@@ -389,9 +390,9 @@ export default function PaperPage() {
               <button
                 type="button"
                 onClick={addBlankQuestion}
-                className="inline-flex items-center gap-1.5 rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                className="inline-flex items-center gap-1.5 rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:hover:bg-slate-700"
               >
-                <Plus className="h-3.5 w-3.5 text-slate-500" />
+                <Plus className="h-3.5 w-3.5 text-slate-500 dark:text-slate-100" />
                 Add Q
               </button>
             )}
@@ -399,17 +400,17 @@ export default function PaperPage() {
             <button
               type="button"
               onClick={loadSamplePaper}
-              className="inline-flex items-center gap-1.5 rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              className="inline-flex items-center gap-1.5 rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:hover:bg-slate-700"
               title="Reset to 5-question Kerala PSC sample"
             >
-              <RotateCcw className="h-3.5 w-3.5 text-slate-500" />
+              <RotateCcw className="h-3.5 w-3.5 text-slate-500 dark:text-slate-100" />
               Sample
             </button>
 
             <button
               type="button"
               onClick={() => void handleCopyShareLink(paper)}
-              className="inline-flex items-center gap-1.5 rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-medium text-[#2563EB] hover:bg-blue-50/60"
+              className="inline-flex items-center gap-1.5 rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-medium text-[#2563EB] hover:bg-blue-50/60 dark:border-slate-700 dark:bg-slate-800 dark:text-sky-300 dark:hover:bg-slate-700"
             >
               {copiedLink ? (
                 <>
@@ -440,7 +441,7 @@ export default function PaperPage() {
               href={whatsAppUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-medium text-emerald-800 hover:bg-emerald-100"
+              className="inline-flex items-center gap-1.5 rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-medium text-emerald-800 hover:bg-emerald-100 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300 dark:hover:bg-emerald-500/25"
             >
               <MessageCircle className="h-3.5 w-3.5" />
               WhatsApp
@@ -448,16 +449,16 @@ export default function PaperPage() {
 
             <Link
               href={`/quiz/${paper.id}`}
-              className="inline-flex items-center gap-1.5 rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-medium text-[#0F172A] hover:bg-slate-50"
+              className="inline-flex items-center gap-1.5 rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-medium text-[#0F172A] hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:hover:bg-slate-700"
             >
-              <GraduationCap className="h-3.5 w-3.5 text-slate-500" />
+              <GraduationCap className="h-3.5 w-3.5 text-slate-500 dark:text-slate-100" />
               Quiz
             </Link>
 
             <button
               type="button"
               onClick={handlePrint}
-              className="inline-flex min-h-[44px] sm:min-h-0 items-center gap-1.5 rounded-md bg-[#0F172A] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-slate-800"
+              className="inline-flex min-h-[44px] sm:min-h-0 items-center gap-1.5 rounded-md bg-[#0F172A] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-slate-800 dark:bg-[#2563EB] dark:hover:bg-blue-600"
             >
               <Printer className="h-3.5 w-3.5" />
               {mode === "omr" ? "Print OMR A4" : "Print / Download A4 PDF"}
@@ -467,14 +468,14 @@ export default function PaperPage() {
 
         {/* Collapsible Saved Paper History Panel */}
         {historyOpen && (
-          <div className="border-t border-slate-200 bg-slate-50/90 px-4 py-4 sm:px-6 lg:px-8">
+          <div className="border-t border-slate-200 bg-slate-50/90 px-4 py-4 dark:border-slate-800 dark:bg-slate-900/95 sm:px-6 lg:px-8">
             <div className="mx-auto max-w-7xl">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <h2 className="text-sm font-bold text-[#0F172A]">
+                  <h2 className="text-sm font-bold text-[#0F172A] dark:text-slate-100">
                     Saved Paper History
                   </h2>
-                  <p className="text-xs text-slate-500">
+                  <p className="text-xs text-slate-500 dark:text-slate-100">
                     Open, duplicate, or manage previously generated exam papers
                     stored in your browser.
                   </p>
@@ -483,7 +484,7 @@ export default function PaperPage() {
                   <button
                     type="button"
                     onClick={() => handleDuplicatePaper(paper.id)}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F172A] px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F172A] px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-[#2563EB] dark:hover:bg-blue-600"
                   >
                     <Copy className="h-3.5 w-3.5 text-[#F59E0B]" />
                     Save Current as Copy
@@ -491,7 +492,7 @@ export default function PaperPage() {
                   <button
                     type="button"
                     onClick={() => setHistoryOpen(false)}
-                    className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-200 hover:text-slate-700"
+                    className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-200 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-white"
                   >
                     <X className="h-4 w-4" />
                   </button>
@@ -507,18 +508,18 @@ export default function PaperPage() {
                       key={item.id}
                       className={`flex flex-col justify-between rounded-xl border p-3.5 transition ${
                         isActive
-                          ? "border-[#2563EB] bg-blue-50/50 ring-1 ring-[#2563EB]/30"
-                          : "border-slate-200 bg-white hover:border-slate-300"
+                          ? "border-[#2563EB] bg-blue-50/50 ring-1 ring-[#2563EB]/30 dark:bg-blue-500/15"
+                          : "border-slate-200 bg-white hover:border-slate-300 dark:border-slate-700 dark:bg-slate-800 dark:hover:border-slate-600"
                       }`}
                     >
                       <div>
                         <div className="flex items-start justify-between gap-2">
-                          <p className="text-xs font-bold text-[#0F172A] line-clamp-2">
+                          <p className="text-xs font-bold text-[#0F172A] dark:text-slate-100 line-clamp-2">
                             {item.title}
                           </p>
                           <div className="flex shrink-0 items-center gap-1">
                             {isArchived && (
-                              <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                              <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
                                 Archived
                               </span>
                             )}
@@ -569,21 +570,21 @@ export default function PaperPage() {
       <div className="mx-auto w-full max-w-[230mm] px-3 py-6 sm:px-6 print:max-w-none print:p-0">
         {/* Print Mode Toggle Bar right above A4 preview */}
         {mode !== "omr" && (
-          <div className="no-print mx-auto mb-4 flex max-w-[210mm] flex-wrap items-center justify-between gap-3 rounded-lg border border-[#E2E8F0] bg-white px-4 py-2.5">
+          <div className="no-print mx-auto mb-4 flex max-w-[210mm] flex-wrap items-center justify-between gap-3 rounded-lg border border-[#E2E8F0] bg-white px-4 py-2.5 dark:border-slate-800 dark:bg-slate-900">
             <div className="flex items-center gap-2 text-xs">
-              <Printer className="h-4 w-4 text-slate-500" />
-              <span className="font-semibold text-[#0F172A]">
+              <Printer className="h-4 w-4 text-slate-500 dark:text-slate-100" />
+              <span className="font-semibold text-[#0F172A] dark:text-slate-100">
                 A4 Print Mode:
               </span>
             </div>
-            <div className="inline-flex flex-wrap rounded-md border border-[#E2E8F0] bg-[#F8FAFC] p-0.5">
+            <div className="inline-flex flex-wrap rounded-md border border-[#E2E8F0] bg-[#F8FAFC] p-0.5 dark:border-slate-700 dark:bg-slate-800">
               <button
                 type="button"
                 onClick={() => setMode("student")}
                 className={`min-h-[44px] sm:min-h-0 rounded px-3 py-1.5 text-xs font-semibold transition ${
                   mode === "student"
-                    ? "bg-[#0F172A] text-white"
-                    : "text-slate-600 hover:text-[#0F172A]"
+                    ? "bg-[#0F172A] text-white dark:bg-[#2563EB]"
+                    : "text-slate-600 hover:text-[#0F172A] dark:text-slate-100 dark:hover:text-white"
                 }`}
               >
                 Student Copy (Questions Only)
@@ -593,8 +594,8 @@ export default function PaperPage() {
                 onClick={() => setMode("teacher")}
                 className={`min-h-[44px] sm:min-h-0 rounded px-3 py-1.5 text-xs font-semibold transition ${
                   mode === "teacher"
-                    ? "bg-[#0F172A] text-white"
-                    : "text-slate-600 hover:text-[#0F172A]"
+                    ? "bg-[#0F172A] text-white dark:bg-[#2563EB]"
+                    : "text-slate-600 hover:text-[#0F172A] dark:text-slate-100 dark:hover:text-white"
                 }`}
               >
                 Teacher Copy (With Answer Key &amp; Marking Scheme)
@@ -605,16 +606,16 @@ export default function PaperPage() {
 
         {mode === "omr" ? (
           <div className="space-y-4">
-            <div className="no-print mx-auto flex max-w-[210mm] flex-wrap items-center justify-between gap-3 rounded-lg border border-[#E2E8F0] bg-white px-4 py-3">
+            <div className="no-print mx-auto flex max-w-[210mm] flex-wrap items-center justify-between gap-3 rounded-lg border border-[#E2E8F0] bg-white px-4 py-3 dark:border-slate-800 dark:bg-slate-900">
               <div className="flex items-center gap-3">
                 <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-[#4F46E5] text-white">
                   <ScanLine className="h-4 w-4" />
                 </div>
                 <div>
-                  <p className="text-xs font-semibold text-[#0F172A]">
+                  <p className="text-xs font-semibold text-[#0F172A] dark:text-slate-100">
                     Mobile OMR Answer Sheet Scanner
                   </p>
-                  <p className="text-[11px] text-slate-500">
+                  <p className="text-[11px] text-slate-500 dark:text-slate-100">
                     Snap filled student OMR sheets after the exam to auto-grade
                     bubbles and push scores to the Rank List.
                   </p>
@@ -623,7 +624,7 @@ export default function PaperPage() {
               <Link
                 href={`/results/${encodeURIComponent(paper.id)}/scan`}
                 onClick={() => void syncPaperToFirestore(paper, branding)}
-                className="inline-flex items-center gap-1.5 rounded-md bg-[#0F172A] px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+                className="inline-flex items-center gap-1.5 rounded-md bg-[#0F172A] px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-[#2563EB] dark:hover:bg-blue-600"
               >
                 <ScanLine className="h-3.5 w-3.5 text-[#F59E0B]" />
                 Scan OMR Sheet
@@ -632,12 +633,26 @@ export default function PaperPage() {
             <OmrSheet paper={paper} branding={branding} />
           </div>
         ) : (
-        <div className="a4-sheet mx-auto min-h-[297mm] w-full max-w-[210mm] rounded-lg border border-[#E2E8F0] bg-white p-6 sm:p-[13mm] print:border-0">
+        <div
+          className="a4-sheet mx-auto min-h-[297mm] w-full max-w-[210mm] rounded-lg border-2 bg-white p-6 text-slate-900 shadow-sm sm:p-[13mm] print:border-0"
+          style={
+            {
+              "--brand-primary": normalizeHexColor(branding.brandColor),
+              borderColor: "var(--brand-primary)",
+            } as React.CSSProperties
+          }
+        >
           {/* Institute White-Label Header */}
-          <div className="border-b-2 border-[#0F172A] pb-3.5 mb-4">
+          <div
+            className="border-b-2 pb-3.5 mb-4"
+            style={{ borderColor: "var(--brand-primary)" }}
+          >
             <div className="flex items-center justify-between gap-4">
               {/* Left Logo */}
-              <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-slate-200 bg-white">
+              <div
+                className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-lg border bg-white"
+                style={{ borderColor: "var(--brand-primary)" }}
+              >
                 {branding.whiteLabelMode && branding.logoBase64 ? (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img
@@ -646,7 +661,10 @@ export default function PaperPage() {
                     className="h-full w-full object-contain p-0.5"
                   />
                 ) : branding.whiteLabelMode ? (
-                  <Building2 className="h-8 w-8 text-[#0F172A]" />
+                  <Building2
+                    className="h-8 w-8"
+                    style={{ color: "var(--brand-primary)" }}
+                  />
                 ) : (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img
@@ -659,7 +677,10 @@ export default function PaperPage() {
 
               {/* Center Institute & Exam Info */}
               <div className="flex-1 text-center">
-                <h1 className="text-xl font-extrabold tracking-tight text-[#0F172A] sm:text-2xl">
+                <h1
+                  className="text-xl font-extrabold tracking-tight sm:text-2xl"
+                  style={{ color: "var(--brand-primary)" }}
+                >
                   {toInstituteTitleCase(branding.instituteName)}
                 </h1>
                 {branding.subtitle && (
@@ -672,18 +693,27 @@ export default function PaperPage() {
                     Contact: {branding.phone}
                   </p>
                 )}
-                <p className="mt-1.5 inline-block rounded-md bg-[#0F172A] px-3 py-0.5 text-xs font-bold text-white print:border print:border-[#0F172A] print:bg-white print:text-[#0F172A]">
+                <p
+                  className="mt-1.5 inline-block rounded-md px-3 py-0.5 text-xs font-bold text-white"
+                  style={{ backgroundColor: "var(--brand-primary)" }}
+                >
                   {branding.examTitle || paper.title}
                 </p>
               </div>
 
               {/* Right Badge */}
               <div className="hidden w-28 shrink-0 text-right sm:block">
-                <div className="rounded-lg border border-slate-300 px-2 py-1.5 text-center">
+                <div
+                  className="rounded-lg border px-2 py-1.5 text-center"
+                  style={{ borderColor: "var(--brand-primary)" }}
+                >
                   <p className="text-[10px] font-semibold uppercase text-slate-500">
                     {paper.courseName ? "Course" : "Pattern"}
                   </p>
-                  <p className="text-[11px] font-bold text-[#0F172A] leading-tight">
+                  <p
+                    className="text-[11px] font-bold leading-tight"
+                    style={{ color: "var(--brand-primary)" }}
+                  >
                     {paper.courseName || paper.pattern}
                   </p>
                 </div>
@@ -691,7 +721,10 @@ export default function PaperPage() {
             </div>
 
             {/* Exam Metadata Strip */}
-            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-md border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-[#0F172A] print:bg-transparent">
+            <div
+              className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-md border bg-slate-50 px-3 py-1.5 text-xs font-semibold text-[#0F172A] print:bg-transparent"
+              style={{ borderColor: "var(--brand-primary)" }}
+            >
               <span>Duration: {branding.durationMinutes} Minutes</span>
               <span>
                 Max Marks: {paper.maxMarks || totalMarksCalculated || branding.maxMarks}
@@ -721,7 +754,13 @@ export default function PaperPage() {
               </div>
             ) : (
               <div className="mt-2.5 space-y-2">
-                <div className="rounded-md border border-blue-200 bg-blue-50 px-3 py-1.5 text-center text-xs font-bold uppercase tracking-wider text-[#2563EB]">
+                <div
+                  className="rounded-md border bg-slate-50 px-3 py-1.5 text-center text-xs font-bold uppercase tracking-wider"
+                  style={{
+                    borderColor: "var(--brand-primary)",
+                    color: "var(--brand-primary)",
+                  }}
+                >
                   Teacher Copy — With Answer Key &amp; Marking Scheme
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-slate-200 bg-slate-50 px-3 py-1.5 text-[11px] text-slate-700">
@@ -951,9 +990,12 @@ export default function PaperPage() {
                         )}
                       </div>
 
-                      <div className="flex items-start gap-2">
-                        <span className="mt-0.5 text-xs font-bold text-[#0F172A]">
-                          {idx + 1}.
+                      <div className="flex items-start gap-2.5">
+                        <span
+                          className="mt-0.5 inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded px-1 text-[11px] font-bold text-white"
+                          style={{ backgroundColor: "var(--brand-primary)" }}
+                        >
+                          {idx + 1}
                         </span>
                         <div className="flex-1 min-w-0">
                           <p className="font-malayalam whitespace-pre-line text-[13px] font-medium text-[#0F172A]">
@@ -1032,7 +1074,10 @@ export default function PaperPage() {
                           )}
 
                           {mode === "teacher" && (
-                            <div className="font-malayalam mt-2 rounded border-l-2 border-[#2563EB] bg-slate-50 px-2.5 py-1.5 text-[11px] text-slate-700">
+                            <div
+                              className="font-malayalam mt-2 rounded border-l-2 bg-slate-50 px-2.5 py-1.5 text-[11px] text-slate-700"
+                              style={{ borderLeftColor: "var(--brand-primary)" }}
+                            >
                               <strong className="text-[#0F172A]">
                                 {qType === "mcq"
                                   ? `Answer (${q.correctAnswer}): `
@@ -1052,8 +1097,14 @@ export default function PaperPage() {
 
           {/* Answer Key Summary Table in Teacher Mode */}
           {mode === "teacher" && mcqQuestions.length > 0 && (
-            <div className="question-block mt-6 rounded-lg border border-slate-300 bg-slate-50 p-3">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-[#0F172A] mb-2">
+            <div
+              className="question-block mt-6 rounded-lg border bg-slate-50 p-3"
+              style={{ borderColor: "var(--brand-primary)" }}
+            >
+              <h3
+                className="text-xs font-bold uppercase tracking-wider mb-2"
+                style={{ color: "var(--brand-primary)" }}
+              >
                 Quick Answer Key Summary
               </h3>
               <div className="flex flex-wrap gap-2">
@@ -1061,10 +1112,11 @@ export default function PaperPage() {
                   (q.questionType || "mcq") === "mcq" ? (
                     <span
                       key={q.id}
-                      className="rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-[#0F172A]"
+                      className="rounded border bg-white px-2 py-0.5 text-[11px] font-semibold text-[#0F172A]"
+                      style={{ borderColor: "var(--brand-primary)" }}
                     >
                       Q{i + 1}:{" "}
-                      <strong className="text-[#2563EB]">
+                      <strong style={{ color: "var(--brand-primary)" }}>
                         {q.correctAnswer}
                       </strong>
                     </span>
@@ -1091,8 +1143,8 @@ export default function PaperPage() {
         )}
 
         {/* Bottom CTA */}
-        <div className="no-print mx-auto mt-6 flex max-w-[210mm] items-center justify-between rounded-lg border border-[#E2E8F0] bg-white px-5 py-3.5">
-          <div className="flex items-center gap-2 text-xs text-slate-600">
+        <div className="no-print mx-auto mt-6 flex max-w-[210mm] items-center justify-between rounded-lg border border-[#E2E8F0] bg-white px-5 py-3.5 dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-100">
             <Copy className="h-4 w-4 text-slate-400" />
             <span>
               Want a new question set? Create one from another textbook page or
@@ -1101,7 +1153,7 @@ export default function PaperPage() {
           </div>
           <Link
             href="/create"
-            className="inline-flex items-center gap-1.5 rounded-md bg-[#0F172A] px-3.5 py-2 text-xs font-medium text-white hover:bg-slate-800"
+            className="inline-flex items-center gap-1.5 rounded-md bg-[#0F172A] px-3.5 py-2 text-xs font-medium text-white hover:bg-slate-800 dark:bg-[#2563EB] dark:hover:bg-blue-600"
           >
             <Plus className="h-3.5 w-3.5" />
             New Paper

@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 :root {
   --background: #ffffff;
@@ -6,6 +7,7 @@
   --navy: #0f172a;
   --royal: #2563eb;
   --gold: #f59e0b;
+  --brand-primary: #0b132b;
 }
 
 @theme inline {
@@ -24,6 +26,12 @@ body {
   color: #0f172a;
   font-family: var(--font-inter), var(--font-malayalam), var(--font-tamil), system-ui, -apple-system, sans-serif;
   -webkit-font-smoothing: antialiased;
+}
+
+html.dark,
+html.dark body {
+  background-color: #020617;
+  color: #f1f5f9;
 }
 
 /* Crisp Malayalam & Tamil rendering */
@@ -61,6 +69,8 @@ body {
     box-shadow: none !important;
     border: none !important;
     border-radius: 0 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
   }
 
   .question-block {

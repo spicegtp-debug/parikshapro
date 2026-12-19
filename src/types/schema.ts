@@ -87,6 +87,7 @@ export interface InstituteBranding {
   durationMinutes: number;
   maxMarks: number;
   logoBase64: string;
+  brandColor?: string;
   whiteLabelMode: boolean;
 }
 

@@ -12,6 +12,12 @@ import {
   QuestionType,
 } from "@/types/schema";
 
+interface AttachedFileInput {
+  data: string;
+  mimeType: string;
+  fileName?: string;
+}
+
 interface GeneratePayload {
   text?: string;
   language?: ExamLanguage;
@@ -27,6 +33,12 @@ interface GeneratePayload {
   fileBase64?: string;
   fileMimeType?: string;
   fileName?: string;
+  files?: Array<{
+    base64?: string;
+    data?: string;
+    mimeType?: string;
+    fileName?: string;
+  }>;
 }
 
 const VALID_QUESTION_TYPES: QuestionType[] = [
@@ -233,8 +245,7 @@ async function generateBatch({
   batchCount,
   batchIndex,
   totalBatches,
-  fileBase64,
-  fileMimeType,
+  attachedFiles,
 }: {
   apiKey: string;
   text: string;
@@ -246,8 +257,7 @@ async function generateBatch({
   batchCount: number;
   batchIndex: number;
   totalBatches: number;
-  fileBase64?: string;
-  fileMimeType?: string;
+  attachedFiles: AttachedFileInput[];
 }): Promise<QuestionItem[]> {
   const genAI = new GoogleGenerativeAI(apiKey);
   const model = genAI.getGenerativeModel({
@@ -331,19 +341,27 @@ Return STRICT JSON ONLY as an array of objects with this exact structure:
 ]
 
 Study Material / Syllabus Input:
-${text ? text : "(See attached study notes image/PDF)"}`;
+${
+  text
+    ? text
+    : attachedFiles.length > 1
+    ? `(See all ${attachedFiles.length} attached study material pages — extract and combine concepts across every page into one cohesive question paper)`
+    : "(See attached study notes image/PDF)"
+}`;
 
   const parts: Array<
     string | { inlineData: { data: string; mimeType: string } }
   > = [];
 
-  if (fileBase64 && fileMimeType) {
-    parts.push({
-      inlineData: {
-        data: fileBase64,
-        mimeType: fileMimeType,
-      },
-    });
+  for (const fileItem of attachedFiles) {
+    if (fileItem.data && fileItem.mimeType) {
+      parts.push({
+        inlineData: {
+          data: fileItem.data,
+          mimeType: fileItem.mimeType,
+        },
+      });
+    }
   }
   parts.push(prompt);
 
@@ -395,12 +413,26 @@ export async function POST(request: NextRequest) {
         payload.totalMarks = rawTotalMarks;
       }
 
-      const file = formData.get("file");
-      if (file instanceof File && file.size > 0) {
-        const arrayBuffer = await file.arrayBuffer();
-        payload.fileBase64 = Buffer.from(arrayBuffer).toString("base64");
-        payload.fileMimeType = file.type || "image/jpeg";
-        payload.fileName = file.name;
+      const uploadedFiles = [
+        ...formData.getAll("file"),
+        ...formData.getAll("files"),
+      ].filter((item): item is File => item instanceof File && item.size > 0);
+
+      if (uploadedFiles.length > 0) {
+        const converted = await Promise.all(
+          uploadedFiles.map(async (f) => {
+            const arrayBuffer = await f.arrayBuffer();
+            return {
+              data: Buffer.from(arrayBuffer).toString("base64"),
+              mimeType: f.type || "image/jpeg",
+              fileName: f.name,
+            };
+          })
+        );
+        payload.files = converted;
+        payload.fileBase64 = converted[0].data;
+        payload.fileMimeType = converted[0].mimeType;
+        payload.fileName = converted[0].fileName;
       }
     } else {
       const json = (await request.json()) as GeneratePayload;
@@ -432,6 +464,7 @@ export async function POST(request: NextRequest) {
             ? json.fileMimeType
             : undefined,
         fileName: typeof json.fileName === "string" ? json.fileName : undefined,
+        files: Array.isArray(json.files) ? json.files : undefined,
       };
     }
   } catch {
@@ -483,7 +516,38 @@ export async function POST(request: NextRequest) {
   const totalMarks = payload.totalMarks;
   const text = (payload.text || "").trim();
 
-  if (!text && !payload.fileBase64) {
+  const attachedFiles: AttachedFileInput[] = [];
+  if (Array.isArray(payload.files)) {
+    for (const item of payload.files) {
+      const rawData = item?.data || item?.base64;
+      if (typeof rawData === "string" && rawData.trim()) {
+        const cleanData = rawData.includes(",")
+          ? rawData.split(",").pop() || ""
+          : rawData;
+        if (cleanData) {
+          attachedFiles.push({
+            data: cleanData,
+            mimeType: item?.mimeType || "image/jpeg",
+            fileName: item?.fileName,
+          });
+        }
+      }
+    }
+  }
+  if (attachedFiles.length === 0 && payload.fileBase64) {
+    const cleanSingle = payload.fileBase64.includes(",")
+      ? payload.fileBase64.split(",").pop() || ""
+      : payload.fileBase64;
+    if (cleanSingle) {
+      attachedFiles.push({
+        data: cleanSingle,
+        mimeType: payload.fileMimeType || "image/jpeg",
+        fileName: payload.fileName,
+      });
+    }
+  }
+
+  if (!text && attachedFiles.length === 0) {
     return NextResponse.json(
       {
         error:
@@ -501,7 +565,12 @@ export async function POST(request: NextRequest) {
       pattern,
       courseId: preset.id,
       count,
-      topicText: text || payload.fileName,
+      topicText:
+        text ||
+        attachedFiles
+          .map((f) => f.fileName)
+          .filter(Boolean)
+          .join(", "),
       formats: allowedFormats,
       marksPerType,
       totalMarks,
@@ -545,8 +614,7 @@ export async function POST(request: NextRequest) {
           batchCount,
           batchIndex: idx,
           totalBatches: batchSizes.length,
-          fileBase64: payload.fileBase64,
-          fileMimeType: payload.fileMimeType,
+          attachedFiles,
         })
       )
     );

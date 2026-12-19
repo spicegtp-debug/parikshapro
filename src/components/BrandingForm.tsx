@@ -7,12 +7,18 @@ import {
   Clock,
   ImagePlus,
   Mail,
+  Palette,
   Phone,
   RotateCcw,
   Save,
   ShieldCheck,
   Trash2,
 } from "lucide-react";
+import {
+  DEFAULT_BRAND_PRIMARY,
+  extractDominantBrandColor,
+  normalizeHexColor,
+} from "@/lib/brand-color";
 import { DEFAULT_BRANDING } from "@/lib/sample-data";
 import { toInstituteTitleCase } from "@/lib/format";
 import { syncInstituteToFirestore } from "@/lib/firestore-service";
@@ -81,11 +87,33 @@ export default function BrandingForm({
     }
     try {
       const base64 = await resizeLogoToBase64(file);
-      setForm((prev) => ({ ...prev, logoBase64: base64 }));
+      const extractedColor = await extractDominantBrandColor(base64);
+      setForm((prev) => ({
+        ...prev,
+        logoBase64: base64,
+        brandColor: extractedColor,
+      }));
     } catch {
       setUploadError("Unable to process that image. Please try another file.");
     }
   };
+
+  const handleExtractFromCurrentLogo = async () => {
+    if (!form.logoBase64) return;
+    const extracted = await extractDominantBrandColor(form.logoBase64);
+    setForm((prev) => ({ ...prev, brandColor: extracted }));
+  };
+
+  const resolvedBrandColor = normalizeHexColor(form.brandColor);
+  const COLOR_SWATCHES = [
+    "#0B132B",
+    "#2563EB",
+    "#1D4ED8",
+    "#059669",
+    "#B45309",
+    "#9F1239",
+    "#6D28D9",
+  ];
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -113,16 +141,16 @@ export default function BrandingForm({
       >
         <div className={compact ? "space-y-4" : "lg:col-span-7 space-y-5"}>
           {/* White-Label Toggle Card */}
-          <div className="flex items-center justify-between gap-4 rounded-xl border border-amber-200 bg-amber-50/70 p-4">
+          <div className="flex items-center justify-between gap-4 rounded-xl border border-amber-200 bg-amber-50/70 p-4 dark:border-amber-500/30 dark:bg-amber-950/30">
             <div className="flex items-start gap-3">
-              <div className="mt-0.5 rounded-lg bg-[#F59E0B]/15 p-2 text-[#B45309]">
+              <div className="mt-0.5 rounded-lg bg-[#F59E0B]/15 p-2 text-[#B45309] dark:text-[#F59E0B]">
                 <ShieldCheck className="h-5 w-5" />
               </div>
               <div>
-                <h3 className="text-sm font-semibold text-[#0F172A]">
+                <h3 className="text-sm font-semibold text-[#0F172A] dark:text-slate-100">
                   White-Label Mode
                 </h3>
-                <p className="text-xs text-slate-600 mt-0.5">
+                <p className="text-xs text-slate-600 dark:text-slate-100 mt-0.5">
                   Display your coaching center&apos;s logo &amp; name
                   prominently on printed A4 papers and student quizzes, with a
                   subtle &ldquo;Powered by ParikshaPro&rdquo; footer.
@@ -138,17 +166,17 @@ export default function BrandingForm({
                 }
                 className="peer sr-only"
               />
-              <div className="h-6 w-11 rounded-full bg-slate-300 transition peer-checked:bg-[#2563EB] after:absolute after:left-[2px] after:top-[2px] after:h-5 after:w-5 after:rounded-full after:bg-white after:transition-all peer-checked:after:translate-x-5" />
+              <div className="h-6 w-11 rounded-full bg-slate-300 dark:bg-slate-700 transition peer-checked:bg-[#2563EB] after:absolute after:left-[2px] after:top-[2px] after:h-5 after:w-5 after:rounded-full after:bg-white after:transition-all peer-checked:after:translate-x-5" />
             </label>
           </div>
 
           {/* Logo Upload */}
-          <div className="rounded-xl border border-slate-200 bg-white p-4">
-            <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-3">
+          <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-900">
+            <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-100 mb-3">
               Institute Logo (Saved in Browser)
             </label>
             <div className="flex flex-wrap items-center gap-4">
-              <div className="flex h-20 w-20 items-center justify-center overflow-hidden rounded-xl border border-dashed border-slate-300 bg-slate-50">
+              <div className="flex h-20 w-20 items-center justify-center overflow-hidden rounded-xl border border-dashed border-slate-300 bg-slate-50 dark:border-slate-600 dark:bg-slate-800">
                 {form.logoBase64 ? (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img
@@ -157,12 +185,12 @@ export default function BrandingForm({
                     className="h-full w-full object-contain p-1"
                   />
                 ) : (
-                  <Building2 className="h-8 w-8 text-slate-300" />
+                  <Building2 className="h-8 w-8 text-slate-300 dark:text-slate-600" />
                 )}
               </div>
               <div className="flex-1 min-w-[200px] space-y-2">
                 <div className="flex flex-wrap items-center gap-2">
-                  <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-[#0F172A] px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-slate-800">
+                  <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-[#0F172A] px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-slate-800 dark:bg-[#2563EB] dark:hover:bg-blue-600">
                     <ImagePlus className="h-4 w-4 text-[#F59E0B]" />
                     <span>
                       {form.logoBase64 ? "Change Logo" : "Upload Institute Logo"}
@@ -180,30 +208,106 @@ export default function BrandingForm({
                       onClick={() =>
                         setForm((p) => ({ ...p, logoBase64: "" }))
                       }
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700 hover:bg-red-100"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700 hover:bg-red-100 dark:border-red-500/30 dark:bg-red-500/15 dark:text-red-300"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                       Remove
                     </button>
                   )}
                 </div>
-                <p className="text-[11px] text-slate-500">
+                <p className="text-[11px] text-slate-500 dark:text-slate-100">
                   PNG or JPG recommended. Automatically resized &amp; stored as
                   base64 in localStorage.
                 </p>
                 {uploadError && (
-                  <p className="text-xs font-medium text-red-600">
+                  <p className="text-xs font-medium text-red-600 dark:text-red-400">
                     {uploadError}
                   </p>
                 )}
               </div>
+            </div>
+
+            {/* Dynamic Primary Brand Color (Auto-extracted or Manual Fallback) */}
+            <div className="mt-4 border-t border-slate-100 pt-4 dark:border-slate-800">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                <label
+                  htmlFor="brand-color-picker"
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-white"
+                >
+                  <Palette className="h-3.5 w-3.5 text-slate-500 dark:text-slate-100" />
+                  A4 PDF &amp; Header Primary Color
+                </label>
+                {form.logoBase64 && (
+                  <button
+                    type="button"
+                    onClick={() => void handleExtractFromCurrentLogo()}
+                    className="text-[11px] font-semibold text-[#2563EB] dark:text-sky-300 hover:underline"
+                  >
+                    Auto-extract from Logo
+                  </button>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3">
+                <div className="flex items-center gap-2">
+                  <input
+                    id="brand-color-picker"
+                    type="color"
+                    value={resolvedBrandColor}
+                    onChange={(e) =>
+                      setForm((p) => ({
+                        ...p,
+                        brandColor: e.target.value.toUpperCase(),
+                      }))
+                    }
+                    className="h-10 w-12 cursor-pointer rounded-md border border-slate-300 bg-white p-0.5 dark:border-slate-600 dark:bg-slate-800"
+                    aria-label="Pick institute brand primary color"
+                  />
+                  <input
+                    type="text"
+                    value={form.brandColor || DEFAULT_BRAND_PRIMARY}
+                    onChange={(e) =>
+                      setForm((p) => ({
+                        ...p,
+                        brandColor: e.target.value.toUpperCase(),
+                      }))
+                    }
+                    maxLength={7}
+                    placeholder="#0B132B"
+                    className="min-h-[40px] w-24 rounded-md border border-slate-300 bg-white px-2.5 py-1 font-mono text-xs uppercase text-[#0F172A] focus:border-[#2563EB] focus:outline-none dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100"
+                    aria-label="Brand color hex code"
+                  />
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {COLOR_SWATCHES.map((hex) => (
+                    <button
+                      key={hex}
+                      type="button"
+                      onClick={() => setForm((p) => ({ ...p, brandColor: hex }))}
+                      title={`Use ${hex}`}
+                      aria-label={`Select color ${hex}`}
+                      className={`h-6 w-6 rounded-full border transition ${
+                        resolvedBrandColor === hex
+                          ? "scale-110 ring-2 ring-offset-1 ring-[#0F172A] dark:ring-white border-white"
+                          : "border-slate-300 dark:border-slate-600 hover:scale-105"
+                      }`}
+                      style={{ backgroundColor: hex }}
+                    />
+                  ))}
+                </div>
+              </div>
+              <p className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-100">
+                Automatically extracted when you upload a logo, or pick any
+                manual color for A4 PDF headers, borders, and question badges.
+              </p>
             </div>
           </div>
 
           {/* Institute Info Fields */}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div className="sm:col-span-2">
-              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-100 mb-1.5">
                 Institute Name
               </label>
               <input
@@ -214,12 +318,12 @@ export default function BrandingForm({
                   setForm((p) => ({ ...p, instituteName: e.target.value }))
                 }
                 placeholder="e.g., Kannur PSC Academy"
-                className="min-h-[44px] w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-base sm:text-sm text-[#0F172A] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20"
+                className="min-h-[44px] w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-base sm:text-sm text-[#0F172A] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
               />
             </div>
 
             <div className="sm:col-span-2">
-              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-100 mb-1.5">
                 Sub-title / Branch Address
               </label>
               <input
@@ -229,16 +333,16 @@ export default function BrandingForm({
                   setForm((p) => ({ ...p, subtitle: e.target.value }))
                 }
                 placeholder="e.g., Bank Road, Kannur - 670001 • RankMaker Division"
-                className="min-h-[44px] w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-base sm:text-sm text-[#0F172A] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20"
+                className="min-h-[44px] w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-base sm:text-sm text-[#0F172A] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
               />
             </div>
 
             <div className="sm:col-span-2">
-              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-100 mb-1.5">
                 Registered Email (Account &amp; Trial ID)
               </label>
               <div className="relative">
-                <Mail className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-slate-400" />
+                <Mail className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-slate-400 dark:text-slate-200" />
                 <input
                   type="email"
                   value={form.email || ""}
@@ -246,17 +350,17 @@ export default function BrandingForm({
                     setForm((p) => ({ ...p, email: e.target.value }))
                   }
                   placeholder="director@kannurpsc.in"
-                  className="min-h-[44px] w-full rounded-lg border border-slate-300 pl-9 pr-3.5 py-2.5 text-base sm:text-sm text-[#0F172A] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20"
+                  className="min-h-[44px] w-full rounded-lg border border-slate-300 bg-white pl-9 pr-3.5 py-2.5 text-base sm:text-sm text-[#0F172A] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
                 />
               </div>
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-100 mb-1.5">
                 Phone Number
               </label>
               <div className="relative">
-                <Phone className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-slate-400" />
+                <Phone className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-slate-400 dark:text-slate-200" />
                 <input
                   type="text"
                   value={form.phone}
@@ -264,13 +368,13 @@ export default function BrandingForm({
                     setForm((p) => ({ ...p, phone: e.target.value }))
                   }
                   placeholder="+91 98470 12345"
-                  className="min-h-[44px] w-full rounded-lg border border-slate-300 pl-9 pr-3.5 py-2.5 text-base sm:text-sm text-[#0F172A] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20"
+                  className="min-h-[44px] w-full rounded-lg border border-slate-300 bg-white pl-9 pr-3.5 py-2.5 text-base sm:text-sm text-[#0F172A] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
                 />
               </div>
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-100 mb-1.5">
                 Default Exam Title
               </label>
               <input
@@ -280,16 +384,16 @@ export default function BrandingForm({
                   setForm((p) => ({ ...p, examTitle: e.target.value }))
                 }
                 placeholder="Kerala PSC LDC Special Mock Exam"
-                className="min-h-[44px] w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-base sm:text-sm text-[#0F172A] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20"
+                className="min-h-[44px] w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-base sm:text-sm text-[#0F172A] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-100 mb-1.5">
                 Duration (Minutes)
               </label>
               <div className="relative">
-                <Clock className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-slate-400" />
+                <Clock className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-slate-400 dark:text-slate-200" />
                 <input
                   type="number"
                   min={1}
@@ -301,13 +405,13 @@ export default function BrandingForm({
                       durationMinutes: Math.max(1, Number(e.target.value) || 15),
                     }))
                   }
-                  className="min-h-[44px] w-full rounded-lg border border-slate-300 pl-9 pr-3.5 py-2.5 text-base sm:text-sm text-[#0F172A] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20"
+                  className="min-h-[44px] w-full rounded-lg border border-slate-300 bg-white pl-9 pr-3.5 py-2.5 text-base sm:text-sm text-[#0F172A] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
                 />
               </div>
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-100 mb-1.5">
                 Maximum Marks
               </label>
               <input
@@ -321,17 +425,17 @@ export default function BrandingForm({
                     maxMarks: Math.max(1, Number(e.target.value) || 100),
                   }))
                 }
-                className="min-h-[44px] w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-base sm:text-sm text-[#0F172A] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20"
+                className="min-h-[44px] w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-base sm:text-sm text-[#0F172A] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
               />
             </div>
           </div>
         </div>
 
-        {/* Live Header Preview */}
+        {/* Live Header Preview (kept white paper style) */}
         <div className={compact ? "" : "lg:col-span-5"}>
-          <div className="sticky top-24 rounded-2xl border border-slate-200 bg-slate-50 p-5">
+          <div className="sticky top-24 rounded-2xl border border-slate-200 bg-slate-50 p-5 dark:border-slate-700 dark:bg-slate-800/70">
             <div className="flex items-center justify-between mb-3">
-              <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+              <span className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-100">
                 Live Exam Header Preview
               </span>
               <span
@@ -345,8 +449,19 @@ export default function BrandingForm({
               </span>
             </div>
 
-            <div className="rounded-xl border-2 border-[#0F172A] bg-white p-4 shadow-sm">
-              <div className="flex items-center gap-3 border-b border-slate-200 pb-3">
+            <div
+              className="rounded-xl border-2 bg-white p-4 shadow-sm"
+              style={
+                {
+                  "--brand-primary": resolvedBrandColor,
+                  borderColor: "var(--brand-primary)",
+                } as React.CSSProperties
+              }
+            >
+              <div
+                className="flex items-center gap-3 border-b pb-3"
+                style={{ borderColor: "var(--brand-primary)" }}
+              >
                 <div className="h-12 w-12 shrink-0 overflow-hidden rounded-lg border border-slate-200 bg-white flex items-center justify-center">
                   {form.whiteLabelMode && form.logoBase64 ? (
                     // eslint-disable-next-line @next/next/no-img-element
@@ -384,7 +499,10 @@ export default function BrandingForm({
               </div>
 
               <div className="mt-2.5 text-center">
-                <p className="text-xs font-bold text-[#2563EB]">
+                <p
+                  className="inline-block rounded px-2.5 py-0.5 text-xs font-bold text-white"
+                  style={{ backgroundColor: "var(--brand-primary)" }}
+                >
                   {form.examTitle || "Model Examination"}
                 </p>
               </div>
@@ -409,11 +527,11 @@ export default function BrandingForm({
       </div>
 
       {/* Actions */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-4 dark:border-slate-800">
         <button
           type="button"
           onClick={handleReset}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:hover:bg-slate-700"
         >
           <RotateCcw className="h-3.5 w-3.5" />
           Reset Sample Institute
@@ -421,14 +539,14 @@ export default function BrandingForm({
 
         <div className="flex items-center gap-3">
           {savedNotice && (
-            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-600">
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
               <CheckCircle2 className="h-4 w-4" />
               Branding saved!
             </span>
           )}
           <button
             type="submit"
-            className="inline-flex items-center gap-2 rounded-md bg-[#0F172A] px-4 py-2 text-xs font-semibold text-white transition hover:bg-slate-800"
+            className="inline-flex items-center gap-2 rounded-md bg-[#0F172A] px-4 py-2 text-xs font-semibold text-white transition hover:bg-slate-800 dark:bg-[#2563EB] dark:hover:bg-blue-600"
           >
             <Save className="h-4 w-4" />
             Save Institute Branding

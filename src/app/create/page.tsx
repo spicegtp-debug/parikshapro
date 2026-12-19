@@ -11,13 +11,13 @@ import {
   CheckCircle2,
   FilePlus2,
   FileText,
-  FileUp,
   GraduationCap,
   Image as ImageIcon,
   Languages,
   Loader2,
   Mic,
   MicOff,
+  Plus,
   Trash2,
   X,
 } from "lucide-react";
@@ -86,6 +86,28 @@ function getSpeechLocaleForLanguage(lang: ExamLanguage): string {
   if (lang === "English") return "en-IN";
   if (lang === "Tamil") return "ta-IN";
   return "ml-IN"; // Malayalam & Bilingual
+}
+
+function fileToBase64(file: File): Promise<{
+  data: string;
+  mimeType: string;
+  fileName: string;
+}> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const raw = String(reader.result || "");
+      const base64 = raw.includes(",") ? raw.split(",").pop() || "" : raw;
+      resolve({
+        data: base64,
+        mimeType: file.type || "image/jpeg",
+        fileName: file.name,
+      });
+    };
+    reader.onerror = () =>
+      reject(new Error(`Failed to read "${file.name}". Please try again.`));
+    reader.readAsDataURL(file);
+  });
 }
 
 const QUESTION_COUNTS = [5, 10, 25, 50, 100] as const;
@@ -175,11 +197,11 @@ const SAMPLE_PROMPTS = [
 ];
 
 export default function CreatePage() {
-  const [inputMode, setInputMode] = useState<"upload" | "text">("text");
+  const [inputMode, setInputMode] = useState<"image" | "text">("image");
   const [paperTitle, setPaperTitle] = useState("");
   const [rawText, setRawText] = useState("");
-  const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [filePreviewUrl, setFilePreviewUrl] = useState<string | null>(null);
+  const [sourceFiles, setSourceFiles] = useState<File[]>([]);
+  const [filePreviews, setFilePreviews] = useState<Array<string | null>>([]);
 
   const [language, setLanguage] = useState<ExamLanguage>("Malayalam");
   const [categoryId, setCategoryId] = useState<ExamCategoryId>("kerala-psc");
@@ -242,8 +264,10 @@ export default function CreatePage() {
     useState<Institute>(DEFAULT_INSTITUTE);
   const [nowDate, setNowDate] = useState<Date | null>(null);
 
-  // Camera / Document Scanner state
+  // Camera / Document Scanner & Multi-page input refs
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
+  const addMoreInputRef = useRef<HTMLInputElement | null>(null);
+  const previewUrlsRef = useRef<string[]>([]);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const [cameraModalOpen, setCameraModalOpen] = useState(false);
@@ -298,11 +322,14 @@ export default function CreatePage() {
     setInterimText("");
   }, []);
 
-  // Cleanup camera & speech recognition on unmount
+  // Cleanup camera, preview URLs & speech recognition on unmount
   useEffect(() => {
+    const urlsRef = previewUrlsRef;
     return () => {
       stopCameraTracks();
       stopVoiceDictation();
+      urlsRef.current.forEach((u) => URL.revokeObjectURL(u));
+      urlsRef.current = [];
     };
   }, [stopCameraTracks, stopVoiceDictation]);
 
@@ -321,39 +348,67 @@ export default function CreatePage() {
   );
   const trialStatus = getTrialStatus(activeInstitute, nowDate);
 
-  const handleFilePick = (file: File | undefined | null) => {
+  const handleFilesPick = (incoming: FileList | File[] | null | undefined) => {
     setError("");
-    if (!file) return;
+    if (!incoming || incoming.length === 0) return;
 
-    const validTypes = [
-      "image/jpeg",
-      "image/png",
-      "image/webp",
-      "application/pdf",
-    ];
-    if (!validTypes.includes(file.type)) {
-      setError("Unsupported file type. Please upload a JPG, PNG, WebP, or PDF page.");
-      return;
+    const list = Array.from(incoming);
+    const validFiles: File[] = [];
+    const newPreviews: Array<string | null> = [];
+    const rejectedMessages: string[] = [];
+
+    for (const file of list) {
+      const isValidType =
+        file.type.startsWith("image/") || file.type === "application/pdf";
+      if (!isValidType) {
+        rejectedMessages.push(
+          `"${file.name}" is not a supported image or PDF file.`
+        );
+        continue;
+      }
+      if (file.size > 15 * 1024 * 1024) {
+        rejectedMessages.push(`"${file.name}" exceeds the 15 MB limit.`);
+        continue;
+      }
+      validFiles.push(file);
+      if (file.type.startsWith("image/")) {
+        const url = URL.createObjectURL(file);
+        previewUrlsRef.current.push(url);
+        newPreviews.push(url);
+      } else {
+        newPreviews.push(null);
+      }
     }
 
-    if (file.size > 15 * 1024 * 1024) {
-      setError("File exceeds 15 MB limit. Please upload a single textbook page or compressed image.");
-      return;
+    if (rejectedMessages.length > 0) {
+      setError(rejectedMessages[0]);
     }
 
-    setSelectedFile(file);
-    if (file.type.startsWith("image/")) {
-      const url = URL.createObjectURL(file);
-      setFilePreviewUrl(url);
-    } else {
-      setFilePreviewUrl(null);
+    if (validFiles.length > 0) {
+      setSourceFiles((prev) => [...prev, ...validFiles]);
+      setFilePreviews((prev) => [...prev, ...newPreviews]);
     }
   };
 
-  const clearFile = () => {
-    if (filePreviewUrl) URL.revokeObjectURL(filePreviewUrl);
-    setSelectedFile(null);
-    setFilePreviewUrl(null);
+  const removeSourceFile = (index: number) => {
+    const targetUrl = filePreviews[index];
+    if (targetUrl) {
+      URL.revokeObjectURL(targetUrl);
+      previewUrlsRef.current = previewUrlsRef.current.filter(
+        (u) => u !== targetUrl
+      );
+    }
+    setSourceFiles((prev) => prev.filter((_, i) => i !== index));
+    setFilePreviews((prev) => prev.filter((_, i) => i !== index));
+  };
+
+  const clearAllFiles = () => {
+    filePreviews.forEach((url) => {
+      if (url) URL.revokeObjectURL(url);
+    });
+    previewUrlsRef.current = [];
+    setSourceFiles([]);
+    setFilePreviews([]);
   };
 
   const openScanner = async () => {
@@ -412,7 +467,7 @@ export default function CreatePage() {
         const file = new File([blob], `scanned-page-${Date.now()}.jpg`, {
           type: "image/jpeg",
         });
-        handleFilePick(file);
+        handleFilesPick([file]);
         closeCameraModal();
       },
       "image/jpeg",
@@ -481,54 +536,60 @@ export default function CreatePage() {
     setError("");
     setFallbackNotice("");
 
-    if (inputMode === "upload" && !selectedFile && !rawText.trim()) {
-      setError("Please upload a textbook image/PDF page or add optional instructions.");
+    if (inputMode === "image" && sourceFiles.length === 0 && !rawText.trim()) {
+      setError(
+        "Please upload one or more textbook images/PDF pages, or add optional instructions."
+      );
       return;
     }
     if (inputMode === "text" && !rawText.trim()) {
-      setError("Please paste Malayalam or English syllabus text/topics (or click a sample topic above).");
+      setError(
+        "Please paste Malayalam or English syllabus text/topics (or click a sample topic above)."
+      );
       return;
     }
 
     setLoading(true);
     try {
-      const formData = new FormData();
-      formData.append("language", language);
-      formData.append("pattern", activePreset.categoryLabel);
-      formData.append("courseId", activePreset.id);
-      formData.append("instituteId", activeInstitute.id || getOrCreateInstituteId());
-      formData.append("email", activeInstitute.email || "");
-      formData.append(
-        "subscription",
-        JSON.stringify({
+      const encodedFiles =
+        inputMode === "image" && sourceFiles.length > 0
+          ? await Promise.all(sourceFiles.map((file) => fileToBase64(file)))
+          : [];
+
+      const requestBody = {
+        language,
+        pattern: activePreset.categoryLabel,
+        courseId: activePreset.id,
+        instituteId: activeInstitute.id || getOrCreateInstituteId(),
+        email: activeInstitute.email || "",
+        subscription: {
           ...activeInstitute.subscription,
           trialStartedAt: trialStatus.trialStartedAt,
           trialPapersUsed: trialStatus.papersUsed,
-        })
-      );
-      formData.append("count", String(count));
-      formData.append("formats", JSON.stringify(selectedFormats));
-      formData.append("marksPerType", JSON.stringify(marksPerType));
-      if (
-        customTotalMarks.trim() &&
+        },
+        count,
+        formats: selectedFormats,
+        marksPerType,
+        ...(customTotalMarks.trim() &&
         !Number.isNaN(parsedCustomTotal) &&
         parsedCustomTotal > 0
-      ) {
-        formData.append("totalMarks", String(parsedCustomTotal));
-      }
-      formData.append("text", rawText.trim());
-      if (inputMode === "upload" && selectedFile) {
-        formData.append("file", selectedFile);
-      }
+          ? { totalMarks: parsedCustomTotal }
+          : {}),
+        text: rawText.trim(),
+        files: encodedFiles,
+      };
 
       const res = await fetch("/api/generate", {
         method: "POST",
-        body: formData,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(requestBody),
       });
 
       const data = await res.json();
       if (!res.ok) {
-        throw new Error(data.message || data.error || "Failed to generate questions.");
+        throw new Error(
+          data.message || data.error || "Failed to generate questions."
+        );
       }
 
       const questions = data.questions as QuestionItem[];
@@ -538,6 +599,15 @@ export default function CreatePage() {
       const autoTitle =
         paperTitle.trim() ||
         `${activePreset.name} — ${language} (${questions.length} Qs)`;
+
+      const filesSummary =
+        sourceFiles.length === 1
+          ? sourceFiles[0].name
+          : sourceFiles.length > 1
+          ? `${sourceFiles.length} pages (${sourceFiles[0].name} +${
+              sourceFiles.length - 1
+            } more)`
+          : "";
 
       const newPaper: Paper = {
         id: `paper-${Date.now()}`,
@@ -558,7 +628,7 @@ export default function CreatePage() {
         negativeMark: activePreset.negativeMark,
         createdAt: new Date().toISOString(),
         sourceSummary:
-          selectedFile?.name ||
+          filesSummary ||
           rawText.trim().slice(0, 110) + (rawText.length > 110 ? "..." : ""),
         usedFallback: Boolean(data.usedFallback),
         questions,
@@ -573,7 +643,9 @@ export default function CreatePage() {
       }
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : "Unexpected error generating questions."
+        err instanceof Error
+          ? err.message
+          : "Unexpected error generating questions."
       );
     } finally {
       setLoading(false);
@@ -586,26 +658,26 @@ export default function CreatePage() {
         {/* Header */}
         <div className="mb-6 flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
           <div>
-            <h1 className="text-xl font-semibold tracking-tight text-[#0F172A]">
+            <h1 className="text-xl font-semibold tracking-tight text-[#0F172A] dark:text-slate-100">
               Create Paper
             </h1>
-            <p className="mt-0.5 text-sm text-slate-500">
+            <p className="mt-0.5 text-sm text-slate-500 dark:text-slate-100">
               Upload textbook pages, handwritten notes, or syllabus topics to
               build structured question papers.
             </p>
           </div>
           <Link
             href="/paper"
-            className="inline-flex items-center gap-1.5 rounded-md border border-[#E2E8F0] bg-white px-3.5 py-2 text-xs font-medium text-[#0F172A] hover:bg-slate-50"
+            className="inline-flex items-center gap-1.5 rounded-md border border-[#E2E8F0] bg-white px-3.5 py-2 text-xs font-medium text-[#0F172A] hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:hover:bg-slate-800"
           >
-            <FileText className="h-4 w-4 text-slate-500" />
+            <FileText className="h-4 w-4 text-slate-500 dark:text-slate-100" />
             View Active Paper
           </Link>
         </div>
 
         {/* Contextual Subscription Grace / Expired Banner */}
         {trialStatus.isLocked || !subCheck.active ? (
-          <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-800">
+          <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-800 dark:border-red-500/30 dark:bg-red-950/60 dark:text-red-200">
             <div className="flex items-center gap-2">
               <AlertCircle className="h-4 w-4 shrink-0" />
               <span>
@@ -615,15 +687,15 @@ export default function CreatePage() {
             </div>
             <Link
               href="/settings?tab=billing"
-              className="rounded-md bg-[#0F172A] px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800"
+              className="rounded-md bg-[#0F172A] px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800 dark:bg-[#2563EB] dark:hover:bg-blue-600"
             >
               Renew Subscription →
             </Link>
           </div>
         ) : trialStatus.state === "trial" ? (
-          <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
+          <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900 dark:border-amber-500/30 dark:bg-amber-950/50 dark:text-amber-200">
             <div className="flex items-center gap-2">
-              <AlertCircle className="h-4 w-4 shrink-0 text-amber-700" />
+              <AlertCircle className="h-4 w-4 shrink-0 text-amber-700 dark:text-amber-400" />
               <span>
                 <strong>Free Trial:</strong> {trialStatus.hoursLeft} hrs left •{" "}
                 {trialStatus.papersUsed} / {trialStatus.papersLimit} papers
@@ -632,7 +704,7 @@ export default function CreatePage() {
             </div>
             <Link
               href="/settings?tab=billing"
-              className="rounded-md bg-[#0F172A] px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800"
+              className="rounded-md bg-[#0F172A] px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800 dark:bg-[#2563EB] dark:hover:bg-blue-600"
             >
               Upgrade to Pro Plan →
             </Link>
@@ -643,139 +715,229 @@ export default function CreatePage() {
           {/* Builder Form */}
           <form
             onSubmit={handleGenerate}
-            className="space-y-5 rounded-lg border border-[#E2E8F0] bg-white p-5 lg:col-span-5"
+            className="space-y-5 rounded-lg border border-[#E2E8F0] bg-white p-5 dark:border-slate-800 dark:bg-slate-900 lg:col-span-5"
           >
             {/* Input Mode Tabs */}
             <div>
-              <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-2">
+              <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-100 mb-2">
                 1. Source Material Input
               </label>
-              <div className="grid grid-cols-2 gap-2 rounded-xl bg-slate-100 p-1">
+              <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
                   onClick={() => {
                     stopVoiceDictation();
-                    setInputMode("upload");
+                    setInputMode("image");
                   }}
-                  className={`flex min-h-[44px] items-center justify-center gap-2 rounded-lg py-2.5 text-xs font-semibold transition ${
-                    inputMode === "upload"
-                      ? "bg-white text-[#0F172A] shadow-xs"
-                      : "text-slate-600 hover:text-[#0F172A]"
+                  className={`flex min-h-[46px] items-center justify-center gap-2 rounded-xl px-3 py-2.5 text-xs font-semibold transition ${
+                    inputMode === "image"
+                      ? "bg-gradient-to-r from-violet-600 to-indigo-600 text-white shadow-md shadow-violet-500/30 border border-transparent"
+                      : "bg-violet-50 text-violet-700 border border-violet-200 hover:bg-violet-100"
                   }`}
                 >
-                  <FileUp className="h-4 w-4 text-[#2563EB]" />
-                  Image / PDF Page
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src="/camera-scan-icon.png"
+                    className="w-6 h-6 object-contain shrink-0"
+                    alt="Scan"
+                  />
+                  <span>Image / PDF Page</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setInputMode("text")}
-                  className={`flex min-h-[44px] items-center justify-center gap-2 rounded-lg py-2.5 text-xs font-semibold transition ${
-                    inputMode === "text"
-                      ? "bg-white text-[#0F172A] shadow-xs"
-                      : "text-slate-600 hover:text-[#0F172A]"
+                  className={`flex min-h-[46px] items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-xs font-semibold transition ${
+                      inputMode === "text"
+                        ? "border-[#0F172A] bg-[#0F172A] text-white shadow-sm dark:border-sky-400 dark:bg-[#2563EB]"
+                        : "border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 hover:text-[#0F172A] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700 dark:hover:text-white"
                   }`}
                 >
-                  <BookOpen className="h-4 w-4 text-[#2563EB]" />
-                  Syllabus / Notes Text
+                  <BookOpen
+                    className={`h-4 w-4 shrink-0 ${
+                      inputMode === "text" ? "text-[#F59E0B]" : "text-[#2563EB]"
+                    }`}
+                  />
+                  <span>Syllabus / Notes Text</span>
                 </button>
               </div>
             </div>
 
-            {inputMode === "upload" ? (
+            {inputMode === "image" ? (
               <div className="space-y-3">
-                {/* Hidden rear-camera input for mobile & tablet browsers */}
+                {/* Hidden rear-camera input for mobile & tablet browsers (appends each photo) */}
                 <input
                   ref={cameraInputRef}
                   type="file"
                   accept="image/*"
                   capture="environment"
                   onChange={(e) => {
-                    handleFilePick(e.target.files?.[0]);
+                    handleFilesPick(e.target.files);
                     e.target.value = "";
                   }}
                   className="hidden"
                 />
 
-                {!selectedFile ? (
-                  <div className="space-y-2.5">
-                    <label
-                      onDragOver={(e) => e.preventDefault()}
-                      onDrop={(e) => {
-                        e.preventDefault();
-                        handleFilePick(e.dataTransfer.files?.[0]);
-                      }}
-                      className="flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 px-6 py-7 text-center transition hover:border-[#2563EB] hover:bg-blue-50/40"
-                    >
-                      <div className="rounded-full bg-[#2563EB]/10 p-3 text-[#2563EB] mb-3">
+                {/* Hidden multi-file picker for "+ Add More Pages" */}
+                <input
+                  ref={addMoreInputRef}
+                  type="file"
+                  accept="image/*,application/pdf"
+                  multiple
+                  onChange={(e) => {
+                    handleFilesPick(e.target.files);
+                    e.target.value = "";
+                  }}
+                  className="hidden"
+                />
+
+                {/* Dashed Upload Box (supports drop, initial browse, or horizontal thumbnail strip) */}
+                <div
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    handleFilesPick(e.dataTransfer.files);
+                  }}
+                  className="rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 p-4 transition hover:border-violet-400 dark:border-slate-700 dark:bg-slate-800/60"
+                >
+                  {sourceFiles.length === 0 ? (
+                    <label className="flex cursor-pointer flex-col items-center justify-center px-3 py-4 text-center">
+                      <div className="mb-3 rounded-full bg-violet-100 p-3 text-violet-600 dark:bg-violet-500/20 dark:text-violet-300">
                         <ImageIcon className="h-6 w-6" />
                       </div>
-                      <p className="text-sm font-semibold text-[#0F172A]">
-                        Drop textbook photo or PDF page here
+                      <p className="text-sm font-semibold text-[#0F172A] dark:text-slate-100">
+                        Drop textbook photos or PDF pages here
                       </p>
-                      <p className="mt-1 text-xs text-slate-500">
-                        Supports JPG, PNG, or PDF (Malayalam / English printed or
-                        handwritten notes)
+                      <p className="mt-1 text-xs text-slate-500 dark:text-slate-100">
+                        Supports JPG, PNG, or PDF (Malayalam / English printed
+                        or handwritten notes)
                       </p>
-                      <span className="mt-4 rounded-lg bg-[#0F172A] px-4 py-1.5 text-xs font-semibold text-white">
-                        Browse File
+                      <span className="mt-4 rounded-lg bg-[#0F172A] px-4 py-1.5 text-xs font-semibold text-white dark:bg-[#2563EB]">
+                        Browse Files
                       </span>
                       <input
                         type="file"
-                        accept="image/jpeg,image/png,image/webp,application/pdf"
-                        onChange={(e) => handleFilePick(e.target.files?.[0])}
+                        accept="image/*,application/pdf"
+                        multiple
+                        onChange={(e) => {
+                          handleFilesPick(e.target.files);
+                          e.target.value = "";
+                        }}
                         className="hidden"
                       />
                     </label>
-
-                    <button
-                      type="button"
-                      onClick={() => void openScanner()}
-                      className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-lg border border-[#E2E8F0] bg-white px-4 py-2.5 text-xs font-semibold text-[#0F172A] transition hover:bg-[#F8FAFC]"
-                    >
-                      <Camera className="h-4 w-4 text-[#2563EB]" />
-                      Scan / Take Photo
-                    </button>
-                  </div>
-                ) : (
-                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="flex items-center gap-3 min-w-0">
-                        {filePreviewUrl ? (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img
-                            src={filePreviewUrl}
-                            alt="Uploaded note preview"
-                            className="h-16 w-16 shrink-0 rounded-lg border border-slate-200 object-cover bg-white"
-                          />
-                        ) : (
-                          <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-lg border border-red-200 bg-red-50 text-red-600">
-                            <FileText className="h-7 w-7" />
-                          </div>
-                        )}
-                        <div className="min-w-0">
-                          <p className="truncate text-sm font-semibold text-[#0F172A]">
-                            {selectedFile.name}
+                  ) : (
+                    <div className="space-y-3">
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div>
+                          <p className="text-xs font-semibold text-[#0F172A] dark:text-slate-100">
+                            Drop textbook photos or PDF pages here (
+                            {sourceFiles.length}{" "}
+                            {sourceFiles.length === 1 ? "page" : "pages"} added)
                           </p>
-                          <p className="text-xs text-slate-500">
-                            {(selectedFile.size / 1024).toFixed(1)} KB • Ready
-                            for AI extraction
+                          <p className="text-[11px] text-slate-500 dark:text-slate-100">
+                            Supports JPG, PNG, or PDF (Malayalam / English
+                            printed or handwritten notes)
                           </p>
                         </div>
+                        <button
+                          type="button"
+                          onClick={clearAllFiles}
+                          className="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-500/15"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                          Clear All
+                        </button>
                       </div>
-                      <button
-                        type="button"
-                        onClick={clearFile}
-                        className="rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
-                        title="Remove file"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
+
+                      {/* Horizontal Thumbnail Preview Strip */}
+                      <div className="flex items-stretch gap-2.5 overflow-x-auto pb-1.5">
+                        {sourceFiles.map((file, idx) => {
+                          const preview = filePreviews[idx];
+                          return (
+                            <div
+                              key={`${file.name}-${file.size}-${idx}`}
+                              className="group relative flex w-28 shrink-0 flex-col overflow-hidden rounded-lg border border-slate-200 bg-white shadow-2xs dark:border-slate-700 dark:bg-slate-900"
+                            >
+                              <div className="relative aspect-[3/4] w-full overflow-hidden bg-slate-100 dark:bg-slate-800 flex items-center justify-center">
+                                {preview ? (
+                                  // eslint-disable-next-line @next/next/no-img-element
+                                  <img
+                                    src={preview}
+                                    alt={`Page ${idx + 1}: ${file.name}`}
+                                    className="h-full w-full object-cover"
+                                  />
+                                ) : (
+                                  <div className="flex flex-col items-center justify-center p-2 text-center text-red-600 dark:text-red-400">
+                                    <FileText className="mb-1 h-7 w-7" />
+                                    <span className="text-[10px] font-bold uppercase">
+                                      PDF
+                                    </span>
+                                  </div>
+                                )}
+
+                                {/* Page Number Badge */}
+                                <span className="absolute left-1.5 top-1.5 rounded bg-[#0F172A]/85 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                                  Page {idx + 1}
+                                </span>
+
+                                {/* Small × Remove Button in Top-Right */}
+                                <button
+                                  type="button"
+                                  onClick={() => removeSourceFile(idx)}
+                                  aria-label={`Remove Page ${idx + 1}`}
+                                  title={`Remove Page ${idx + 1}`}
+                                  className="absolute right-1 top-1 flex h-5 w-5 items-center justify-center rounded-full bg-red-600 text-white shadow-xs transition hover:bg-red-700"
+                                >
+                                  <X className="h-3 w-3" />
+                                </button>
+                              </div>
+
+                              <div className="border-t border-slate-100 px-2 py-1.5 dark:border-slate-800">
+                                <p className="truncate text-[10px] font-medium text-[#0F172A] dark:text-slate-100">
+                                  {file.name}
+                                </p>
+                                <p className="text-[9px] text-slate-400 dark:text-slate-200">
+                                  {(file.size / 1024).toFixed(0)} KB
+                                </p>
+                              </div>
+                            </div>
+                          );
+                        })}
+
+                        {/* Dashed "+ Add More Pages" Tile */}
+                        <button
+                          type="button"
+                          onClick={() => addMoreInputRef.current?.click()}
+                          className="flex w-28 shrink-0 flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed border-violet-300 bg-white/80 p-3 text-center text-violet-700 transition hover:border-violet-500 hover:bg-violet-50 dark:border-violet-500/40 dark:bg-slate-900/70 dark:text-violet-300 dark:hover:bg-violet-500/15"
+                        >
+                          <div className="flex h-8 w-8 items-center justify-center rounded-full bg-violet-100 text-violet-700 dark:bg-violet-500/20 dark:text-violet-300">
+                            <Plus className="h-4 w-4" />
+                          </div>
+                          <span className="text-[11px] font-semibold leading-tight">
+                            + Add More Pages
+                          </span>
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                )}
+                  )}
+                </div>
+
+                {/* Continuous Camera Scan Button */}
+                <button
+                  type="button"
+                  onClick={() => void openScanner()}
+                  className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-lg border border-[#E2E8F0] bg-white px-4 py-2.5 text-xs font-semibold text-[#0F172A] transition hover:bg-[#F8FAFC] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
+                >
+                  <Camera className="h-4 w-4 text-violet-600 dark:text-violet-400" />
+                  <span>
+                    {sourceFiles.length > 0
+                      ? "Scan / Take Another Photo"
+                      : "Scan / Take Photo"}
+                  </span>
+                </button>
 
                 <div>
-                  <label className="block text-xs font-medium text-slate-600 mb-1">
+                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-100 mb-1">
                     Optional Focus Topic / Instructions
                   </label>
                   <input
@@ -783,7 +945,7 @@ export default function CreatePage() {
                     value={rawText}
                     onChange={(e) => setRawText(e.target.value)}
                     placeholder="e.g., Focus on dates, articles & statement-type traps"
-                    className="min-h-[44px] w-full rounded-lg border border-slate-300 px-3 py-2 text-base sm:text-sm text-[#0F172A] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20"
+                    className="min-h-[44px] w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-base sm:text-sm text-[#0F172A] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder:text-slate-400"
                   />
                 </div>
               </div>
@@ -800,7 +962,7 @@ export default function CreatePage() {
                         setCategoryId(sample.categoryId);
                         applyPresetSelection(sample.courseId);
                       }}
-                      className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-700 transition hover:border-[#2563EB] hover:bg-blue-50 hover:text-[#2563EB]"
+                      className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-700 transition hover:border-[#2563EB] hover:bg-blue-50 hover:text-[#2563EB] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700 dark:hover:text-blue-400"
                     >
                       + {sample.label}
                     </button>
@@ -812,10 +974,10 @@ export default function CreatePage() {
                     value={rawText}
                     onChange={(e) => setRawText(e.target.value)}
                     placeholder="Paste or dictate Malayalam / English / Tamil SCERT textbook paragraphs, class notes, or syllabus topics here..."
-                    className={`font-malayalam w-full rounded-xl border p-3.5 pb-14 text-base sm:text-sm text-[#0F172A] transition focus:outline-none ${
+                    className={`font-malayalam w-full rounded-xl border bg-white p-3.5 pb-14 text-base sm:text-sm text-[#0F172A] transition focus:outline-none dark:bg-slate-800 dark:text-slate-100 dark:placeholder:text-slate-400 ${
                       isListening
                         ? "border-red-500 ring-2 ring-red-500/25"
-                        : "border-slate-300 focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/20"
+                        : "border-slate-300 focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/20 dark:border-slate-700"
                     }`}
                   />
 
@@ -832,7 +994,7 @@ export default function CreatePage() {
                     ) : !speechSupported ? (
                       <span
                         title="Voice input supported on Chrome/Edge/Safari"
-                        className="pointer-events-auto text-[10px] text-slate-400"
+                        className="pointer-events-auto text-[10px] text-slate-400 dark:text-slate-200"
                       >
                         Voice input supported on Chrome/Edge/Safari
                       </span>
@@ -859,7 +1021,7 @@ export default function CreatePage() {
                       className={`absolute bottom-2.5 right-2.5 flex h-11 w-11 items-center justify-center rounded-full border transition ${
                         isListening
                           ? "border-red-500 bg-red-600 text-white animate-pulse"
-                          : "border-[#E2E8F0] bg-[#F8FAFC] text-slate-600 hover:border-[#0F172A] hover:bg-[#0F172A] hover:text-white"
+                          : "border-[#E2E8F0] bg-[#F8FAFC] text-slate-600 hover:border-[#0F172A] hover:bg-[#0F172A] hover:text-white dark:border-slate-600 dark:bg-slate-700 dark:text-white dark:hover:bg-[#2563EB]"
                       }`}
                     >
                       {isListening ? (
@@ -875,7 +1037,7 @@ export default function CreatePage() {
 
             {/* Paper Title */}
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-100 mb-1.5">
                 Paper Title (Optional)
               </label>
               <input
@@ -883,7 +1045,7 @@ export default function CreatePage() {
                 value={paperTitle}
                 onChange={(e) => setPaperTitle(e.target.value)}
                 placeholder="e.g., LDC RankMaker Unit Test - 04"
-                className="min-h-[44px] w-full rounded-lg border border-slate-300 px-3.5 py-2 text-base sm:text-sm text-[#0F172A] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20"
+                className="min-h-[44px] w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-base sm:text-sm text-[#0F172A] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder:text-slate-400"
               />
             </div>
 
@@ -891,7 +1053,7 @@ export default function CreatePage() {
             <div>
               <label
                 htmlFor="language-select"
-                className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-500 mb-2"
+                className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-100 mb-2"
               >
                 <Languages className="h-3.5 w-3.5" />
                 2. Output Language
@@ -900,7 +1062,7 @@ export default function CreatePage() {
                 id="language-select"
                 value={language}
                 onChange={(e) => setLanguage(e.target.value as ExamLanguage)}
-                className="min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-base sm:text-sm font-semibold text-[#0F172A] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20"
+                className="min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-base sm:text-sm font-semibold text-[#0F172A] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
               >
                 <option value="Malayalam">Malayalam (മലയാളം)</option>
                 <option value="English">English</option>
@@ -911,7 +1073,7 @@ export default function CreatePage() {
 
             {/* Categorized Exam Pattern & Course */}
             <div>
-              <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-2">
+              <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-100 mb-2">
                 3. Exam Pattern &amp; Course Preset
               </label>
 
@@ -929,8 +1091,8 @@ export default function CreatePage() {
                       }}
                       className={`rounded-xl border px-3 py-2 text-left transition ${
                         selected
-                          ? "border-[#0F172A] bg-[#0F172A] text-white shadow-xs"
-                          : "border-slate-200 bg-slate-50/70 text-slate-700 hover:bg-slate-100"
+                          ? "border-[#0F172A] bg-[#0F172A] text-white shadow-xs dark:border-[#2563EB] dark:bg-[#2563EB]"
+                          : "border-slate-200 bg-slate-50/70 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:hover:bg-slate-700"
                       }`}
                     >
                       <p className="text-xs font-bold leading-tight">
@@ -938,7 +1100,9 @@ export default function CreatePage() {
                       </p>
                       <p
                         className={`text-[10px] mt-0.5 leading-tight ${
-                          selected ? "text-[#F59E0B]" : "text-slate-500"
+                          selected
+                            ? "text-[#F59E0B]"
+                            : "text-slate-500 dark:text-slate-100"
                         }`}
                       >
                         {cat.subtitle}
@@ -959,25 +1123,25 @@ export default function CreatePage() {
                       onClick={() => applyPresetSelection(course.id)}
                       className={`rounded-xl border p-3 text-left transition ${
                         isCourseActive
-                          ? "border-[#2563EB] bg-blue-50/70 ring-1 ring-[#2563EB]"
-                          : "border-slate-200 bg-white hover:bg-slate-50"
+                          ? "border-[#2563EB] bg-blue-50/70 ring-1 ring-[#2563EB] dark:bg-blue-500/15"
+                          : "border-slate-200 bg-white hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800/70 dark:hover:bg-slate-800"
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-bold text-[#0F172A] sm:text-sm">
+                        <span className="text-xs font-bold text-[#0F172A] dark:text-slate-100 sm:text-sm">
                           {course.name}
                         </span>
                         <span
                           className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
                             course.negativeMark > 0
-                              ? "bg-amber-100 text-amber-800"
-                              : "bg-blue-100 text-[#2563EB]"
+                              ? "bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300"
+                              : "bg-blue-100 text-[#2563EB] dark:bg-blue-500/20 dark:text-blue-300"
                           }`}
                         >
                           {course.shortBadge}
                         </span>
                       </div>
-                      <p className="mt-1 text-[11px] text-slate-600 leading-snug">
+                      <p className="mt-1 text-[11px] text-slate-600 dark:text-slate-100 leading-snug">
                         {course.difficultySummary}
                       </p>
                     </button>
@@ -989,10 +1153,10 @@ export default function CreatePage() {
             {/* Question Format & Marks Selection */}
             <div className="space-y-3">
               <div className="flex items-center justify-between gap-2">
-                <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500">
+                <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-100">
                   4. Question Format &amp; Marks
                 </label>
-                <span className="text-[11px] font-medium text-slate-500">
+                <span className="text-[11px] font-medium text-slate-500 dark:text-slate-100">
                   Select 1 or mix formats
                 </span>
               </div>
@@ -1005,8 +1169,8 @@ export default function CreatePage() {
                       key={fmt.id}
                       className={`rounded-lg border p-2.5 transition ${
                         checked
-                          ? "border-[#0F172A] bg-[#F8FAFC]"
-                          : "border-[#E2E8F0] bg-white"
+                          ? "border-[#0F172A] bg-[#F8FAFC] dark:border-[#2563EB] dark:bg-slate-800"
+                          : "border-[#E2E8F0] bg-white dark:border-slate-700 dark:bg-slate-900"
                       }`}
                     >
                       <div className="flex items-start justify-between gap-2">
@@ -1018,17 +1182,17 @@ export default function CreatePage() {
                           <span
                             className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
                               checked
-                                ? "border-[#0F172A] bg-[#0F172A] text-white"
-                                : "border-slate-300 bg-white"
+                                ? "border-[#0F172A] bg-[#0F172A] text-white dark:border-[#2563EB] dark:bg-[#2563EB]"
+                                : "border-slate-300 bg-white dark:border-slate-600 dark:bg-slate-800"
                             }`}
                           >
                             {checked && <Check className="h-3 w-3 stroke-[2.5]" />}
                           </span>
                           <span className="min-w-0">
-                            <span className="block text-xs font-semibold text-[#0F172A] leading-tight">
+                            <span className="block text-xs font-semibold text-[#0F172A] dark:text-slate-100 leading-tight">
                               {fmt.label}
                             </span>
-                            <span className="block text-[10px] text-slate-500 mt-0.5">
+                            <span className="block text-[10px] text-slate-500 dark:text-slate-100 mt-0.5">
                               {fmt.hint}
                             </span>
                           </span>
@@ -1036,8 +1200,8 @@ export default function CreatePage() {
                       </div>
 
                       {checked && (
-                        <div className="mt-2 flex items-center justify-between gap-2 border-t border-[#E2E8F0] pt-2">
-                          <span className="text-[10px] font-medium text-slate-600">
+                        <div className="mt-2 flex items-center justify-between gap-2 border-t border-[#E2E8F0] pt-2 dark:border-slate-700">
+                          <span className="text-[10px] font-medium text-slate-600 dark:text-slate-100">
                             Mark / Question
                           </span>
                           <input
@@ -1057,7 +1221,7 @@ export default function CreatePage() {
                               }));
                             }}
                             aria-label={`Marks per ${fmt.label} question`}
-                            className="min-h-[38px] w-20 rounded border border-[#E2E8F0] bg-white px-2 py-1 text-right text-base sm:text-xs font-semibold text-[#0F172A] focus:border-[#2563EB] focus:outline-none"
+                            className="min-h-[38px] w-20 rounded border border-[#E2E8F0] bg-white px-2 py-1 text-right text-base sm:text-xs font-semibold text-[#0F172A] focus:border-[#2563EB] focus:outline-none dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100"
                           />
                         </div>
                       )}
@@ -1067,15 +1231,15 @@ export default function CreatePage() {
               </div>
 
               {/* Total Marks Customizable Input */}
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 py-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 py-2.5 dark:border-slate-700 dark:bg-slate-800/70">
                 <div>
                   <label
                     htmlFor="custom-total-marks"
-                    className="block text-xs font-semibold text-[#0F172A]"
+                    className="block text-xs font-semibold text-[#0F172A] dark:text-slate-100"
                   >
                     Total Marks
                   </label>
-                  <span className="text-[10px] text-slate-500">
+                  <span className="text-[10px] text-slate-500 dark:text-slate-100">
                     Auto-sum: {estimatedTotalMarks} marks (or enter custom total)
                   </span>
                 </div>
@@ -1088,13 +1252,13 @@ export default function CreatePage() {
                     value={customTotalMarks}
                     placeholder={String(estimatedTotalMarks)}
                     onChange={(e) => setCustomTotalMarks(e.target.value)}
-                    className="min-h-[44px] w-24 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-right text-base sm:text-xs font-bold text-[#0F172A] focus:border-[#2563EB] focus:outline-none"
+                    className="min-h-[44px] w-24 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-right text-base sm:text-xs font-bold text-[#0F172A] focus:border-[#2563EB] focus:outline-none dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100"
                   />
                   {customTotalMarks.trim() && (
                     <button
                       type="button"
                       onClick={() => setCustomTotalMarks("")}
-                      className="text-[11px] font-medium text-[#2563EB] hover:underline"
+                      className="text-[11px] font-medium text-[#2563EB] dark:text-sky-300 hover:underline"
                     >
                       Auto
                     </button>
@@ -1105,7 +1269,7 @@ export default function CreatePage() {
 
             {/* Question Count */}
             <div>
-              <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-2">
+              <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-100 mb-2">
                 5. Question Count ({effectiveTotalMarks} Total Marks)
               </label>
               <div className="grid grid-cols-5 gap-2">
@@ -1116,8 +1280,8 @@ export default function CreatePage() {
                     onClick={() => setCount(n)}
                     className={`min-h-[44px] rounded-lg border py-2 text-xs font-bold transition ${
                       count === n
-                        ? "border-[#0F172A] bg-[#0F172A] text-[#F59E0B]"
-                        : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                        ? "border-[#0F172A] bg-[#0F172A] text-[#F59E0B] dark:border-[#2563EB] dark:bg-[#2563EB] dark:text-white"
+                        : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:hover:bg-slate-700"
                     }`}
                   >
                     {n}
@@ -1127,18 +1291,18 @@ export default function CreatePage() {
             </div>
 
             {error && (
-              <div className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700">
+              <div className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700 dark:border-red-500/30 dark:bg-red-950/60 dark:text-red-200">
                 <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
                 <span>{error}</span>
               </div>
             )}
 
             {/* Sticky bottom bar on mobile, static inline button on tablet/desktop */}
-            <div className="sticky bottom-[58px] z-20 -mx-5 border-t border-[#E2E8F0] bg-white/95 px-5 py-3 backdrop-blur md:static md:mx-0 md:border-t-0 md:bg-transparent md:p-0 md:backdrop-blur-none">
+            <div className="sticky bottom-[58px] z-20 -mx-5 border-t border-[#E2E8F0] bg-white/95 px-5 py-3 backdrop-blur dark:border-slate-800 dark:bg-slate-900/95 md:static md:mx-0 md:border-t-0 md:bg-transparent md:p-0 md:backdrop-blur-none">
               <button
                 type="submit"
                 disabled={loading || trialStatus.isLocked || !subCheck.active}
-                className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-md bg-[#0F172A] px-4 py-3 text-sm sm:text-xs font-semibold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
+                className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-md bg-[#0F172A] px-4 py-3 text-sm sm:text-xs font-semibold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60 dark:bg-[#2563EB] dark:hover:bg-blue-600"
               >
                 {loading ? (
                   <>
@@ -1161,40 +1325,40 @@ export default function CreatePage() {
           {/* Output Preview Panel */}
           <div className="lg:col-span-7">
             {!generatedPaper ? (
-              <div className="flex h-full min-h-[460px] flex-col items-center justify-center rounded-lg border border-dashed border-[#E2E8F0] bg-white p-8 text-center">
-                <div className="mb-3 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-3 text-slate-600">
+              <div className="flex h-full min-h-[460px] flex-col items-center justify-center rounded-lg border border-dashed border-[#E2E8F0] bg-white p-8 text-center dark:border-slate-700 dark:bg-slate-900">
+                <div className="mb-3 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-3 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100">
                   <FilePlus2 className="h-6 w-6" />
                 </div>
-                <h2 className="text-base font-semibold text-[#0F172A]">
+                <h2 className="text-base font-semibold text-[#0F172A] dark:text-slate-100">
                   Ready to Build Your Exam Paper
                 </h2>
-                <p className="mt-1.5 max-w-md text-xs text-slate-500 leading-relaxed">
+                <p className="mt-1.5 max-w-md text-xs text-slate-500 dark:text-slate-100 leading-relaxed">
                   Upload a textbook page or paste syllabus topics on the left to
                   generate structured questions ready for A4 print, OMR sheets,
                   and online mock tests.
                 </p>
                 <div className="mt-6 grid grid-cols-1 gap-3 text-left sm:grid-cols-3">
-                  <div className="rounded-md border border-[#E2E8F0] bg-[#F8FAFC] p-3">
-                    <p className="text-xs font-semibold text-[#0F172A]">
+                  <div className="rounded-md border border-[#E2E8F0] bg-[#F8FAFC] p-3 dark:border-slate-700 dark:bg-slate-800/70">
+                    <p className="text-xs font-semibold text-[#0F172A] dark:text-slate-100">
                       Document Extraction
                     </p>
-                    <p className="mt-1 text-[11px] text-slate-500">
+                    <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-100">
                       Reads printed &amp; handwritten study notes
                     </p>
                   </div>
-                  <div className="rounded-md border border-[#E2E8F0] bg-[#F8FAFC] p-3">
-                    <p className="text-xs font-semibold text-[#0F172A]">
+                  <div className="rounded-md border border-[#E2E8F0] bg-[#F8FAFC] p-3 dark:border-slate-700 dark:bg-slate-800/70">
+                    <p className="text-xs font-semibold text-[#0F172A] dark:text-slate-100">
                       Preset Rules
                     </p>
-                    <p className="mt-1 text-[11px] text-slate-500">
+                    <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-100">
                       Kerala PSC, Tuition, CBSE/ICSE, Entrance &amp; National
                     </p>
                   </div>
-                  <div className="rounded-md border border-[#E2E8F0] bg-[#F8FAFC] p-3">
-                    <p className="text-xs font-semibold text-[#0F172A]">
+                  <div className="rounded-md border border-[#E2E8F0] bg-[#F8FAFC] p-3 dark:border-slate-700 dark:bg-slate-800/70">
+                    <p className="text-xs font-semibold text-[#0F172A] dark:text-slate-100">
                       Print &amp; Online
                     </p>
-                    <p className="mt-1 text-[11px] text-slate-500">
+                    <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-100">
                       1-click A4 PDF, OMR sheet &amp; timed quiz
                     </p>
                   </div>
@@ -1203,18 +1367,18 @@ export default function CreatePage() {
             ) : (
               <div className="space-y-4">
                 {/* Success Header & Next Actions */}
-                <div className="rounded-lg border border-[#E2E8F0] bg-white p-4">
+                <div className="rounded-lg border border-[#E2E8F0] bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
                   <div className="flex flex-wrap items-center justify-between gap-4">
                     <div className="flex items-start gap-3">
-                      <div className="rounded-md bg-emerald-50 p-2 text-emerald-700 border border-emerald-200">
+                      <div className="rounded-md bg-emerald-50 p-2 text-emerald-700 border border-emerald-200 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300">
                         <CheckCircle2 className="h-4 w-4" />
                       </div>
                       <div>
-                        <h2 className="text-sm font-semibold text-[#0F172A]">
+                        <h2 className="text-sm font-semibold text-[#0F172A] dark:text-slate-100">
                           {generatedPaper.questions.length} Questions Generated
                           &amp; Saved
                         </h2>
-                        <p className="text-xs text-slate-500">
+                        <p className="text-xs text-slate-500 dark:text-slate-100">
                           {generatedPaper.courseName || generatedPaper.pattern} •{" "}
                           {generatedPaper.language} •{" "}
                           {generatedPaper.maxMarks ||
@@ -1230,14 +1394,14 @@ export default function CreatePage() {
                     <div className="flex flex-wrap gap-2">
                       <Link
                         href="/paper"
-                        className="inline-flex items-center gap-1.5 rounded-md bg-[#0F172A] px-3.5 py-2 text-xs font-medium text-white hover:bg-slate-800"
+                        className="inline-flex items-center gap-1.5 rounded-md bg-[#0F172A] px-3.5 py-2 text-xs font-medium text-white hover:bg-slate-800 dark:bg-[#2563EB] dark:hover:bg-blue-600"
                       >
                         <FileText className="h-3.5 w-3.5" />
                         Edit &amp; Print A4 PDF
                       </Link>
                       <Link
                         href={`/quiz/${generatedPaper.id}`}
-                        className="inline-flex items-center gap-1.5 rounded-md border border-[#E2E8F0] bg-white px-3.5 py-2 text-xs font-medium text-[#2563EB] hover:bg-blue-50/50"
+                        className="inline-flex items-center gap-1.5 rounded-md border border-[#E2E8F0] bg-white px-3.5 py-2 text-xs font-medium text-[#2563EB] hover:bg-blue-50/50 dark:border-slate-700 dark:bg-slate-800 dark:text-sky-300 dark:hover:bg-slate-700"
                       >
                         <GraduationCap className="h-3.5 w-3.5" />
                         Open /quiz/{generatedPaper.id}
@@ -1246,22 +1410,22 @@ export default function CreatePage() {
                     </div>
                   </div>
 
-                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-xs">
-                    <span className="font-mono text-[11px] text-slate-600 break-all">
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800">
+                    <span className="font-mono text-[11px] text-slate-600 dark:text-slate-100 break-all">
                       Share URL: {buildShareableQuizUrl(generatedPaper)}
                     </span>
                     <a
                       href={buildWhatsAppShareUrl(generatedPaper, getBranding())}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="shrink-0 font-semibold text-emerald-700 hover:underline"
+                      className="shrink-0 font-semibold text-emerald-700 dark:text-emerald-400 hover:underline"
                     >
                       Share on WhatsApp →
                     </a>
                   </div>
 
                   {fallbackNotice && (
-                    <div className="mt-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                    <div className="mt-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-500/30 dark:bg-amber-950/60 dark:text-amber-200">
                       <strong>Demo Fallback Active:</strong> {fallbackNotice}
                     </div>
                   )}
@@ -1272,23 +1436,23 @@ export default function CreatePage() {
                   {generatedPaper.questions.map((q, idx) => (
                     <div
                       key={q.id}
-                      className="rounded-lg border border-[#E2E8F0] bg-white p-4"
+                      className="rounded-lg border border-[#E2E8F0] bg-white p-4 dark:border-slate-800 dark:bg-slate-900"
                     >
                       <div className="flex items-center justify-between gap-2 mb-2">
-                        <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-[#0F172A]">
+                        <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-[#0F172A] dark:bg-slate-800 dark:text-slate-100">
                           Q{idx + 1}
                         </span>
                         <div className="flex items-center gap-2">
-                          <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-semibold uppercase text-[#2563EB]">
+                          <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-semibold uppercase text-[#2563EB] dark:bg-blue-500/15 dark:text-blue-300">
                             {formatQuestionTypeLabel(q.questionType)}
                           </span>
-                          <span className="text-[11px] font-semibold text-slate-500">
+                          <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-100">
                             {q.marks || 1} Mark{(q.marks || 1) > 1 ? "s" : ""}
                           </span>
                         </div>
                       </div>
 
-                      <p className="font-malayalam whitespace-pre-line text-sm font-medium text-[#0F172A]">
+                      <p className="font-malayalam whitespace-pre-line text-sm font-medium text-[#0F172A] dark:text-slate-100">
                         {q.question}
                       </p>
 
@@ -1301,8 +1465,8 @@ export default function CreatePage() {
                                 key={key}
                                 className={`font-malayalam rounded-lg border px-3 py-1.5 text-xs ${
                                   isCorrect
-                                    ? "border-emerald-300 bg-emerald-50 font-semibold text-emerald-900"
-                                    : "border-slate-200 bg-slate-50/70 text-slate-700"
+                                    ? "border-emerald-300 bg-emerald-50 font-semibold text-emerald-900 dark:border-emerald-500/40 dark:bg-emerald-500/15 dark:text-emerald-200"
+                                    : "border-slate-200 bg-slate-50/70 text-slate-700 dark:border-slate-700 dark:bg-slate-800/70 dark:text-white"
                                 }`}
                               >
                                 <span className="font-bold mr-1.5">
@@ -1314,16 +1478,18 @@ export default function CreatePage() {
                           })}
                         </div>
                       ) : (
-                        <div className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50/60 p-3 text-xs text-emerald-950 font-malayalam">
-                          <strong className="block text-[11px] uppercase tracking-wider text-emerald-800 mb-1">
+                        <div className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50/60 p-3 text-xs text-emerald-950 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-200 font-malayalam">
+                          <strong className="block text-[11px] uppercase tracking-wider text-emerald-800 dark:text-emerald-300 mb-1">
                             Model Answer Key
                           </strong>
                           {q.correctAnswer}
                         </div>
                       )}
 
-                      <p className="font-malayalam mt-2.5 text-xs text-slate-600 bg-slate-50 rounded-lg px-3 py-2 border border-slate-100">
-                        <strong className="text-[#0F172A]">Explanation:</strong>{" "}
+                      <p className="font-malayalam mt-2.5 text-xs text-slate-600 bg-slate-50 rounded-lg px-3 py-2 border border-slate-100 dark:border-slate-800 dark:bg-slate-800/70 dark:text-slate-100">
+                        <strong className="text-[#0F172A] dark:text-slate-100">
+                          Explanation:
+                        </strong>{" "}
                         {q.explanation}
                       </p>
                     </div>
@@ -1338,18 +1504,18 @@ export default function CreatePage() {
       {/* Desktop Live Camera Capture Modal */}
       {cameraModalOpen && (
         <div className="no-print fixed inset-0 z-50 flex items-center justify-center bg-[#0F172A]/60 p-4">
-          <div className="w-full max-w-lg overflow-hidden rounded-lg border border-[#E2E8F0] bg-white">
-            <div className="flex items-center justify-between border-b border-[#E2E8F0] px-4 py-3">
+          <div className="w-full max-w-lg overflow-hidden rounded-lg border border-[#E2E8F0] bg-white dark:border-slate-700 dark:bg-slate-900">
+            <div className="flex items-center justify-between border-b border-[#E2E8F0] px-4 py-3 dark:border-slate-800">
               <div className="flex items-center gap-2">
-                <Camera className="h-4 w-4 text-[#0F172A]" />
-                <h3 className="text-sm font-semibold text-[#0F172A]">
+                <Camera className="h-4 w-4 text-[#0F172A] dark:text-white" />
+                <h3 className="text-sm font-semibold text-[#0F172A] dark:text-slate-100">
                   Scan Textbook / Notes Page
                 </h3>
               </div>
               <button
                 type="button"
                 onClick={closeCameraModal}
-                className="rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                className="rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:text-slate-100 dark:hover:bg-slate-800 dark:hover:text-white"
                 aria-label="Close camera"
               >
                 <X className="h-4 w-4" />
@@ -1393,7 +1559,7 @@ export default function CreatePage() {
                 <button
                   type="button"
                   onClick={closeCameraModal}
-                  className="rounded-md border border-[#E2E8F0] bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                  className="rounded-md border border-[#E2E8F0] bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:hover:bg-slate-700"
                 >
                   Cancel
                 </button>
@@ -1402,7 +1568,7 @@ export default function CreatePage() {
                     type="button"
                     disabled={!cameraReady}
                     onClick={captureCameraPage}
-                    className="inline-flex items-center gap-1.5 rounded-md bg-[#0F172A] px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+                    className="inline-flex items-center gap-1.5 rounded-md bg-[#0F172A] px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 dark:bg-[#2563EB] dark:hover:bg-blue-600"
                   >
                     <Camera className="h-3.5 w-3.5" />
                     Capture Page
