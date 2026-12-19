@@ -15,9 +15,8 @@ import {
 export const maxDuration = 60;
 
 const GEMINI_MODEL_CHAIN = [
-  "gemini-2.5-flash",
-  "gemini-2.5-flash-lite",
-  "gemini-2.5-pro",
+  "gemini-3.8-flash",
+  "gemini-3.5-flash-lite",
 ] as const;
 
 const TRANSIENT_RETRY_DELAY_MS = 1500;
