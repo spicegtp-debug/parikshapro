@@ -18,6 +18,7 @@ import {
   Mic,
   MicOff,
   Plus,
+  RefreshCw,
   Trash2,
   X,
 } from "lucide-react";
@@ -336,8 +337,8 @@ export default function CreatePage() {
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [canRegenerate, setCanRegenerate] = useState(false);
   const [generatedPaper, setGeneratedPaper] = useState<Paper | null>(null);
-  const [fallbackNotice, setFallbackNotice] = useState("");
   const [activeInstitute, setActiveInstitute] =
     useState<Institute>(DEFAULT_INSTITUTE);
   const [nowDate, setNowDate] = useState<Date | null>(null);
@@ -627,10 +628,9 @@ export default function CreatePage() {
     }
   };
 
-  const handleGenerate = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const runGeneration = async () => {
     setError("");
-    setFallbackNotice("");
+    setCanRegenerate(false);
 
     if (inputMode === "image" && sourceFiles.length === 0 && !rawText.trim()) {
       setError(
@@ -685,7 +685,6 @@ export default function CreatePage() {
       let data: {
         questions?: QuestionItem[];
         usedFallback?: boolean;
-        fallbackReason?: string;
         message?: string;
         error?: string;
       } = {};
@@ -695,31 +694,46 @@ export default function CreatePage() {
           data = JSON.parse(rawResponseText) as typeof data;
         } catch {
           if (res.status === 413) {
-            throw new Error(
-              "Upload size exceeded server limit (413). Please try fewer pages or smaller PDF files."
+            setError(
+              "Upload size exceeded server limit. Please try fewer pages or smaller PDF files."
             );
+            return;
           }
-          throw new Error(
-            `Server returned an unexpected response (${res.status}): ${rawResponseText.slice(0, 180)}`
-          );
+          setCanRegenerate(true);
+          setError("Server busy — tap to regenerate");
+          return;
         }
       }
 
       if (!res.ok) {
         if (res.status === 413) {
-          throw new Error(
-            "Upload size exceeded server limit (413). Please try fewer pages or smaller PDF files."
+          setError(
+            "Upload size exceeded server limit. Please try fewer pages or smaller PDF files."
           );
+          return;
         }
-        throw new Error(
-          data.message ||
-            data.error ||
-            rawResponseText.slice(0, 180) ||
-            `Failed to generate questions (${res.status}).`
-        );
+        if (res.status === 403 && data.error === "TRIAL_EXPIRED") {
+          setError(
+            data.message ||
+              "Your 3-day free trial or paper limit has ended. Please upgrade to continue."
+          );
+          return;
+        }
+        if (res.status === 400 && data.error) {
+          setError(data.error);
+          return;
+        }
+        setCanRegenerate(true);
+        setError("Server busy — tap to regenerate");
+        return;
       }
 
       const questions = (data.questions || []) as QuestionItem[];
+      if (questions.length === 0) {
+        setCanRegenerate(true);
+        setError("Server busy — tap to regenerate");
+        return;
+      }
       const computedMaxMarks = Number(
         questions.reduce((sum, q) => sum + (q.marks || 1), 0).toFixed(2)
       );
@@ -765,18 +779,17 @@ export default function CreatePage() {
       markTrialPaperGenerated(activeInstitute);
       void syncPaperToFirestore(newPaper, getBranding());
       setGeneratedPaper(newPaper);
-      if (data.usedFallback && data.fallbackReason) {
-        setFallbackNotice(data.fallbackReason);
-      }
-    } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : "Unexpected error generating questions."
-      );
+    } catch {
+      setCanRegenerate(true);
+      setError("Server busy — tap to regenerate");
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleGenerate = (e: React.FormEvent) => {
+    e.preventDefault();
+    void runGeneration();
   };
 
   return (
@@ -1418,9 +1431,22 @@ export default function CreatePage() {
             </div>
 
             {error && (
-              <div className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700 dark:border-red-500/30 dark:bg-red-950/60 dark:text-red-200">
-                <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
-                <span>{error}</span>
+              <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-500/40 dark:bg-amber-950/60 dark:text-amber-100">
+                <div className="flex items-start gap-2">
+                  <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-300" />
+                  <span className="font-medium">{error}</span>
+                </div>
+                {canRegenerate && (
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() => void runGeneration()}
+                    className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-md bg-[#0F172A] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-slate-800 disabled:opacity-60 dark:bg-[#2563EB] dark:hover:bg-blue-600"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    Regenerate
+                  </button>
+                )}
               </div>
             )}
 
@@ -1560,12 +1586,6 @@ export default function CreatePage() {
                       Share on WhatsApp →
                     </a>
                   </div>
-
-                  {fallbackNotice && (
-                    <div className="mt-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-500/30 dark:bg-amber-950/60 dark:text-amber-200">
-                      <strong>Demo Fallback Active:</strong> {fallbackNotice}
-                    </div>
-                  )}
                 </div>
 
                 {/* Questions Preview List */}

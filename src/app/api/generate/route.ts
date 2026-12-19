@@ -17,7 +17,7 @@ export const maxDuration = 60;
 const GEMINI_MODEL_CHAIN = [
   "gemini-2.5-flash",
   "gemini-2.5-flash-lite",
-  "gemini-2.0-flash",
+  "gemini-2.5-pro",
 ] as const;
 
 const TRANSIENT_RETRY_DELAY_MS = 1500;
@@ -454,6 +454,10 @@ ${
         return { questions, modelUsed: modelName };
       } catch (err) {
         lastError = err;
+        console.error(
+          `[/api/generate] Model ${modelName} attempt ${attempt + 1} failed:`,
+          err
+        );
         if (attempt === 0 && isTransientOverloadError(err)) {
           await sleep(TRANSIENT_RETRY_DELAY_MS);
           continue;
@@ -732,31 +736,13 @@ export async function POST(request: NextRequest) {
       model: usedModel,
     });
   } catch (err) {
-    const message =
-      err instanceof Error ? err.message : "Gemini generation error";
-    const fallbackQuestions = buildFallbackQuestions({
-      language,
-      pattern,
-      courseId: preset.id,
-      count,
-      topicText: text || payload.fileName,
-      formats: allowedFormats,
-      marksPerType,
-      totalMarks,
-    });
-
-    return NextResponse.json({
-      questions: fallbackQuestions,
-      preset: {
-        id: preset.id,
-        name: preset.name,
-        categoryLabel: preset.categoryLabel,
-        positiveMark: preset.positiveMark,
-        negativeMark: preset.negativeMark,
+    console.error("[/api/generate] All Gemini models failed:", err);
+    return NextResponse.json(
+      {
+        error: "SERVER_BUSY",
+        message: "Server busy — tap to regenerate",
       },
-      usedFallback: true,
-      fallbackReason: `Live Gemini call fell back to Demo Mode (${message}).`,
-      model: "demo-fallback",
-    });
+      { status: 503 }
+    );
   }
 }
