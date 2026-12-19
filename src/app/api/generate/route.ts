@@ -12,6 +12,8 @@ import {
   QuestionType,
 } from "@/types/schema";
 
+export const maxDuration = 60;
+
 interface AttachedFileInput {
   data: string;
   mimeType: string;
@@ -222,15 +224,48 @@ function sanitizeQuestions(
 }
 
 function extractJsonArray(rawText: string): unknown[] {
-  const cleaned = rawText
-    .replace(/^```json\s*/i, "")
-    .replace(/^```\s*/i, "")
-    .replace(/\s*```$/i, "")
-    .trim();
+  let cleaned = rawText.trim();
+  const fencedMatch = cleaned.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  if (fencedMatch && fencedMatch[1]) {
+    cleaned = fencedMatch[1].trim();
+  } else {
+    cleaned = cleaned
+      .replace(/^```json\s*/i, "")
+      .replace(/^```\s*/i, "")
+      .replace(/\s*```$/i, "")
+      .trim();
+  }
 
-  const parsed = JSON.parse(cleaned);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(cleaned);
+  } catch {
+    const firstBracket = cleaned.indexOf("[");
+    const lastBracket = cleaned.lastIndexOf("]");
+    const firstBrace = cleaned.indexOf("{");
+    const lastBrace = cleaned.lastIndexOf("}");
+
+    if (
+      firstBracket !== -1 &&
+      lastBracket > firstBracket &&
+      (firstBrace === -1 || firstBracket < firstBrace)
+    ) {
+      parsed = JSON.parse(cleaned.slice(firstBracket, lastBracket + 1));
+    } else if (firstBrace !== -1 && lastBrace > firstBrace) {
+      parsed = JSON.parse(cleaned.slice(firstBrace, lastBrace + 1));
+    } else {
+      throw new Error("Model output did not contain valid JSON.");
+    }
+  }
+
   if (Array.isArray(parsed)) return parsed;
-  if (parsed && Array.isArray(parsed.questions)) return parsed.questions;
+  if (
+    parsed &&
+    typeof parsed === "object" &&
+    Array.isArray((parsed as { questions?: unknown[] }).questions)
+  ) {
+    return (parsed as { questions: unknown[] }).questions;
+  }
   throw new Error("Model output did not contain a questions array.");
 }
 
@@ -279,7 +314,7 @@ async function generateBatch({
       : language === "Tamil"
       ? "Write all questions, options, correct answers, and explanations in crisp, grammatically accurate Tamil Unicode (சமச்சீர் கல்வி / தேர்வுத் தமிழ்)."
       : language === "Bilingual"
-      ? `Write questions and options in Bilingual format (${bilingualPair}) and provide clear explanations.`
+      ? `Write questions and options in Bilingual format (${bilingualPair}) and provide clear explanations. Return strictly valid JSON with properly escaped quotes.`
       : "Write all questions, options, and explanations in clear academic English.";
 
   const batchNote =
@@ -592,7 +627,7 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    const maxBatchSize = 25;
+    const maxBatchSize = language === "Bilingual" ? 10 : 25;
     const batchSizes: number[] = [];
     let remaining = count;
     while (remaining > 0) {

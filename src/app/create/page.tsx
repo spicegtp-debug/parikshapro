@@ -88,6 +88,83 @@ function getSpeechLocaleForLanguage(lang: ExamLanguage): string {
   return "ml-IN"; // Malayalam & Bilingual
 }
 
+const MAX_IMAGE_DIMENSION = 1200;
+const JPEG_COMPRESSION_QUALITY = 0.75;
+
+function compressImageFile(file: File): Promise<File> {
+  if (!file.type.startsWith("image/")) {
+    return Promise.resolve(file);
+  }
+
+  return new Promise((resolve) => {
+    const objectUrl = URL.createObjectURL(file);
+    const img = new Image();
+
+    img.onload = () => {
+      try {
+        const srcWidth = img.naturalWidth || img.width;
+        const srcHeight = img.naturalHeight || img.height;
+        if (!srcWidth || !srcHeight) {
+          URL.revokeObjectURL(objectUrl);
+          resolve(file);
+          return;
+        }
+
+        const scale = Math.min(
+          1,
+          MAX_IMAGE_DIMENSION / Math.max(srcWidth, srcHeight)
+        );
+        const targetWidth = Math.max(1, Math.round(srcWidth * scale));
+        const targetHeight = Math.max(1, Math.round(srcHeight * scale));
+
+        const canvas = document.createElement("canvas");
+        canvas.width = targetWidth;
+        canvas.height = targetHeight;
+
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          URL.revokeObjectURL(objectUrl);
+          resolve(file);
+          return;
+        }
+
+        // White backdrop avoids black transparency when exporting PNG/WebP as JPEG.
+        ctx.fillStyle = "#FFFFFF";
+        ctx.fillRect(0, 0, targetWidth, targetHeight);
+        ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
+
+        canvas.toBlob(
+          (blob) => {
+            URL.revokeObjectURL(objectUrl);
+            if (!blob) {
+              resolve(file);
+              return;
+            }
+            const baseName = file.name.replace(/\.[^/.]+$/, "") || "page";
+            const compressed = new File([blob], `${baseName}.jpg`, {
+              type: "image/jpeg",
+              lastModified: Date.now(),
+            });
+            resolve(compressed);
+          },
+          "image/jpeg",
+          JPEG_COMPRESSION_QUALITY
+        );
+      } catch {
+        URL.revokeObjectURL(objectUrl);
+        resolve(file);
+      }
+    };
+
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      resolve(file);
+    };
+
+    img.src = objectUrl;
+  });
+}
+
 function fileToBase64(file: File): Promise<{
   data: string;
   mimeType: string;
@@ -202,6 +279,7 @@ export default function CreatePage() {
   const [rawText, setRawText] = useState("");
   const [sourceFiles, setSourceFiles] = useState<File[]>([]);
   const [filePreviews, setFilePreviews] = useState<Array<string | null>>([]);
+  const [compressingFiles, setCompressingFiles] = useState(false);
 
   const [language, setLanguage] = useState<ExamLanguage>("Malayalam");
   const [categoryId, setCategoryId] = useState<ExamCategoryId>("kerala-psc");
@@ -348,13 +426,14 @@ export default function CreatePage() {
   );
   const trialStatus = getTrialStatus(activeInstitute, nowDate);
 
-  const handleFilesPick = (incoming: FileList | File[] | null | undefined) => {
+  const handleFilesPick = async (
+    incoming: FileList | File[] | null | undefined
+  ) => {
     setError("");
     if (!incoming || incoming.length === 0) return;
 
     const list = Array.from(incoming);
-    const validFiles: File[] = [];
-    const newPreviews: Array<string | null> = [];
+    const rawAcceptedFiles: File[] = [];
     const rejectedMessages: string[] = [];
 
     for (const file of list) {
@@ -366,27 +445,44 @@ export default function CreatePage() {
         );
         continue;
       }
-      if (file.size > 15 * 1024 * 1024) {
-        rejectedMessages.push(`"${file.name}" exceeds the 15 MB limit.`);
+      if (file.type === "application/pdf" && file.size > 4 * 1024 * 1024) {
+        rejectedMessages.push(
+          `"${file.name}" PDF exceeds 4 MB. Please upload single pages or convert pages to images.`
+        );
         continue;
       }
-      validFiles.push(file);
-      if (file.type.startsWith("image/")) {
-        const url = URL.createObjectURL(file);
-        previewUrlsRef.current.push(url);
-        newPreviews.push(url);
-      } else {
-        newPreviews.push(null);
+      if (file.size > 25 * 1024 * 1024) {
+        rejectedMessages.push(`"${file.name}" exceeds the 25 MB limit.`);
+        continue;
       }
+      rawAcceptedFiles.push(file);
     }
 
     if (rejectedMessages.length > 0) {
       setError(rejectedMessages[0]);
     }
 
-    if (validFiles.length > 0) {
-      setSourceFiles((prev) => [...prev, ...validFiles]);
+    if (rawAcceptedFiles.length === 0) return;
+
+    setCompressingFiles(true);
+    try {
+      const processedFiles = await Promise.all(
+        rawAcceptedFiles.map((file) => compressImageFile(file))
+      );
+
+      const newPreviews: Array<string | null> = processedFiles.map((file) => {
+        if (file.type.startsWith("image/")) {
+          const url = URL.createObjectURL(file);
+          previewUrlsRef.current.push(url);
+          return url;
+        }
+        return null;
+      });
+
+      setSourceFiles((prev) => [...prev, ...processedFiles]);
       setFilePreviews((prev) => [...prev, ...newPreviews]);
+    } finally {
+      setCompressingFiles(false);
     }
   };
 
@@ -467,11 +563,11 @@ export default function CreatePage() {
         const file = new File([blob], `scanned-page-${Date.now()}.jpg`, {
           type: "image/jpeg",
         });
-        handleFilesPick([file]);
+        void handleFilesPick([file]);
         closeCameraModal();
       },
       "image/jpeg",
-      0.92
+      0.75
     );
   };
 
@@ -585,14 +681,45 @@ export default function CreatePage() {
         body: JSON.stringify(requestBody),
       });
 
-      const data = await res.json();
+      const rawResponseText = await res.text();
+      let data: {
+        questions?: QuestionItem[];
+        usedFallback?: boolean;
+        fallbackReason?: string;
+        message?: string;
+        error?: string;
+      } = {};
+
+      if (rawResponseText) {
+        try {
+          data = JSON.parse(rawResponseText) as typeof data;
+        } catch {
+          if (res.status === 413) {
+            throw new Error(
+              "Upload size exceeded server limit (413). Please try fewer pages or smaller PDF files."
+            );
+          }
+          throw new Error(
+            `Server returned an unexpected response (${res.status}): ${rawResponseText.slice(0, 180)}`
+          );
+        }
+      }
+
       if (!res.ok) {
+        if (res.status === 413) {
+          throw new Error(
+            "Upload size exceeded server limit (413). Please try fewer pages or smaller PDF files."
+          );
+        }
         throw new Error(
-          data.message || data.error || "Failed to generate questions."
+          data.message ||
+            data.error ||
+            rawResponseText.slice(0, 180) ||
+            `Failed to generate questions (${res.status}).`
         );
       }
 
-      const questions = data.questions as QuestionItem[];
+      const questions = (data.questions || []) as QuestionItem[];
       const computedMaxMarks = Number(
         questions.reduce((sum, q) => sum + (q.marks || 1), 0).toFixed(2)
       );
@@ -771,7 +898,7 @@ export default function CreatePage() {
                   accept="image/*"
                   capture="environment"
                   onChange={(e) => {
-                    handleFilesPick(e.target.files);
+                    void handleFilesPick(e.target.files);
                     e.target.value = "";
                   }}
                   className="hidden"
@@ -784,7 +911,7 @@ export default function CreatePage() {
                   accept="image/*,application/pdf"
                   multiple
                   onChange={(e) => {
-                    handleFilesPick(e.target.files);
+                    void handleFilesPick(e.target.files);
                     e.target.value = "";
                   }}
                   className="hidden"
@@ -795,7 +922,7 @@ export default function CreatePage() {
                   onDragOver={(e) => e.preventDefault()}
                   onDrop={(e) => {
                     e.preventDefault();
-                    handleFilesPick(e.dataTransfer.files);
+                    void handleFilesPick(e.dataTransfer.files);
                   }}
                   className="rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 p-4 transition hover:border-violet-400 dark:border-slate-700 dark:bg-slate-800/60"
                 >
@@ -819,7 +946,7 @@ export default function CreatePage() {
                         accept="image/*,application/pdf"
                         multiple
                         onChange={(e) => {
-                          handleFilesPick(e.target.files);
+                          void handleFilesPick(e.target.files);
                           e.target.value = "";
                         }}
                         className="hidden"
@@ -1301,10 +1428,20 @@ export default function CreatePage() {
             <div className="sticky bottom-[58px] z-20 -mx-5 border-t border-[#E2E8F0] bg-white/95 px-5 py-3 backdrop-blur dark:border-slate-800 dark:bg-slate-900/95 md:static md:mx-0 md:border-t-0 md:bg-transparent md:p-0 md:backdrop-blur-none">
               <button
                 type="submit"
-                disabled={loading || trialStatus.isLocked || !subCheck.active}
+                disabled={
+                  loading ||
+                  compressingFiles ||
+                  trialStatus.isLocked ||
+                  !subCheck.active
+                }
                 className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-md bg-[#0F172A] px-4 py-3 text-sm sm:text-xs font-semibold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60 dark:bg-[#2563EB] dark:hover:bg-blue-600"
               >
-                {loading ? (
+                {compressingFiles ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <span>Optimizing Images...</span>
+                  </>
+                ) : loading ? (
                   <>
                     <Loader2 className="h-4 w-4 animate-spin" />
                     <span>Generating {count} Questions...</span>
