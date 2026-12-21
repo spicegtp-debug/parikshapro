@@ -1,3 +1,4 @@
+import type { CornerPoints, ScanicImageSource } from "scanic";
 import { ExamLanguage } from "@/types/schema";
 
 const MAX_SCAN_WIDTH = 1400;
@@ -13,9 +14,9 @@ export function isImageFile(file: File): boolean {
 }
 
 /**
- * Applies a gentle CamScanner-style document enhancement pass on a canvas:
- * resizes to max 1400px width, converts to grayscale, and applies mild contrast (1.25x)
- * without harsh binary thresholding so Malayalam curves and diacritics remain intact.
+ * Applies a gentle grayscale + mild contrast (1.22x) pass on a canvas up to 1400px width.
+ * Intentionally avoids harsh binary/black-and-white thresholding so Malayalam curves,
+ * ligatures, and chillu letters stay crisp for Tesseract and vision OCR.
  */
 export function applyCamScannerFilterToCanvas(
   source: CanvasImageSource,
@@ -52,8 +53,8 @@ export function applyCamScannerFilterToCanvas(
       const imageData = ctx.getImageData(0, 0, targetWidth, targetHeight);
       const data = imageData.data;
 
-      // Gentle grayscale + mild 1.25x contrast preserving Malayalam curves/diacritics.
-      const contrastFactor = 1.25;
+      // Gentle grayscale + mild 1.22x contrast preserving Malayalam diacritics.
+      const contrastFactor = 1.22;
       for (let i = 0; i < data.length; i += 4) {
         const luma =
           0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
@@ -93,56 +94,226 @@ export function applyCamScannerFilterToCanvas(
   });
 }
 
-export function enhanceDocumentImageFile(file: File): Promise<File> {
-  if (!isImageFile(file)) {
-    return Promise.resolve(file);
-  }
-
-  return new Promise((resolve) => {
+export function loadImageFileToElement(file: File): Promise<{
+  img: HTMLImageElement;
+  cleanup: () => void;
+}> {
+  return new Promise((resolve, reject) => {
     const objectUrl = URL.createObjectURL(file);
     const img = new Image();
-
-    img.onload = async () => {
-      try {
-        const scanned = await applyCamScannerFilterToCanvas(
-          img,
-          img.naturalWidth || img.width,
-          img.naturalHeight || img.height,
-          file.name
-        );
-        resolve(scanned ?? file);
-      } finally {
-        URL.revokeObjectURL(objectUrl);
-      }
-    };
-
+    img.onload = () =>
+      resolve({
+        img,
+        cleanup: () => URL.revokeObjectURL(objectUrl),
+      });
     img.onerror = () => {
       URL.revokeObjectURL(objectUrl);
-      resolve(file);
+      reject(new Error(`Could not decode image "${file.name}".`));
     };
-
     img.src = objectUrl;
   });
 }
 
-export function captureVideoToEnhancedScan(
-  video: HTMLVideoElement,
-  fileName?: string
-): Promise<File | null> {
-  if (!video.videoWidth || !video.videoHeight) {
-    return Promise.resolve(null);
+function getCanvasFromScanicOutput(
+  output: HTMLCanvasElement | ImageData | string | null
+): HTMLCanvasElement | null {
+  if (!output) return null;
+  if (typeof HTMLCanvasElement !== "undefined" && output instanceof HTMLCanvasElement) {
+    return output;
   }
-  return applyCamScannerFilterToCanvas(
-    video,
-    video.videoWidth,
-    video.videoHeight,
-    fileName || `scanned-page-${Date.now()}.jpg`
-  );
+  return null;
+}
+
+export interface ScanicProcessResult {
+  scannedFile: File;
+  detectedCorners: CornerPoints | null;
 }
 
 /**
- * Produces a lightweight (~100-140KB) pure-base64 JPEG for Gemini Vision fallback
- * when Malayalam text or complex layouts need direct visual reading.
+ * Runs offline `scanic` document edge detection + perspective extraction,
+ * falls back to the original image if detection fails, and applies the gentle
+ * grayscale + 1.22x contrast filter ready for Malayalam/English OCR.
+ */
+export async function scanAndEnhanceDocumentFile(
+  file: File
+): Promise<ScanicProcessResult> {
+  if (!isImageFile(file)) {
+    return { scannedFile: file, detectedCorners: null };
+  }
+
+  let cleanup: (() => void) | null = null;
+  try {
+    const loaded = await loadImageFileToElement(file);
+    cleanup = loaded.cleanup;
+    const img = loaded.img;
+    const srcW = img.naturalWidth || img.width;
+    const srcH = img.naturalHeight || img.height;
+
+    let detectedCorners: CornerPoints | null = null;
+    let sourceToFilter: CanvasImageSource = img;
+    let targetW = srcW;
+    let targetH = srcH;
+
+    try {
+      const { scanDocument } = await import("scanic");
+      const result = await scanDocument(img as ScanicImageSource, {
+        mode: "extract",
+        output: "canvas",
+      });
+      if (result.corners) {
+        detectedCorners = result.corners;
+      }
+      const extractedCanvas = getCanvasFromScanicOutput(result.output);
+      if (
+        result.success &&
+        extractedCanvas &&
+        extractedCanvas.width >= 120 &&
+        extractedCanvas.height >= 120
+      ) {
+        sourceToFilter = extractedCanvas;
+        targetW = extractedCanvas.width;
+        targetH = extractedCanvas.height;
+      }
+    } catch {
+      // Fallback gracefully to the un-cropped original image.
+    }
+
+    const filtered = await applyCamScannerFilterToCanvas(
+      sourceToFilter,
+      targetW,
+      targetH,
+      file.name
+    );
+
+    return {
+      scannedFile: filtered ?? file,
+      detectedCorners,
+    };
+  } catch {
+    return { scannedFile: file, detectedCorners: null };
+  } finally {
+    cleanup?.();
+  }
+}
+
+/**
+ * Re-flattens an original image file using manually dragged `CornerPoints`
+ * from Scanic's corner editor and runs the gentle OCR pre-filter.
+ */
+export async function extractManualCornersAndEnhance(
+  originalFile: File,
+  corners: CornerPoints
+): Promise<File> {
+  const { img, cleanup } = await loadImageFileToElement(originalFile);
+  try {
+    const { extractDocument } = await import("scanic");
+    const result = await extractDocument(img as ScanicImageSource, corners, {
+      output: "canvas",
+    });
+    const extractedCanvas = getCanvasFromScanicOutput(result.output);
+    const sourceToFilter: CanvasImageSource =
+      result.success && extractedCanvas ? extractedCanvas : img;
+    const targetW =
+      result.success && extractedCanvas
+        ? extractedCanvas.width
+        : img.naturalWidth || img.width;
+    const targetH =
+      result.success && extractedCanvas
+        ? extractedCanvas.height
+        : img.naturalHeight || img.height;
+
+    const filtered = await applyCamScannerFilterToCanvas(
+      sourceToFilter,
+      targetW,
+      targetH,
+      originalFile.name
+    );
+    return filtered ?? originalFile;
+  } finally {
+    cleanup();
+  }
+}
+
+/**
+ * Captures a frame from the live webcam <video>, preserves the raw snapshot as a File
+ * (for manual corner adjustment), and runs Scanic edge extraction + gentle filter.
+ */
+export async function captureVideoToScanicDocument(
+  video: HTMLVideoElement,
+  fileName?: string
+): Promise<{
+  originalFile: File;
+  scannedFile: File;
+  detectedCorners: CornerPoints | null;
+} | null> {
+  if (!video.videoWidth || !video.videoHeight) {
+    return null;
+  }
+
+  const rawCanvas = document.createElement("canvas");
+  rawCanvas.width = video.videoWidth;
+  rawCanvas.height = video.videoHeight;
+  const ctx = rawCanvas.getContext("2d");
+  if (!ctx) return null;
+  ctx.drawImage(video, 0, 0, rawCanvas.width, rawCanvas.height);
+
+  const name = fileName || `scanned-page-${Date.now()}.jpg`;
+  const rawBlob = await new Promise<Blob | null>((resolve) =>
+    rawCanvas.toBlob(resolve, "image/jpeg", 0.92)
+  );
+  if (!rawBlob) return null;
+
+  const originalFile = new File([rawBlob], name, {
+    type: "image/jpeg",
+    lastModified: Date.now(),
+  });
+
+  let detectedCorners: CornerPoints | null = null;
+  let sourceToFilter: CanvasImageSource = rawCanvas;
+  let targetW = rawCanvas.width;
+  let targetH = rawCanvas.height;
+
+  try {
+    const { scanDocument } = await import("scanic");
+    const result = await scanDocument(rawCanvas as ScanicImageSource, {
+      mode: "extract",
+      output: "canvas",
+    });
+    if (result.corners) {
+      detectedCorners = result.corners;
+    }
+    const extractedCanvas = getCanvasFromScanicOutput(result.output);
+    if (
+      result.success &&
+      extractedCanvas &&
+      extractedCanvas.width >= 120 &&
+      extractedCanvas.height >= 120
+    ) {
+      sourceToFilter = extractedCanvas;
+      targetW = extractedCanvas.width;
+      targetH = extractedCanvas.height;
+    }
+  } catch {
+    // Fallback to raw webcam frame
+  }
+
+  const filtered = await applyCamScannerFilterToCanvas(
+    sourceToFilter,
+    targetW,
+    targetH,
+    name
+  );
+
+  return {
+    originalFile,
+    scannedFile: filtered ?? originalFile,
+    detectedCorners,
+  };
+}
+
+/**
+ * Produces a lightweight (~100-150KB) pure-base64 JPEG for Qwen/Gemini Vision OCR
+ * when using AI Smart Read or when Tesseract output is garbled.
  */
 export function compressForVisionFallback(file: File): Promise<{
   data: string;
@@ -200,7 +371,7 @@ export function compressForVisionFallback(file: File): Promise<{
 
 /**
  * Heuristic detector for garbled OCR output (e.g., broken Malayalam or dense symbols
- * like @, ©, €, ~, |, Latin-1 artifacts) so the client can attach a compact JPEG for Gemini.
+ * like @, ©, €, ~, |, Latin-1 artifacts) so the client can invoke AI Smart Read / Vision fallback.
  */
 export function isOcrTextGarbled(text: string): boolean {
   const trimmed = text.trim();
@@ -215,7 +386,6 @@ export function isOcrTextGarbled(text: string): boolean {
   if (garbledMatches.length >= 4) return true;
   if (garbledMatches.length / nonWhitespace.length > 0.04) return true;
 
-  // Check if meaningful script characters (ASCII letters/digits, Malayalam, Tamil) are < 55%.
   const readableMatches =
     nonWhitespace.match(/[a-zA-Z0-9\u0D00-\u0D7F\u0B80-\u0BFF]/g) || [];
   return readableMatches.length / nonWhitespace.length < 0.55;
@@ -227,6 +397,7 @@ export function getOcrLanguages(
 ): string {
   if (language === "English") return "eng";
   if (language === "Tamil") return "tam+eng";
+  if (language === "Malayalam") return "mal";
   if (language === "Bilingual" && categoryId === "tamil-nadu") {
     return "tam+eng";
   }

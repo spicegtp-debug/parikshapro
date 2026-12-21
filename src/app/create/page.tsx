@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import type { CornerPoints } from "scanic";
 import {
   AlertCircle,
   ArrowRight,
@@ -9,6 +10,8 @@ import {
   Camera,
   Check,
   CheckCircle2,
+  Crop,
+  Eye,
   FilePlus2,
   FileText,
   GraduationCap,
@@ -24,14 +27,16 @@ import {
   X,
 } from "lucide-react";
 import AppShell from "@/components/AppShell";
+import CornerEditorModal from "@/components/CornerEditorModal";
 import {
-  captureVideoToEnhancedScan,
+  captureVideoToScanicDocument,
   compressForVisionFallback,
-  enhanceDocumentImageFile,
+  extractManualCornersAndEnhance,
   extractTextFromScannedImages,
   getOcrLanguages,
   isImageFile,
   isOcrTextGarbled,
+  scanAndEnhanceDocumentFile,
 } from "@/lib/camscanner";
 import {
   EXAM_CATEGORIES,
@@ -190,8 +195,17 @@ export default function CreatePage() {
   const [paperTitle, setPaperTitle] = useState("");
   const [rawText, setRawText] = useState("");
   const [sourceFiles, setSourceFiles] = useState<File[]>([]);
+  const [originalSourceFiles, setOriginalSourceFiles] = useState<File[]>([]);
+  const [detectedCornersList, setDetectedCornersList] = useState<
+    Array<CornerPoints | null>
+  >([]);
   const [filePreviews, setFilePreviews] = useState<Array<string | null>>([]);
   const [compressingFiles, setCompressingFiles] = useState(false);
+  const [editingCornerIndex, setEditingCornerIndex] = useState<number | null>(
+    null
+  );
+  const [applyingCorners, setApplyingCorners] = useState(false);
+  const [smartReading, setSmartReading] = useState(false);
 
   const [language, setLanguage] = useState<ExamLanguage>("Malayalam");
   const [categoryId, setCategoryId] = useState<ExamCategoryId>("kerala-psc");
@@ -374,8 +388,8 @@ export default function CreatePage() {
       if (!extracted.trim() || isOcrTextGarbled(extracted)) {
         setOcrHint(
           extracted.trim()
-            ? "Detected complex Malayalam/printed layout — a compact ~120KB page scan will also be sent so Gemini reads the page directly."
-            : "Could not detect clear printed text. A compact page scan will be sent directly to AI when you generate, or type notes below."
+            ? "Text may contain broken curves — tap AI Smart Read for instant cloud OCR, or generate directly (compact ~120KB scan attaches automatically)."
+            : "Could not detect clear printed text offline. Tap AI Smart Read or Adjust Corners."
         );
       }
 
@@ -391,14 +405,67 @@ export default function CreatePage() {
       });
     } catch {
       setOcrHint(
-        "Browser OCR could not read this page cleanly. You can type or dictate notes below."
+        "Browser OCR could not read this page cleanly. Tap AI Smart Read or type notes below."
       );
     } finally {
       setOcrRunning(false);
     }
   };
 
-  const appendProcessedFiles = (processedFiles: File[]) => {
+  const handleAiSmartRead = async () => {
+    const imageTargets = sourceFiles.filter((f) => isImageFile(f));
+    if (imageTargets.length === 0) return;
+
+    setError("");
+    setOcrHint("");
+    setSmartReading(true);
+    try {
+      const compactFiles = await Promise.all(
+        imageTargets.map((file) => compressForVisionFallback(file))
+      );
+      const res = await fetch("/api/generate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mode: "ocr",
+          language,
+          courseId: activePreset.id,
+          files: compactFiles,
+        }),
+      });
+      const rawBody = await res.text();
+      let parsed: { extractedText?: string; message?: string; error?: string } =
+        {};
+      if (rawBody) {
+        try {
+          parsed = JSON.parse(rawBody) as typeof parsed;
+        } catch {
+          throw new Error("Server busy — tap AI Smart Read again");
+        }
+      }
+      if (!res.ok || !parsed.extractedText?.trim()) {
+        throw new Error(
+          parsed.message || parsed.error || "Could not read page via AI Smart Read."
+        );
+      }
+      setRawText(parsed.extractedText.trim());
+      setOcrHint("");
+    } catch (err) {
+      setOcrHint(
+        err instanceof Error
+          ? err.message
+          : "AI Smart Read unavailable right now."
+      );
+    } finally {
+      setSmartReading(false);
+    }
+  };
+
+  const appendProcessedFiles = (
+    processedFiles: File[],
+    originals: File[],
+    corners: Array<CornerPoints | null>
+  ) => {
     const newPreviews: Array<string | null> = processedFiles.map((file) => {
       if (isImageFile(file)) {
         const url = URL.createObjectURL(file);
@@ -409,6 +476,8 @@ export default function CreatePage() {
     });
 
     setSourceFiles((prev) => [...prev, ...processedFiles]);
+    setOriginalSourceFiles((prev) => [...prev, ...originals]);
+    setDetectedCornersList((prev) => [...prev, ...corners]);
     setFilePreviews((prev) => [...prev, ...newPreviews]);
   };
 
@@ -448,10 +517,12 @@ export default function CreatePage() {
     setCompressingFiles(true);
     let processedFiles: File[] = [];
     try {
-      processedFiles = await Promise.all(
-        rawAcceptedFiles.map((file) => enhanceDocumentImageFile(file))
+      const results = await Promise.all(
+        rawAcceptedFiles.map((file) => scanAndEnhanceDocumentFile(file))
       );
-      appendProcessedFiles(processedFiles);
+      processedFiles = results.map((r) => r.scannedFile);
+      const corners = results.map((r) => r.detectedCorners);
+      appendProcessedFiles(processedFiles, rawAcceptedFiles, corners);
     } finally {
       setCompressingFiles(false);
     }
@@ -460,6 +531,51 @@ export default function CreatePage() {
       await runOcrForFiles(processedFiles, false);
     }
   };
+
+  const handleApplyManualCorners = useCallback(
+    async (corners: CornerPoints) => {
+      if (editingCornerIndex === null) return;
+      const idx = editingCornerIndex;
+      const originalFile = originalSourceFiles[idx];
+      if (!originalFile) {
+        setEditingCornerIndex(null);
+        return;
+      }
+
+      setApplyingCorners(true);
+      try {
+        const updatedScan = await extractManualCornersAndEnhance(
+          originalFile,
+          corners
+        );
+        const oldUrl = filePreviews[idx];
+        if (oldUrl) {
+          URL.revokeObjectURL(oldUrl);
+          previewUrlsRef.current = previewUrlsRef.current.filter(
+            (u) => u !== oldUrl
+          );
+        }
+        const nextUrl = URL.createObjectURL(updatedScan);
+        previewUrlsRef.current.push(nextUrl);
+
+        const updatedSourceList = sourceFiles.map((f, i) =>
+          i === idx ? updatedScan : f
+        );
+        setSourceFiles(updatedSourceList);
+        setDetectedCornersList((prev) =>
+          prev.map((c, i) => (i === idx ? corners : c))
+        );
+        setFilePreviews((prev) => prev.map((u, i) => (i === idx ? nextUrl : u)));
+        setEditingCornerIndex(null);
+
+        await runOcrForFiles(updatedSourceList, true);
+      } finally {
+        setApplyingCorners(false);
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [editingCornerIndex, originalSourceFiles, filePreviews, sourceFiles, language, categoryId]
+  );
 
   const removeSourceFile = (index: number) => {
     const targetUrl = filePreviews[index];
@@ -470,6 +586,8 @@ export default function CreatePage() {
       );
     }
     setSourceFiles((prev) => prev.filter((_, i) => i !== index));
+    setOriginalSourceFiles((prev) => prev.filter((_, i) => i !== index));
+    setDetectedCornersList((prev) => prev.filter((_, i) => i !== index));
     setFilePreviews((prev) => prev.filter((_, i) => i !== index));
   };
 
@@ -479,7 +597,10 @@ export default function CreatePage() {
     });
     previewUrlsRef.current = [];
     setSourceFiles([]);
+    setOriginalSourceFiles([]);
+    setDetectedCornersList([]);
     setFilePreviews([]);
+    setOcrHint("");
   };
 
   const openScanner = async () => {
@@ -526,22 +647,28 @@ export default function CreatePage() {
     if (!video || !video.videoWidth || !video.videoHeight) return;
 
     setCompressingFiles(true);
-    let enhancedScan: File | null = null;
+    let scannedResult: Awaited<
+      ReturnType<typeof captureVideoToScanicDocument>
+    > = null;
     try {
-      enhancedScan = await captureVideoToEnhancedScan(
+      scannedResult = await captureVideoToScanicDocument(
         video,
         `scanned-page-${Date.now()}.jpg`
       );
-      if (enhancedScan) {
-        appendProcessedFiles([enhancedScan]);
+      if (scannedResult) {
+        appendProcessedFiles(
+          [scannedResult.scannedFile],
+          [scannedResult.originalFile],
+          [scannedResult.detectedCorners]
+        );
       }
     } finally {
       setCompressingFiles(false);
       closeCameraModal();
     }
 
-    if (enhancedScan) {
-      await runOcrForFiles([enhancedScan], false);
+    if (scannedResult) {
+      await runOcrForFiles([scannedResult.scannedFile], false);
     }
   };
 
@@ -611,12 +738,9 @@ export default function CreatePage() {
     }
 
     const scannedImages = sourceFiles.filter((file) => isImageFile(file));
-    const isMalayalamMode =
-      language === "Malayalam" ||
-      (language === "Bilingual" && categoryId !== "tamil-nadu");
     const shouldAttachCompactScan =
       scannedImages.length > 0 &&
-      (isMalayalamMode || !rawText.trim() || isOcrTextGarbled(rawText));
+      (!rawText.trim() || isOcrTextGarbled(rawText));
 
     if (!rawText.trim() && !shouldAttachCompactScan) {
       setError(
@@ -1029,13 +1153,26 @@ export default function CreatePage() {
                                 </button>
                               </div>
 
-                              <div className="border-t border-slate-100 px-2 py-1.5 dark:border-slate-800">
+                              <div className="border-t border-slate-100 px-2 py-1.5 dark:border-slate-800 space-y-1">
                                 <p className="truncate text-[10px] font-medium text-[#0F172A] dark:text-slate-100">
                                   {file.name}
                                 </p>
-                                <p className="text-[9px] text-slate-400 dark:text-slate-200">
-                                  {(file.size / 1024).toFixed(0)} KB
-                                </p>
+                                <div className="flex items-center justify-between gap-1">
+                                  <span className="text-[9px] text-slate-400 dark:text-slate-200">
+                                    {(file.size / 1024).toFixed(0)} KB
+                                  </span>
+                                  {isImageFile(file) && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setEditingCornerIndex(idx)}
+                                      className="inline-flex items-center gap-0.5 rounded bg-slate-100 px-1.5 py-0.5 text-[9px] font-semibold text-[#2563EB] hover:bg-blue-50 dark:bg-slate-800 dark:text-sky-300 dark:hover:bg-slate-700"
+                                      title="Adjust corners & flatten offline"
+                                    >
+                                      <Crop className="h-2.5 w-2.5" />
+                                      Crop
+                                    </button>
+                                  )}
+                                </div>
                               </div>
                             </div>
                           );
@@ -1100,26 +1237,42 @@ export default function CreatePage() {
 
                 {/* Extracted & Editable Study Notes Box */}
                 <div>
-                  <div className="mb-1.5 flex items-center justify-between gap-2">
+                  <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
                     <label className="block text-xs font-semibold text-slate-700 dark:text-slate-100">
                       Extracted Text (Review &amp; Edit)
                     </label>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       {rawText.trim() && (
                         <span className="text-[10px] font-medium text-slate-500 dark:text-slate-200">
                           {rawText.trim().length} chars
                         </span>
                       )}
                       {sourceFiles.some((f) => isImageFile(f)) && (
-                        <button
-                          type="button"
-                          disabled={ocrRunning}
-                          onClick={() => void runOcrForFiles(sourceFiles, true)}
-                          className="inline-flex items-center gap-1 rounded border border-[#E2E8F0] bg-white px-2 py-0.5 text-[11px] font-semibold text-[#2563EB] hover:bg-blue-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-sky-300 dark:hover:bg-slate-700"
-                        >
-                          <RefreshCw className="h-3 w-3" />
-                          Re-scan ({getOcrLanguages(language, categoryId)})
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            disabled={ocrRunning || smartReading}
+                            onClick={() => void runOcrForFiles(sourceFiles, true)}
+                            className="inline-flex items-center gap-1 rounded border border-[#E2E8F0] bg-white px-2 py-0.5 text-[11px] font-semibold text-[#2563EB] hover:bg-blue-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-sky-300 dark:hover:bg-slate-700"
+                          >
+                            <RefreshCw className="h-3 w-3" />
+                            Re-scan ({getOcrLanguages(language, categoryId)})
+                          </button>
+                          <button
+                            type="button"
+                            disabled={ocrRunning || smartReading}
+                            onClick={() => void handleAiSmartRead()}
+                            className="inline-flex items-center gap-1 rounded border border-violet-200 bg-violet-50 px-2 py-0.5 text-[11px] font-semibold text-violet-700 hover:bg-violet-100 disabled:opacity-50 dark:border-violet-500/40 dark:bg-violet-950/60 dark:text-violet-200 dark:hover:bg-violet-900/60"
+                            title="Run cloud Vision OCR (Qwen 3.8 / Gemini) for hard handwritten or Malayalam layouts"
+                          >
+                            {smartReading ? (
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                            ) : (
+                              <Eye className="h-3 w-3" />
+                            )}
+                            {smartReading ? "Reading..." : "AI Smart Read"}
+                          </button>
+                        </>
                       )}
                     </div>
                   </div>
@@ -1708,6 +1861,25 @@ export default function CreatePage() {
           </div>
         </div>
       </div>
+
+      {/* Offline Scanic Manual Corner Adjustment Modal */}
+      <CornerEditorModal
+        open={editingCornerIndex !== null}
+        pageNumber={(editingCornerIndex ?? 0) + 1}
+        originalFile={
+          editingCornerIndex !== null
+            ? originalSourceFiles[editingCornerIndex] ?? null
+            : null
+        }
+        initialCorners={
+          editingCornerIndex !== null
+            ? detectedCornersList[editingCornerIndex] ?? null
+            : null
+        }
+        applying={applyingCorners}
+        onCancel={() => setEditingCornerIndex(null)}
+        onApply={(corners) => void handleApplyManualCorners(corners)}
+      />
 
       {/* Desktop Live Camera Capture Modal */}
       {cameraModalOpen && (

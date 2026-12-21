@@ -28,6 +28,7 @@ interface AttachedFileInput {
 }
 
 interface GeneratePayload {
+  mode?: "generate" | "ocr";
   text?: string;
   language?: ExamLanguage;
   pattern?: ExamPattern;
@@ -288,9 +289,140 @@ function extractJsonArray(rawText: string): unknown[] {
 
 const GROQ_API_URL = "https://api.groq.com/openai/v1/chat/completions";
 const GROQ_MODEL_CHAIN = [
-  "llama-3.3-70b-versatile",
-  "llama-3.1-8b-instant",
+  "openai/gpt-oss-120b",
+  "openai/gpt-oss-20b",
 ] as const;
+const GROQ_VISION_MODEL = "qwen/qwen3.8-27b";
+
+const MALAYALAM_STRICT_RULE =
+  "Use ONLY pure Malayalam script (മലയാളം) and English technical terms where needed. Never mix Hindi, Gujarati, or other Indian scripts.";
+
+function buildOcrPrompt(language: ExamLanguage, categoryId?: string): string {
+  const usesMalayalam =
+    language === "Malayalam" ||
+    (language === "Bilingual" && categoryId !== "tamil-nadu");
+  return `Transcribe all readable textbook/study notes text from the attached image(s) accurately in clean plain text preserving headings and facts.${
+    usesMalayalam ? ` ${MALAYALAM_STRICT_RULE}` : ""
+  }`;
+}
+
+async function runVisionOcr({
+  groqApiKey,
+  geminiApiKey,
+  attachedFiles,
+  language,
+  categoryId,
+}: {
+  groqApiKey?: string;
+  geminiApiKey?: string;
+  attachedFiles: AttachedFileInput[];
+  language: ExamLanguage;
+  categoryId?: string;
+}): Promise<{ extractedText: string; modelUsed: string }> {
+  const ocrPrompt = buildOcrPrompt(language, categoryId);
+  let lastError: unknown = new Error("Vision OCR unavailable.");
+
+  if (groqApiKey) {
+    try {
+      const response = await fetch(GROQ_API_URL, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${groqApiKey}`,
+        },
+        body: JSON.stringify({
+          model: GROQ_VISION_MODEL,
+          reasoning_effort: "none",
+          reasoning_format: "hidden",
+          temperature: 0.1,
+          max_tokens: 1800,
+          messages: [
+            {
+              role: "user",
+              content: [
+                ...attachedFiles.map((f) => ({
+                  type: "image_url",
+                  image_url: { url: `data:${f.mimeType};base64,${f.data}` },
+                })),
+                { type: "text", text: ocrPrompt },
+              ],
+            },
+          ],
+        }),
+        signal: AbortSignal.timeout(25000),
+      });
+
+      if (!response.ok) {
+        const errBody = await response.text().catch(() => "");
+        throw new Error(
+          `Groq Vision (${GROQ_VISION_MODEL}) HTTP ${response.status}: ${errBody.slice(0, 240)}`
+        );
+      }
+
+      const json = (await response.json()) as {
+        choices?: Array<{ message?: { content?: string | null } }>;
+      };
+      const extractedText = (json.choices?.[0]?.message?.content || "").trim();
+      if (!extractedText) {
+        throw new Error(`Groq Vision (${GROQ_VISION_MODEL}) returned empty text.`);
+      }
+      return { extractedText, modelUsed: GROQ_VISION_MODEL };
+    } catch (err) {
+      lastError = err;
+      console.error(
+        `[/api/generate] Groq Vision (${GROQ_VISION_MODEL}) OCR failed:`,
+        err
+      );
+    }
+  }
+
+  if (geminiApiKey) {
+    const genAI = new GoogleGenerativeAI(geminiApiKey);
+    const parts: Array<
+      string | { inlineData: { data: string; mimeType: string } }
+    > = [];
+    for (const fileItem of attachedFiles) {
+      if (fileItem.data && fileItem.mimeType) {
+        parts.push({
+          inlineData: { data: fileItem.data, mimeType: fileItem.mimeType },
+        });
+      }
+    }
+    parts.push(ocrPrompt);
+
+    for (const modelName of GEMINI_MODEL_CHAIN) {
+      const model = genAI.getGenerativeModel({
+        model: modelName,
+        generationConfig: { temperature: 0.1, maxOutputTokens: 2048 },
+      });
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const result = await model.generateContent(parts);
+          const extractedText = result.response.text().trim();
+          if (!extractedText) {
+            throw new Error(`${modelName} returned empty OCR text.`);
+          }
+          return { extractedText, modelUsed: modelName };
+        } catch (err) {
+          lastError = err;
+          console.error(
+            `[/api/generate] Gemini OCR (${modelName}) attempt ${attempt + 1} failed:`,
+            err
+          );
+          if (attempt === 0 && isTransientOverloadError(err)) {
+            await sleep(TRANSIENT_RETRY_DELAY_MS);
+            continue;
+          }
+          break;
+        }
+      }
+    }
+  }
+
+  throw lastError instanceof Error
+    ? lastError
+    : new Error("Vision OCR failed.");
+}
 
 async function generateWithGroq({
   groqApiKey,
@@ -403,86 +535,114 @@ async function generateBatch({
     language === "Malayalam" ||
     (language === "Bilingual" && preset.categoryId !== "tamil-nadu");
 
-  const malayalamStrictRule =
-    "Use ONLY pure Malayalam script (മലയാളം) and English technical terms where needed. Never mix Hindi, Gujarati, or other Indian scripts.";
-
   const languageGuide =
     language === "Malayalam"
-      ? `Write everything in crisp Malayalam Unicode. ${malayalamStrictRule}`
+      ? `Write everything in Malayalam Unicode. ${MALAYALAM_STRICT_RULE}`
       : language === "Tamil"
-      ? "Write everything in crisp Tamil Unicode."
+      ? "Write everything in Tamil Unicode."
       : language === "Bilingual"
-      ? `Write questions and options in Bilingual format (${bilingualPair}); escape JSON quotes properly.${
-          usesMalayalam ? ` ${malayalamStrictRule}` : ""
+      ? `Bilingual (${bilingualPair}); escape JSON quotes.${
+          usesMalayalam ? ` ${MALAYALAM_STRICT_RULE}` : ""
         }`
       : "Write everything in clear academic English.";
 
-  const systemInstruction = `You are ParikshaPro Exam Setter. Output ONLY a single valid raw JSON object {"questions": [...]} with NO markdown fences and NO extra commentary.${
-    usesMalayalam ? ` ${malayalamStrictRule}` : ""
+  const systemInstruction = `ParikshaPro Exam Setter. Return ONLY a raw JSON object {"questions":[...]} with NO markdown fences and NO extra text.${
+    usesMalayalam ? ` ${MALAYALAM_STRICT_RULE}` : ""
   }`;
 
   const batchNote =
     totalBatches > 1
-      ? `Batch ${batchIndex + 1}/${totalBatches}: generate ${batchCount} unique non-overlapping questions.`
-      : `Generate exactly ${batchCount} questions.`;
+      ? `Batch ${batchIndex + 1}/${totalBatches}: ${batchCount} unique questions.`
+      : `Create ${batchCount} questions.`;
 
   const formatLabels = allowedFormats
     .map((f) => {
       const m = getDefaultMarkForType(f, preset, marksPerType);
       if (f === "mcq") return `mcq(${m}m)`;
-      if (f === "fill_blank") return `fill_blank(${m}m, include ________)`;
+      if (f === "fill_blank") return `fill_blank(${m}m, ________)`;
       if (f === "short") return `short(${m}m)`;
       return `essay(${m}m)`;
     })
     .join(", ");
 
-  const formatRulesGuide = `Formats: ${formatLabels}. ${
-    allowedFormats.length > 1
-      ? "Mix across these formats."
-      : `All items must have "questionType": "${allowedFormats[0]}".`
-  }${
+  const formatRulesGuide = `Formats: ${formatLabels}.${
     typeof totalMarks === "number" && totalMarks > 0 && totalBatches === 1
-      ? ` Target total marks: ${totalMarks}.`
+      ? ` Total marks:${totalMarks}.`
       : ""
-  } For mcq: fill options A-D and set correctAnswer to "A"|"B"|"C"|"D". For non-mcq: set options A-D to "" and put the model answer in correctAnswer.`;
+  } For mcq fill options A-D & set correctAnswer "A"|"B"|"C"|"D"; for non-mcq leave A-D "" & put model answer in correctAnswer.`;
 
-  const prompt = `${systemInstruction}
-${batchNote} ${languageGuide}
-Preset (${preset.categoryLabel} - ${preset.name}): ${preset.aiPromptGuide}
+  const compactGuide = preset.aiPromptGuide.slice(0, 220);
+  const compactText = text.slice(0, 4000);
+
+  const prompt = `${batchNote} ${languageGuide}
+Preset (${preset.name}): ${compactGuide}
 ${formatRulesGuide}
-Keep each "explanation" concise (1 sentence). Return ONLY this raw JSON object structure:
+Keep "explanation" to 1 short sentence. Raw JSON only:
 {"questions":[{"question":"...","options":{"A":"...","B":"...","C":"...","D":"..."},"correctAnswer":"...","explanation":"...","questionType":"${allowedFormats[0]}","marks":${getDefaultMarkForType(allowedFormats[0], preset, marksPerType)}}]}
 Source: ${
-    text
-      ? text
+    compactText
+      ? compactText
       : attachedFiles.length > 1
-      ? `Combine concepts across all ${attachedFiles.length} attached pages.`
+      ? `Combine all ${attachedFiles.length} attached pages.`
       : "Use the attached page."
   }`;
 
   const tokensPerQuestion =
     language === "Bilingual"
-      ? 360
+      ? 240
       : allowedFormats.includes("essay") || allowedFormats.includes("short")
-      ? 280
-      : 220;
+      ? 210
+      : 160;
   const maxOutputTokens = Math.min(
-    8192,
-    Math.max(1200, batchCount * tokensPerQuestion + 300)
+    2800,
+    Math.max(900, batchCount * tokensPerQuestion + 200)
   );
 
   let lastError: unknown = new Error("All AI providers failed.");
 
-  // 1 & 2. Fast Groq fallback chain (llama-3.3-70b-versatile -> llama-3.1-8b-instant)
-  // Run Groq first for text-only requests (or if Gemini key is absent and text is present).
-  if (groqApiKey && (attachedFiles.length === 0 || (!geminiApiKey && Boolean(text)))) {
+  // If attached images are present and Groq is configured, run Qwen Vision OCR first
+  // so fast Groq text models (openai/gpt-oss-120b -> openai/gpt-oss-20b) can generate cleanly.
+  let effectivePrompt = prompt;
+  let groqReadyWithText = attachedFiles.length === 0;
+
+  if (groqApiKey && attachedFiles.length > 0 && batchIndex === 0) {
+    try {
+      const ocrRes = await runVisionOcr({
+        groqApiKey,
+        geminiApiKey: undefined,
+        attachedFiles,
+        language,
+        categoryId: preset.categoryId,
+      });
+      const combinedSource = [compactText, ocrRes.extractedText]
+        .filter(Boolean)
+        .join("\n\n")
+        .slice(0, 4500);
+      effectivePrompt = `${batchNote} ${languageGuide}
+Preset (${preset.name}): ${compactGuide}
+${formatRulesGuide}
+Keep "explanation" to 1 short sentence. Raw JSON only:
+{"questions":[{"question":"...","options":{"A":"...","B":"...","C":"...","D":"..."},"correctAnswer":"...","explanation":"...","questionType":"${allowedFormats[0]}","marks":${getDefaultMarkForType(allowedFormats[0], preset, marksPerType)}}]}
+Source: ${combinedSource}`;
+      groqReadyWithText = true;
+    } catch (visionErr) {
+      lastError = visionErr;
+      // Leave groqReadyWithText = false unless text already exists and Gemini is absent.
+      groqReadyWithText = !geminiApiKey && Boolean(compactText);
+    }
+  } else if (groqApiKey && !geminiApiKey && Boolean(compactText)) {
+    groqReadyWithText = true;
+  }
+
+  // 1 & 2. Primary Groq chain (openai/gpt-oss-120b -> openai/gpt-oss-20b)
+  if (groqApiKey && groqReadyWithText) {
     for (const groqModel of GROQ_MODEL_CHAIN) {
       try {
         return await generateWithGroq({
           groqApiKey,
           modelName: groqModel,
           systemInstruction,
-          prompt,
+          prompt: effectivePrompt,
           maxOutputTokens,
           preset,
           allowedFormats,
@@ -499,7 +659,7 @@ Source: ${
     }
   }
 
-  // 3. Gemini Vision / Text fallback (gemini-3.8-flash -> gemini-3.5-flash-lite)
+  // 3. Fallback: Gemini handler (gemini-3.8-flash -> gemini-3.5-flash-lite)
   if (geminiApiKey) {
     const genAI = new GoogleGenerativeAI(geminiApiKey);
     const parts: Array<
@@ -625,6 +785,7 @@ export async function POST(request: NextRequest) {
     } else {
       const json = (await request.json()) as GeneratePayload;
       payload = {
+        mode: json.mode === "ocr" ? "ocr" : "generate",
         text: typeof json.text === "string" ? json.text : "",
         language: normalizeLanguage(json.language),
         courseId: resolveCourseId(json.courseId, json.pattern),
@@ -752,6 +913,46 @@ export async function POST(request: NextRequest) {
   const groqApiKey = process.env.GROQ_API_KEY?.trim();
   const geminiApiKey = process.env.GEMINI_API_KEY?.trim();
 
+  if (payload.mode === "ocr") {
+    if (attachedFiles.length === 0) {
+      return NextResponse.json(
+        { error: "Please attach a scanned page image for AI Smart Read." },
+        { status: 400 }
+      );
+    }
+    if (!groqApiKey && !geminiApiKey) {
+      return NextResponse.json(
+        {
+          error: "SERVER_BUSY",
+          message: "AI Smart Read is unavailable without an API key.",
+        },
+        { status: 503 }
+      );
+    }
+    try {
+      const ocrResult = await runVisionOcr({
+        groqApiKey,
+        geminiApiKey,
+        attachedFiles,
+        language,
+        categoryId: preset.categoryId,
+      });
+      return NextResponse.json({
+        extractedText: ocrResult.extractedText,
+        model: ocrResult.modelUsed,
+      });
+    } catch (err) {
+      console.error("[/api/generate] AI Smart Read OCR failed:", err);
+      return NextResponse.json(
+        {
+          error: "SERVER_BUSY",
+          message: "Server busy — tap to regenerate",
+        },
+        { status: 503 }
+      );
+    }
+  }
+
   if (!groqApiKey && !geminiApiKey) {
     console.warn(
       "[/api/generate] Neither GROQ_API_KEY nor GEMINI_API_KEY is configured; returning Demo Mode sample questions."
@@ -786,7 +987,7 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    const maxBatchSize = language === "Bilingual" ? 10 : 25;
+    const maxBatchSize = 10;
     const batchSizes: number[] = [];
     let remaining = count;
     while (remaining > 0) {
@@ -795,24 +996,25 @@ export async function POST(request: NextRequest) {
       remaining -= size;
     }
 
-    const batchResults = await Promise.all(
-      batchSizes.map((batchCount, idx) =>
-        generateBatch({
-          groqApiKey,
-          geminiApiKey,
-          text,
-          language,
-          preset,
-          allowedFormats,
-          marksPerType,
-          totalMarks,
-          batchCount,
-          batchIndex: idx,
-          totalBatches: batchSizes.length,
-          attachedFiles,
-        })
-      )
-    );
+    const batchResults: Array<{ questions: QuestionItem[]; modelUsed: string }> =
+      [];
+    for (let idx = 0; idx < batchSizes.length; idx++) {
+      const batchResult = await generateBatch({
+        groqApiKey,
+        geminiApiKey,
+        text,
+        language,
+        preset,
+        allowedFormats,
+        marksPerType,
+        totalMarks,
+        batchCount: batchSizes[idx],
+        batchIndex: idx,
+        totalBatches: batchSizes.length,
+        attachedFiles,
+      });
+      batchResults.push(batchResult);
+    }
 
     const combined = batchResults
       .flatMap((batch) => batch.questions)
