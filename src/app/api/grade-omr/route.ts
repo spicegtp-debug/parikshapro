@@ -1,6 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import { fetchPaperFromFirestore } from "@/lib/firestore-service";
+import {
+  GEMINI_MODEL_CHAIN,
+  isTransientOverloadError,
+  sleep,
+  stripBase64Prefix,
+  TRANSIENT_RETRY_DELAY_MS,
+} from "@/lib/gemini";
+
+export const maxDuration = 60;
 
 export type OmrBubbleChoice = "A" | "B" | "C" | "D" | "UNANSWERED";
 
@@ -314,7 +323,7 @@ export async function POST(request: NextRequest) {
         !Number.isNaN(schemeNeg) && schemeNeg >= 0 ? schemeNeg : 0;
 
       if (typeof json.imageBase64 === "string" && json.imageBase64.trim()) {
-        imageBase64 = json.imageBase64.replace(/^data:[^;]+;base64,/, "").trim();
+        imageBase64 = stripBase64Prefix(json.imageBase64);
         imageMimeType = json.mimeType || json.imageMimeType || "image/jpeg";
       }
       if (json.answerKey) {
@@ -388,13 +397,8 @@ export async function POST(request: NextRequest) {
 
   try {
     const genAI = new GoogleGenerativeAI(apiKey);
-    const model = genAI.getGenerativeModel({
-      model: "gemini-3.5-flash-lite",
-      generationConfig: {
-        responseMimeType: "application/json",
-        temperature: 0.1,
-      },
-    });
+    const cleanImageBase64 = stripBase64Prefix(imageBase64);
+    const normalizedMimeType = imageMimeType || "image/jpeg";
 
     const totalQ = rawAnswerKey.length;
     const prompt = `You are an ultra-accurate OMR Optical Mark Reader for Indian coaching centers.
@@ -415,36 +419,79 @@ Return STRICT JSON ONLY in this exact format:
   ]
 }`;
 
-    const result = await model.generateContent([
-      {
-        inlineData: {
-          data: imageBase64,
-          mimeType: imageMimeType,
-        },
-      },
-      prompt,
-    ]);
+    let parsedResult: {
+      detectedStudentName?: string;
+      detectedRegisterNumber?: string;
+      answers: Array<{ questionNumber: number; marked: OmrBubbleChoice }>;
+    } | null = null;
+    let modelUsed: string = GEMINI_MODEL_CHAIN[0];
+    let lastError: unknown = new Error("All Gemini OMR models failed.");
 
-    const parsed = extractOmrJson(result.response.text());
-    if (parsed.answers.length === 0) {
-      throw new Error("Gemini could not detect OMR bubble rows.");
+    for (const modelName of GEMINI_MODEL_CHAIN) {
+      const model = genAI.getGenerativeModel({
+        model: modelName,
+        generationConfig: {
+          responseMimeType: "application/json",
+          temperature: 0.1,
+        },
+      });
+
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const result = await model.generateContent([
+            {
+              inlineData: {
+                data: cleanImageBase64,
+                mimeType: normalizedMimeType,
+              },
+            },
+            prompt,
+          ]);
+          const parsed = extractOmrJson(result.response.text());
+          if (parsed.answers.length === 0) {
+            throw new Error(`${modelName} could not detect OMR bubble rows.`);
+          }
+          parsedResult = parsed;
+          modelUsed = modelName;
+          break;
+        } catch (modelErr) {
+          lastError = modelErr;
+          console.error(
+            `[/api/grade-omr] Model ${modelName} attempt ${attempt + 1} failed:`,
+            modelErr
+          );
+          if (attempt === 0 && isTransientOverloadError(modelErr)) {
+            await sleep(TRANSIENT_RETRY_DELAY_MS);
+            continue;
+          }
+          break;
+        }
+      }
+      if (parsedResult) break;
+    }
+
+    if (!parsedResult) {
+      throw lastError instanceof Error
+        ? lastError
+        : new Error("OMR vision analysis error");
     }
 
     const graded = gradeOmrResponses(
       rawAnswerKey,
-      parsed.answers,
+      parsedResult.answers,
       positiveMark,
       negativeMark
     );
 
     return NextResponse.json({
       ...graded,
-      detectedStudentName: parsed.detectedStudentName || "",
-      detectedRegisterNumber: parsed.detectedRegisterNumber || "",
+      detectedStudentName: parsedResult.detectedStudentName || "",
+      detectedRegisterNumber: parsedResult.detectedRegisterNumber || "",
       usedFallback: false,
-      model: "gemini-3.5-flash-lite",
+      model: modelUsed,
     });
   } catch (err) {
+    console.error("[/api/grade-omr] All Gemini models failed:", err);
     const message =
       err instanceof Error ? err.message : "OMR vision analysis error";
     const fallbackDetections = buildFallbackOmrDetections(rawAnswerKey);

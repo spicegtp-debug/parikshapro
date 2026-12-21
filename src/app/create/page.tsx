@@ -92,8 +92,73 @@ function getSpeechLocaleForLanguage(lang: ExamLanguage): string {
 const MAX_IMAGE_DIMENSION = 1024;
 const JPEG_COMPRESSION_QUALITY = 0.65;
 
+function isImageFile(file: File): boolean {
+  return (
+    file.type.startsWith("image/") ||
+    /\.(jpe?g|png|webp|gif|bmp|heic|heif|avif)$/i.test(file.name)
+  );
+}
+
+function canvasToCompressedJpegFile(
+  source: CanvasImageSource,
+  srcWidth: number,
+  srcHeight: number,
+  originalName: string
+): Promise<File | null> {
+  return new Promise((resolve) => {
+    try {
+      if (!srcWidth || !srcHeight) {
+        resolve(null);
+        return;
+      }
+
+      const scale = Math.min(
+        1,
+        MAX_IMAGE_DIMENSION / Math.max(srcWidth, srcHeight)
+      );
+      const targetWidth = Math.max(1, Math.round(srcWidth * scale));
+      const targetHeight = Math.max(1, Math.round(srcHeight * scale));
+
+      const canvas = document.createElement("canvas");
+      canvas.width = targetWidth;
+      canvas.height = targetHeight;
+
+      const ctx = canvas.getContext("2d");
+      if (!ctx) {
+        resolve(null);
+        return;
+      }
+
+      // White backdrop avoids black transparency when exporting PNG/WebP as JPEG.
+      ctx.fillStyle = "#FFFFFF";
+      ctx.fillRect(0, 0, targetWidth, targetHeight);
+      ctx.drawImage(source, 0, 0, targetWidth, targetHeight);
+
+      canvas.toBlob(
+        (blob) => {
+          if (!blob) {
+            resolve(null);
+            return;
+          }
+          const baseName = originalName.replace(/\.[^/.]+$/, "") || "page";
+          resolve(
+            new File([blob], `${baseName}.jpg`, {
+              type: "image/jpeg",
+              lastModified: Date.now(),
+            })
+          );
+        },
+        "image/jpeg",
+        JPEG_COMPRESSION_QUALITY
+      );
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
 function compressImageFile(file: File): Promise<File> {
-  if (!file.type.startsWith("image/")) {
+  if (!isImageFile(file)) {
     return Promise.resolve(file);
   }
 
@@ -101,59 +166,17 @@ function compressImageFile(file: File): Promise<File> {
     const objectUrl = URL.createObjectURL(file);
     const img = new Image();
 
-    img.onload = () => {
+    img.onload = async () => {
       try {
-        const srcWidth = img.naturalWidth || img.width;
-        const srcHeight = img.naturalHeight || img.height;
-        if (!srcWidth || !srcHeight) {
-          URL.revokeObjectURL(objectUrl);
-          resolve(file);
-          return;
-        }
-
-        const scale = Math.min(
-          1,
-          MAX_IMAGE_DIMENSION / Math.max(srcWidth, srcHeight)
+        const compressed = await canvasToCompressedJpegFile(
+          img,
+          img.naturalWidth || img.width,
+          img.naturalHeight || img.height,
+          file.name
         );
-        const targetWidth = Math.max(1, Math.round(srcWidth * scale));
-        const targetHeight = Math.max(1, Math.round(srcHeight * scale));
-
-        const canvas = document.createElement("canvas");
-        canvas.width = targetWidth;
-        canvas.height = targetHeight;
-
-        const ctx = canvas.getContext("2d");
-        if (!ctx) {
-          URL.revokeObjectURL(objectUrl);
-          resolve(file);
-          return;
-        }
-
-        // White backdrop avoids black transparency when exporting PNG/WebP as JPEG.
-        ctx.fillStyle = "#FFFFFF";
-        ctx.fillRect(0, 0, targetWidth, targetHeight);
-        ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
-
-        canvas.toBlob(
-          (blob) => {
-            URL.revokeObjectURL(objectUrl);
-            if (!blob) {
-              resolve(file);
-              return;
-            }
-            const baseName = file.name.replace(/\.[^/.]+$/, "") || "page";
-            const compressed = new File([blob], `${baseName}.jpg`, {
-              type: "image/jpeg",
-              lastModified: Date.now(),
-            });
-            resolve(compressed);
-          },
-          "image/jpeg",
-          JPEG_COMPRESSION_QUALITY
-        );
-      } catch {
+        resolve(compressed ?? file);
+      } finally {
         URL.revokeObjectURL(objectUrl);
-        resolve(file);
       }
     };
 
@@ -175,10 +198,12 @@ function fileToBase64(file: File): Promise<{
     const reader = new FileReader();
     reader.onload = () => {
       const raw = String(reader.result || "");
-      const base64 = raw.includes(",") ? raw.split(",").pop() || "" : raw;
+      const base64 = raw.replace(/^data:[^;]+;base64,/i, "").trim();
       resolve({
         data: base64,
-        mimeType: file.type || "image/jpeg",
+        mimeType: isImageFile(file)
+          ? "image/jpeg"
+          : file.type || "application/pdf",
         fileName: file.name,
       });
     };
@@ -428,6 +453,20 @@ export default function CreatePage() {
   );
   const trialStatus = getTrialStatus(activeInstitute, nowDate);
 
+  const appendProcessedFiles = (processedFiles: File[]) => {
+    const newPreviews: Array<string | null> = processedFiles.map((file) => {
+      if (isImageFile(file)) {
+        const url = URL.createObjectURL(file);
+        previewUrlsRef.current.push(url);
+        return url;
+      }
+      return null;
+    });
+
+    setSourceFiles((prev) => [...prev, ...processedFiles]);
+    setFilePreviews((prev) => [...prev, ...newPreviews]);
+  };
+
   const handleFilesPick = async (
     incoming: FileList | File[] | null | undefined
   ) => {
@@ -440,7 +479,7 @@ export default function CreatePage() {
 
     for (const file of list) {
       const isValidType =
-        file.type.startsWith("image/") || file.type === "application/pdf";
+        isImageFile(file) || file.type === "application/pdf";
       if (!isValidType) {
         rejectedMessages.push(
           `"${file.name}" is not a supported image or PDF file.`
@@ -471,18 +510,7 @@ export default function CreatePage() {
       const processedFiles = await Promise.all(
         rawAcceptedFiles.map((file) => compressImageFile(file))
       );
-
-      const newPreviews: Array<string | null> = processedFiles.map((file) => {
-        if (file.type.startsWith("image/")) {
-          const url = URL.createObjectURL(file);
-          previewUrlsRef.current.push(url);
-          return url;
-        }
-        return null;
-      });
-
-      setSourceFiles((prev) => [...prev, ...processedFiles]);
-      setFilePreviews((prev) => [...prev, ...newPreviews]);
+      appendProcessedFiles(processedFiles);
     } finally {
       setCompressingFiles(false);
     }
@@ -548,28 +576,25 @@ export default function CreatePage() {
     setCameraError("");
   };
 
-  const captureCameraPage = () => {
+  const captureCameraPage = async () => {
     const video = videoRef.current;
     if (!video || !video.videoWidth || !video.videoHeight) return;
 
-    const canvas = document.createElement("canvas");
-    canvas.width = video.videoWidth;
-    canvas.height = video.videoHeight;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-
-    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-    canvas.toBlob(
-      (blob) => {
-        if (!blob) return;
-        const file = new File([blob], `scanned-page-${Date.now()}.jpg`, {
-          type: "image/jpeg",
-        });
-        void handleFilesPick([file]);
-        closeCameraModal();
-      },
-      "image/png"
-    );
+    setCompressingFiles(true);
+    try {
+      const compressed = await canvasToCompressedJpegFile(
+        video,
+        video.videoWidth,
+        video.videoHeight,
+        `scanned-page-${Date.now()}.jpg`
+      );
+      if (compressed) {
+        appendProcessedFiles([compressed]);
+      }
+    } finally {
+      setCompressingFiles(false);
+      closeCameraModal();
+    }
   };
 
   const toggleVoiceDictation = () => {
@@ -1747,7 +1772,7 @@ export default function CreatePage() {
                   <button
                     type="button"
                     disabled={!cameraReady}
-                    onClick={captureCameraPage}
+                    onClick={() => void captureCameraPage()}
                     className="inline-flex items-center gap-1.5 rounded-md bg-[#0F172A] px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 dark:bg-[#2563EB] dark:hover:bg-blue-600"
                   >
                     <Camera className="h-3.5 w-3.5" />

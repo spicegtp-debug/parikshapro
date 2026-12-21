@@ -2,6 +2,13 @@ import { NextRequest, NextResponse } from "next/server";
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import { ExamCoursePreset, getExamPresetById } from "@/lib/exam-presets";
 import { fetchInstituteFromFirestore } from "@/lib/firestore-service";
+import {
+  GEMINI_MODEL_CHAIN,
+  isTransientOverloadError,
+  sleep,
+  stripBase64Prefix,
+  TRANSIENT_RETRY_DELAY_MS,
+} from "@/lib/gemini";
 import { buildFallbackQuestions } from "@/lib/sample-data";
 import { evaluateTrialSubscription } from "@/lib/trial";
 import {
@@ -13,37 +20,6 @@ import {
 } from "@/types/schema";
 
 export const maxDuration = 60;
-
-const GEMINI_MODEL_CHAIN = [
-  "gemini-3.8-flash",
-  "gemini-3.5-flash-lite",
-] as const;
-
-const TRANSIENT_RETRY_DELAY_MS = 1500;
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-function isTransientOverloadError(err: unknown): boolean {
-  if (err && typeof err === "object") {
-    const record = err as { status?: unknown; code?: unknown; message?: unknown };
-    const status = Number(record.status ?? record.code);
-    if (status === 503 || status === 429) return true;
-  }
-  const msg = (
-    err instanceof Error ? err.message : String(err || "")
-  ).toLowerCase();
-  return (
-    msg.includes("503") ||
-    msg.includes("429") ||
-    msg.includes("high demand") ||
-    msg.includes("service unavailable") ||
-    msg.includes("overloaded") ||
-    msg.includes("rate limit") ||
-    msg.includes("resource exhausted")
-  );
-}
 
 interface AttachedFileInput {
   data: string;
@@ -598,13 +574,15 @@ export async function POST(request: NextRequest) {
     for (const item of payload.files) {
       const rawData = item?.data || item?.base64;
       if (typeof rawData === "string" && rawData.trim()) {
-        const cleanData = rawData.includes(",")
-          ? rawData.split(",").pop() || ""
-          : rawData;
+        const cleanData = stripBase64Prefix(rawData);
+        const normalizedMime =
+          item?.mimeType === "application/pdf"
+            ? "application/pdf"
+            : "image/jpeg";
         if (cleanData) {
           attachedFiles.push({
             data: cleanData,
-            mimeType: item?.mimeType || "image/jpeg",
+            mimeType: normalizedMime,
             fileName: item?.fileName,
           });
         }
@@ -612,13 +590,15 @@ export async function POST(request: NextRequest) {
     }
   }
   if (attachedFiles.length === 0 && payload.fileBase64) {
-    const cleanSingle = payload.fileBase64.includes(",")
-      ? payload.fileBase64.split(",").pop() || ""
-      : payload.fileBase64;
+    const cleanSingle = stripBase64Prefix(payload.fileBase64);
+    const normalizedSingleMime =
+      payload.fileMimeType === "application/pdf"
+        ? "application/pdf"
+        : "image/jpeg";
     if (cleanSingle) {
       attachedFiles.push({
         data: cleanSingle,
-        mimeType: payload.fileMimeType || "image/jpeg",
+        mimeType: normalizedSingleMime,
         fileName: payload.fileName,
       });
     }
