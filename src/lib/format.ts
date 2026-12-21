@@ -21,8 +21,12 @@ const PRESERVED_ACRONYMS = new Set([
   "UP",
 ]);
 
+export function fixInstituteSpelling(name: string): string {
+  return name.replace(/\bTution\b/gi, "Tuition");
+}
+
 export function toInstituteTitleCase(name: string): string {
-  const trimmed = name.trim();
+  const trimmed = fixInstituteSpelling(name.trim());
   if (!trimmed) return "";
   return trimmed
     .split(/\s+/)

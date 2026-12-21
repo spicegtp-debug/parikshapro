@@ -128,24 +128,38 @@ export default function SettingsPage() {
       : "Free Trial Plan (3 Days / 5 Papers)";
   const trialPaperLimit = TRIAL_MAX_PAPERS;
   const isTrial = institute.subscription.plan === "trial";
+  const isAnnualActive =
+    institute.subscription.plan === "annual" && subState.category === "active";
   const displayedPaperCount = isTrial
     ? trialStatus.papersUsed
     : papersGeneratedCount;
   const progressPercent = isTrial
     ? Math.min(100, Math.round((displayedPaperCount / trialPaperLimit) * 100))
-    : Math.min(100, Math.max(12, papersGeneratedCount * 5));
+    : 100;
+
+  const isBillingTab = activeTab === "billing";
+  const pageHeading = isBillingTab
+    ? locale === "ml"
+      ? "ബില്ലിംഗും സബ്‌സ്‌ക്രിപ്ഷനും"
+      : "Billing & Subscription"
+    : t.title;
+  const pageSubtitle = isBillingTab
+    ? locale === "ml"
+      ? "നിങ്ങളുടെ ഇൻസ്റ്റിറ്റ്യൂട്ട് പ്ലാനും പേയ്‌മെന്റും പരീക്ഷാ പരിധികളും കൈകാര്യം ചെയ്യുക."
+      : "Manage your institute subscription plan, paper limits, and payment options."
+    : t.subtitle;
 
   return (
-    <AppShell pageTitle={t.title}>
+    <AppShell pageTitle={pageHeading}>
       <div className="mx-auto w-full max-w-6xl space-y-6 px-4 py-6 sm:px-6">
         {/* Page Header */}
         <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
           <div>
             <h1 className="text-xl font-semibold tracking-tight text-[#0F172A] dark:text-slate-100">
-              {t.title}
+              {pageHeading}
             </h1>
             <p className="mt-0.5 text-sm text-slate-500 dark:text-slate-100">
-              {t.subtitle}
+              {pageSubtitle}
             </p>
           </div>
 
@@ -322,21 +336,41 @@ export default function SettingsPage() {
                     </span>
                     <span className="font-semibold text-[#0F172A] dark:text-slate-100">
                       {displayedPaperCount} /{" "}
-                      {isTrial ? trialPaperLimit : "Unlimited"}
+                      {isTrial ? (
+                        trialPaperLimit
+                      ) : (
+                        <span
+                          title="Fair usage policy applies"
+                          className="cursor-help underline decoration-dotted underline-offset-2"
+                        >
+                          Unlimited
+                        </span>
+                      )}
                     </span>
                   </div>
-                  <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100 border border-[#E2E8F0] dark:border-slate-700 dark:bg-slate-800">
+                  <div
+                    className={`h-2 w-full overflow-hidden rounded-full border ${
+                      isTrial
+                        ? "border-[#E2E8F0] bg-slate-100 dark:border-slate-700 dark:bg-slate-800"
+                        : "border-emerald-200 bg-emerald-50 dark:border-emerald-800/60 dark:bg-emerald-950/50"
+                    }`}
+                  >
                     <div
                       className={`h-full transition-all ${
                         isTrial && trialStatus.isLocked
                           ? "bg-red-600"
                           : isTrial
                           ? "bg-[#0F172A] dark:bg-[#2563EB]"
-                          : "bg-[#2563EB]"
+                          : "bg-emerald-500/35 dark:bg-emerald-400/35"
                       }`}
                       style={{ width: `${progressPercent}%` }}
                     />
                   </div>
+                  {!isTrial && (
+                    <p className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-200">
+                      Fair usage policy applies
+                    </p>
+                  )}
                 </div>
 
                 <div className="flex items-center justify-between rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-4 py-3 dark:border-slate-700 dark:bg-slate-800">
@@ -446,13 +480,23 @@ export default function SettingsPage() {
                   </ul>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => void handleSelectPlan("annual")}
-                  className="mt-6 w-full rounded-md bg-[#F59E0B] px-4 py-2.5 text-xs font-bold text-[#0F172A] transition hover:bg-amber-400"
-                >
-                  Upgrade &amp; Save (Annual)
-                </button>
+                {isAnnualActive ? (
+                  <button
+                    type="button"
+                    disabled
+                    className="mt-6 w-full cursor-default rounded-md border border-[#E2E8F0] bg-slate-100 px-4 py-2.5 text-xs font-semibold text-slate-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                  >
+                    Current Plan
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => void handleSelectPlan("annual")}
+                    className="mt-6 w-full rounded-md bg-[#F59E0B] px-4 py-2.5 text-xs font-bold text-[#0F172A] transition hover:bg-amber-400"
+                  >
+                    Upgrade &amp; Save (Annual)
+                  </button>
+                )}
               </div>
             </div>
 
@@ -467,8 +511,8 @@ export default function SettingsPage() {
                     Offline Payment: Direct UPI / Bank Transfer
                   </p>
                   <p className="text-[11px] text-slate-500 dark:text-slate-100">
-                    Pay via academy bank account or UPI and get GST invoice
-                    activation.
+                    Pay via academy bank account or UPI and get payment receipt /
+                    invoice activation.
                   </p>
                 </div>
               </div>

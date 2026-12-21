@@ -6,6 +6,7 @@ import {
   DEFAULT_SAMPLE_PAPER,
   SAMPLE_LEADERBOARD,
 } from "@/lib/sample-data";
+import { fixInstituteSpelling } from "@/lib/format";
 import {
   Institute,
   InstituteBranding,
@@ -47,7 +48,10 @@ export function getAllInstitutesLocal(): Institute[] {
     if (!Array.isArray(parsed) || parsed.length === 0) {
       return DEFAULT_INSTITUTES_SEED;
     }
-    return parsed;
+    return parsed.map((inst) => ({
+      ...inst,
+      instituteName: fixInstituteSpelling(inst.instituteName || ""),
+    }));
   } catch {
     return DEFAULT_INSTITUTES_SEED;
   }
@@ -163,7 +167,11 @@ export function getBranding(): InstituteBranding {
       };
     }
     const parsed = JSON.parse(raw) as Partial<InstituteBranding>;
-    return { ...DEFAULT_BRANDING, ...parsed };
+    const merged = { ...DEFAULT_BRANDING, ...parsed };
+    return {
+      ...merged,
+      instituteName: fixInstituteSpelling(merged.instituteName || ""),
+    };
   } catch {
     return DEFAULT_BRANDING;
   }
