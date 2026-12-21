@@ -9,6 +9,7 @@ import {
   stripBase64Prefix,
   TRANSIENT_RETRY_DELAY_MS,
 } from "@/lib/gemini";
+import { checkAndConsumeDemoQuota } from "@/lib/rate-limit";
 import { buildFallbackQuestions } from "@/lib/sample-data";
 import { evaluateTrialSubscription } from "@/lib/trial";
 import {
@@ -229,6 +230,179 @@ function sanitizeQuestions(
   }
 
   return sanitized;
+}
+
+const STRAY_INDIC_REGEX =
+  /[\u0900-\u097F\u0980-\u09FF\u0A00-\u0A7F\u0A80-\u0AFF\u0B00-\u0B7F\u0B80-\u0BFF\u0C00-\u0C7F\u0C80-\u0CFF]/g;
+
+function containsStrayIndic(value: string): boolean {
+  if (!value) return false;
+  STRAY_INDIC_REGEX.lastIndex = 0;
+  return STRAY_INDIC_REGEX.test(value);
+}
+
+function stripStrayIndic(value: string): string {
+  if (!value) return value;
+  return value.replace(STRAY_INDIC_REGEX, "").replace(/\s{2,}/g, " ").trim();
+}
+
+function hasStrayIndicChars(questions: QuestionItem[]): boolean {
+  return questions.some(
+    (q) =>
+      containsStrayIndic(q.question) ||
+      containsStrayIndic(q.options.A) ||
+      containsStrayIndic(q.options.B) ||
+      containsStrayIndic(q.options.C) ||
+      containsStrayIndic(q.options.D) ||
+      containsStrayIndic(q.correctAnswer) ||
+      containsStrayIndic(q.explanation)
+  );
+}
+
+function sanitizeStrayIndicFromQuestions(
+  questions: QuestionItem[]
+): QuestionItem[] {
+  return questions.map((q) => {
+    const isMcq = (q.questionType || "mcq") === "mcq";
+    const cleanedAnswer = isMcq
+      ? q.correctAnswer
+      : stripStrayIndic(q.correctAnswer);
+    const cleanedExplanation = stripStrayIndic(q.explanation);
+    return {
+      ...q,
+      question: stripStrayIndic(q.question) || q.question,
+      options: isMcq
+        ? {
+            A: stripStrayIndic(q.options.A),
+            B: stripStrayIndic(q.options.B),
+            C: stripStrayIndic(q.options.C),
+            D: stripStrayIndic(q.options.D),
+          }
+        : { A: "", B: "", C: "", D: "" },
+      correctAnswer: cleanedAnswer,
+      explanation: cleanedExplanation || "SCERT / PSC പരീക്ഷാ വിശദീകരണം.",
+    };
+  });
+}
+
+function roundMarks(val: number): number {
+  return Math.round(val * 100) / 100;
+}
+
+function reconcileTotalMarks(
+  questions: QuestionItem[],
+  targetTotalMarks: number | undefined,
+  preset: ExamCoursePreset,
+  marksPerType: Partial<Record<QuestionType, number>>
+): QuestionItem[] {
+  if (
+    typeof targetTotalMarks !== "number" ||
+    Number.isNaN(targetTotalMarks) ||
+    targetTotalMarks <= 0 ||
+    questions.length === 0
+  ) {
+    return questions;
+  }
+
+  const target = roundMarks(targetTotalMarks);
+  const items = questions.map((q) => ({
+    ...q,
+    marks:
+      typeof q.marks === "number" && q.marks > 0
+        ? roundMarks(q.marks)
+        : getDefaultMarkForType(q.questionType || "mcq", preset, marksPerType),
+  }));
+
+  const currentSum = roundMarks(items.reduce((sum, q) => sum + q.marks, 0));
+  if (Math.abs(currentSum - target) < 0.01) {
+    return items;
+  }
+
+  // First preserve each question type's default mark (MCQ=1, Fill=1, Short=2, Essay=5).
+  for (const q of items) {
+    q.marks = roundMarks(
+      getDefaultMarkForType(q.questionType || "mcq", preset, marksPerType)
+    );
+  }
+
+  const defaultSum = roundMarks(items.reduce((sum, q) => sum + q.marks, 0));
+  const delta = roundMarks(target - defaultSum);
+  if (Math.abs(delta) < 0.01) {
+    return items;
+  }
+
+  const essayIdx: number[] = [];
+  const shortIdx: number[] = [];
+  const otherIdx: number[] = [];
+  for (let i = items.length - 1; i >= 0; i--) {
+    const t = items[i].questionType || "mcq";
+    if (t === "essay") essayIdx.push(i);
+    else if (t === "short") shortIdx.push(i);
+    else otherIdx.push(i);
+  }
+  const priorityIndices = [...essayIdx, ...shortIdx, ...otherIdx];
+  const minAllowed =
+    target >= items.length
+      ? 1
+      : Math.max(0.25, roundMarks(target / items.length));
+
+  if (delta > 0) {
+    const adjustPool =
+      essayIdx.length + shortIdx.length > 0
+        ? [...essayIdx, ...shortIdx]
+        : priorityIndices;
+    const wholeAdd = Math.floor(delta);
+    const fracAdd = roundMarks(delta - wholeAdd);
+    let remainingWhole = wholeAdd;
+    let cursor = 0;
+    while (remainingWhole > 0 && adjustPool.length > 0) {
+      const idx = adjustPool[cursor % adjustPool.length];
+      items[idx].marks = roundMarks(items[idx].marks + 1);
+      remainingWhole -= 1;
+      cursor++;
+    }
+    if (fracAdd > 0 && adjustPool.length > 0) {
+      const idx = adjustPool[0];
+      items[idx].marks = roundMarks(items[idx].marks + fracAdd);
+    }
+  } else {
+    let toSubtract = roundMarks(-delta);
+    for (const idx of priorityIndices) {
+      if (toSubtract <= 0.005) break;
+      const reducible = roundMarks(Math.max(0, items[idx].marks - minAllowed));
+      if (reducible <= 0) continue;
+      const take = Math.min(reducible, toSubtract);
+      items[idx].marks = roundMarks(items[idx].marks - take);
+      toSubtract = roundMarks(toSubtract - take);
+    }
+  }
+
+  const finalSum = roundMarks(items.reduce((sum, q) => sum + q.marks, 0));
+  const residual = roundMarks(target - finalSum);
+  if (Math.abs(residual) >= 0.01) {
+    let applied = false;
+    for (const idx of priorityIndices) {
+      const candidate = roundMarks(items[idx].marks + residual);
+      if (candidate > 0) {
+        items[idx].marks = candidate;
+        applied = true;
+        break;
+      }
+    }
+    if (!applied) {
+      const even = Math.max(0.25, roundMarks(target / items.length));
+      for (let i = 0; i < items.length; i++) {
+        items[i].marks = even;
+      }
+      const partialSum = roundMarks(even * (items.length - 1));
+      const lastMark = roundMarks(target - partialSum);
+      if (lastMark > 0) {
+        items[items.length - 1].marks = lastMark;
+      }
+    }
+  }
+
+  return items;
 }
 
 function extractJsonArray(rawText: string): unknown[] {
@@ -498,6 +672,88 @@ async function generateWithGroq({
   return { questions, modelUsed: modelName };
 }
 
+async function enforceMalayalamPurity({
+  questions,
+  language,
+  groqApiKey,
+  geminiApiKey,
+  modelUsed,
+  preset,
+  allowedFormats,
+  marksPerType,
+  batchIndex,
+}: {
+  questions: QuestionItem[];
+  language: ExamLanguage;
+  groqApiKey?: string;
+  geminiApiKey?: string;
+  modelUsed: string;
+  preset: ExamCoursePreset;
+  allowedFormats: QuestionType[];
+  marksPerType: Partial<Record<QuestionType, number>>;
+  batchIndex: number;
+}): Promise<QuestionItem[]> {
+  if (language !== "Malayalam" || !hasStrayIndicChars(questions)) {
+    return questions;
+  }
+
+  console.warn(
+    `[/api/generate] Stray non-Malayalam Indic script detected in ${modelUsed}; running corrective rewrite.`
+  );
+
+  const rewriteSystem = `You are a Malayalam language proofreader. ${MALAYALAM_STRICT_RULE} Return ONLY raw JSON {"questions":[...]} with NO markdown.`;
+  const rewritePrompt = `Rewrite every "question", "options", "correctAnswer", and "explanation" in this JSON strictly in pure Malayalam script (മലയാളം, Unicode U+0D00-U+0D7F) and English technical terms only. Remove ALL Hindi/Devanagari, Tamil, Gujarati, Bengali, Gurmukhi, Oriya, Telugu, and Kannada characters. Keep "questionType", "marks", and MCQ answer letters unchanged.
+${JSON.stringify({ questions })}`;
+
+  let candidate = questions;
+  try {
+    if (groqApiKey && GROQ_MODEL_CHAIN.includes(modelUsed as (typeof GROQ_MODEL_CHAIN)[number])) {
+      const retry = await generateWithGroq({
+        groqApiKey,
+        modelName: modelUsed,
+        systemInstruction: rewriteSystem,
+        prompt: rewritePrompt,
+        maxOutputTokens: 2600,
+        preset,
+        allowedFormats,
+        marksPerType,
+        batchIndex,
+      });
+      if (retry.questions.length > 0) {
+        candidate = retry.questions;
+      }
+    } else if (geminiApiKey) {
+      const genAI = new GoogleGenerativeAI(geminiApiKey);
+      const model = genAI.getGenerativeModel({
+        model: GEMINI_MODEL_CHAIN[0],
+        generationConfig: {
+          responseMimeType: "application/json",
+          temperature: 0.2,
+          maxOutputTokens: 2600,
+        },
+      });
+      const res = await model.generateContent([rewritePrompt]);
+      const parsed = extractJsonArray(res.response.text());
+      const cleaned = sanitizeQuestions(
+        parsed,
+        preset,
+        allowedFormats,
+        marksPerType,
+        `ai-ml-${Date.now()}-b${batchIndex + 1}`
+      );
+      if (cleaned.length > 0) {
+        candidate = cleaned;
+      }
+    }
+  } catch (rewriteErr) {
+    console.error("[/api/generate] Malayalam purity rewrite failed:", rewriteErr);
+  }
+
+  return hasStrayIndicChars(candidate)
+    ? sanitizeStrayIndicFromQuestions(candidate)
+    : candidate;
+}
+
 async function generateBatch({
   groqApiKey,
   geminiApiKey,
@@ -638,7 +894,7 @@ Source: ${combinedSource}`;
   if (groqApiKey && groqReadyWithText) {
     for (const groqModel of GROQ_MODEL_CHAIN) {
       try {
-        return await generateWithGroq({
+        const res = await generateWithGroq({
           groqApiKey,
           modelName: groqModel,
           systemInstruction,
@@ -649,6 +905,18 @@ Source: ${combinedSource}`;
           marksPerType,
           batchIndex,
         });
+        const purified = await enforceMalayalamPurity({
+          questions: res.questions,
+          language,
+          groqApiKey,
+          geminiApiKey,
+          modelUsed: res.modelUsed,
+          preset,
+          allowedFormats,
+          marksPerType,
+          batchIndex,
+        });
+        return { questions: purified, modelUsed: res.modelUsed };
       } catch (groqErr) {
         lastError = groqErr;
         console.error(
@@ -703,7 +971,18 @@ Source: ${combinedSource}`;
           if (questions.length === 0) {
             throw new Error(`${modelName} returned 0 valid questions.`);
           }
-          return { questions, modelUsed: modelName };
+          const purified = await enforceMalayalamPurity({
+            questions,
+            language,
+            groqApiKey,
+            geminiApiKey,
+            modelUsed: modelName,
+            preset,
+            allowedFormats,
+            marksPerType,
+            batchIndex,
+          });
+          return { questions: purified, modelUsed: modelName };
         } catch (err) {
           lastError = err;
           console.error(
@@ -910,6 +1189,31 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  // Lightweight cooldown + daily cap guard for demo / non-owner requests
+  const rateLimit = await checkAndConsumeDemoQuota(request, {
+    instituteId: payload.instituteId,
+    email: resolvedEmail || payload.email,
+    subscription: subscriptionToCheck,
+    isOcrOnly: payload.mode === "ocr",
+  });
+  if (!rateLimit.allowed) {
+    return NextResponse.json(
+      {
+        error: "DEMO_RATE_LIMIT",
+        rateLimited: true,
+        reason: rateLimit.reason,
+        retryAfterSeconds: rateLimit.retryAfterSeconds,
+        message: rateLimit.message,
+      },
+      {
+        status: 429,
+        headers: rateLimit.retryAfterSeconds
+          ? { "Retry-After": String(rateLimit.retryAfterSeconds) }
+          : undefined,
+      }
+    );
+  }
+
   const groqApiKey = process.env.GROQ_API_KEY?.trim();
   const geminiApiKey = process.env.GEMINI_API_KEY?.trim();
 
@@ -972,8 +1276,18 @@ export async function POST(request: NextRequest) {
       marksPerType,
       totalMarks,
     });
+    const reconciledFallback = reconcileTotalMarks(
+      fallbackQuestions,
+      totalMarks,
+      preset,
+      marksPerType
+    );
+    const actualFallbackMarks = roundMarks(
+      reconciledFallback.reduce((sum, q) => sum + (q.marks || 1), 0)
+    );
     return NextResponse.json({
-      questions: fallbackQuestions,
+      questions: reconciledFallback,
+      totalMarks: actualFallbackMarks,
       preset: {
         id: preset.id,
         name: preset.name,
@@ -1025,8 +1339,19 @@ export async function POST(request: NextRequest) {
       throw new Error("AI returned 0 valid questions.");
     }
 
+    const reconciled = reconcileTotalMarks(
+      combined,
+      totalMarks,
+      preset,
+      marksPerType
+    );
+    const actualTotalMarks = roundMarks(
+      reconciled.reduce((sum, q) => sum + (q.marks || 1), 0)
+    );
+
     return NextResponse.json({
-      questions: combined,
+      questions: reconciled,
+      totalMarks: actualTotalMarks,
       preset: {
         id: preset.id,
         name: preset.name,

@@ -45,7 +45,11 @@ import {
   getExamPresetById,
 } from "@/lib/exam-presets";
 import { syncPaperToFirestore } from "@/lib/firestore-service";
-import { DEFAULT_INSTITUTE } from "@/lib/sample-data";
+import {
+  DEFAULT_INSTITUTE,
+  DEFAULT_SAMPLE_PAPER,
+  SAMPLE_SCERT_SSLC_ML_PAPER,
+} from "@/lib/sample-data";
 import { buildShareableQuizUrl, buildWhatsAppShareUrl } from "@/lib/share";
 import {
   getSubscriptionDisplayState,
@@ -268,6 +272,7 @@ export default function CreatePage() {
   const [ocrHint, setOcrHint] = useState("");
   const [error, setError] = useState("");
   const [canRegenerate, setCanRegenerate] = useState(false);
+  const [rateLimited, setRateLimited] = useState(false);
   const [generatedPaper, setGeneratedPaper] = useState<Paper | null>(null);
   const [activeInstitute, setActiveInstitute] =
     useState<Institute>(DEFAULT_INSTITUTE);
@@ -728,9 +733,36 @@ export default function CreatePage() {
     }
   };
 
+  const handleLoadSamplePaper = (kind?: "scert" | "psc") => {
+    setError("");
+    setCanRegenerate(false);
+    setRateLimited(false);
+
+    const chosenKind =
+      kind ?? (categoryId === "kerala-psc" ? "psc" : "scert");
+    const template =
+      chosenKind === "psc" ? DEFAULT_SAMPLE_PAPER : SAMPLE_SCERT_SSLC_ML_PAPER;
+
+    const loadedPaper: Paper = {
+      ...template,
+      id: `sample-${chosenKind}-${Date.now()}`,
+      instituteId: activeInstitute.id || getOrCreateInstituteId(),
+      createdAt: new Date().toISOString(),
+      questions: template.questions.map((q) => ({
+        ...q,
+        options: { ...q.options },
+      })),
+    };
+
+    saveActivePaper(loadedPaper);
+    void syncPaperToFirestore(loadedPaper, getBranding());
+    setGeneratedPaper(loadedPaper);
+  };
+
   const runGeneration = async () => {
     setError("");
     setCanRegenerate(false);
+    setRateLimited(false);
 
     if (ocrRunning) {
       setError("Please wait a moment while text scanning completes.");
@@ -803,7 +835,9 @@ export default function CreatePage() {
       const rawResponseText = await res.text();
       let data: {
         questions?: QuestionItem[];
+        totalMarks?: number;
         usedFallback?: boolean;
+        rateLimited?: boolean;
         message?: string;
         error?: string;
       } = {};
@@ -831,6 +865,15 @@ export default function CreatePage() {
           );
           return;
         }
+        if (res.status === 429 || data.rateLimited) {
+          setRateLimited(true);
+          setCanRegenerate(false);
+          setError(
+            data.message ||
+              "Daily free demo limit reached. Try the instant Sample Paper below or contact +91 9744311855 for unlimited access."
+          );
+          return;
+        }
         if (res.status === 403 && data.error === "TRIAL_EXPIRED") {
           setError(
             data.message ||
@@ -853,9 +896,12 @@ export default function CreatePage() {
         setError("Server busy — tap to regenerate");
         return;
       }
-      const computedMaxMarks = Number(
-        questions.reduce((sum, q) => sum + (q.marks || 1), 0).toFixed(2)
-      );
+      const computedMaxMarks =
+        typeof data.totalMarks === "number" && data.totalMarks > 0
+          ? Number(data.totalMarks.toFixed(2))
+          : Number(
+              questions.reduce((sum, q) => sum + (q.marks || 1), 0).toFixed(2)
+            );
       const autoTitle =
         paperTitle.trim() ||
         `${activePreset.name} — ${language} (${questions.length} Qs)`;
@@ -927,13 +973,23 @@ export default function CreatePage() {
               build structured question papers.
             </p>
           </div>
-          <Link
-            href="/paper"
-            className="inline-flex items-center gap-1.5 rounded-md border border-[#E2E8F0] bg-white px-3.5 py-2 text-xs font-medium text-[#0F172A] hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:hover:bg-slate-800"
-          >
-            <FileText className="h-4 w-4 text-slate-500 dark:text-slate-100" />
-            View Active Paper
-          </Link>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => handleLoadSamplePaper("scert")}
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-md border border-[#2563EB]/30 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-[#2563EB] transition hover:bg-blue-100 dark:border-sky-400/40 dark:bg-blue-950/60 dark:text-sky-200 dark:hover:bg-blue-900/60"
+            >
+              <BookOpen className="h-3.5 w-3.5" />
+              Try Sample Paper
+            </button>
+            <Link
+              href="/paper"
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-md border border-[#E2E8F0] bg-white px-3.5 py-2 text-xs font-medium text-[#0F172A] hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:hover:bg-slate-800"
+            >
+              <FileText className="h-4 w-4 text-slate-500 dark:text-slate-100" />
+              View Active Paper
+            </Link>
+          </div>
         </div>
 
         {/* Contextual Subscription Grace / Expired Banner */}
@@ -1627,21 +1683,56 @@ export default function CreatePage() {
             </div>
 
             {error && (
-              <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-500/40 dark:bg-amber-950/60 dark:text-amber-100">
-                <div className="flex items-start gap-2">
-                  <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-300" />
-                  <span className="font-medium">{error}</span>
+              <div
+                className={`space-y-2.5 rounded-xl border p-3 text-xs ${
+                  rateLimited
+                    ? "border-blue-200 bg-blue-50 text-slate-900 dark:border-sky-500/40 dark:bg-blue-950/60 dark:text-slate-100"
+                    : "border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-500/40 dark:bg-amber-950/60 dark:text-amber-100"
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2.5">
+                  <div className="flex items-start gap-2">
+                    <AlertCircle
+                      className={`h-4 w-4 shrink-0 mt-0.5 ${
+                        rateLimited
+                          ? "text-[#2563EB] dark:text-sky-300"
+                          : "text-amber-600 dark:text-amber-300"
+                      }`}
+                    />
+                    <span className="font-medium leading-relaxed">{error}</span>
+                  </div>
+                  {canRegenerate && (
+                    <button
+                      type="button"
+                      disabled={loading}
+                      onClick={() => void runGeneration()}
+                      className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-md bg-[#0F172A] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-slate-800 disabled:opacity-60 dark:bg-[#2563EB] dark:hover:bg-blue-600"
+                    >
+                      <RefreshCw className="h-3.5 w-3.5" />
+                      Regenerate
+                    </button>
+                  )}
                 </div>
-                {canRegenerate && (
-                  <button
-                    type="button"
-                    disabled={loading}
-                    onClick={() => void runGeneration()}
-                    className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-md bg-[#0F172A] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-slate-800 disabled:opacity-60 dark:bg-[#2563EB] dark:hover:bg-blue-600"
-                  >
-                    <RefreshCw className="h-3.5 w-3.5" />
-                    Regenerate
-                  </button>
+
+                {rateLimited && (
+                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                    <button
+                      type="button"
+                      onClick={() => handleLoadSamplePaper("scert")}
+                      className="inline-flex min-h-[36px] items-center gap-1.5 rounded-md bg-[#0F172A] px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-[#2563EB] dark:hover:bg-blue-600"
+                    >
+                      <BookOpen className="h-3.5 w-3.5" />
+                      Try Sample Paper (20m SSLC)
+                    </button>
+                    <a
+                      href="https://wa.me/919744311855?text=Hi%2C%20I%20would%20like%20unlimited%20access%20for%20ParikshaPro."
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex min-h-[36px] items-center rounded-md border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 dark:border-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-200"
+                    >
+                      WhatsApp +91 9744311855
+                    </a>
+                  </div>
                 )}
               </div>
             )}
@@ -1704,6 +1795,24 @@ export default function CreatePage() {
                   generate structured questions ready for A4 print, OMR sheets,
                   and online mock tests.
                 </p>
+                <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleLoadSamplePaper("scert")}
+                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-md bg-[#0F172A] px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-[#2563EB] dark:hover:bg-blue-600"
+                  >
+                    <BookOpen className="h-3.5 w-3.5" />
+                    Try SCERT SSLC Sample (20 Marks)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleLoadSamplePaper("psc")}
+                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-md border border-[#E2E8F0] bg-white px-4 py-2 text-xs font-semibold text-[#0F172A] hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:hover:bg-slate-700"
+                  >
+                    Try Kerala PSC Sample
+                  </button>
+                </div>
+
                 <div className="mt-6 grid grid-cols-1 gap-3 text-left sm:grid-cols-3">
                   <div className="rounded-md border border-[#E2E8F0] bg-[#F8FAFC] p-3 dark:border-slate-700 dark:bg-slate-800/70">
                     <p className="text-xs font-semibold text-[#0F172A] dark:text-slate-100">
