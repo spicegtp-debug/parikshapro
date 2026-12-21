@@ -3,34 +3,34 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 
 const SPLASH_SESSION_KEY = "parikshapro_splash_seen";
+const SPLASH_DURATION_MS = 4000;
 const FADE_DURATION_MS = 450;
-const SAFETY_TIMEOUT_MS = 6000;
-const FALLBACK_DISMISS_MS = 2800;
-const REDUCED_MOTION_DISMISS_MS = 700;
-const VIDEO_STALL_CHECK_MS = 2000;
+const SAFETY_TIMEOUT_MS = 5500;
+const REDUCED_MOTION_HOLD_MS = 1400;
 
 export default function WelcomeLoader() {
   const [hidden, setHidden] = useState(false);
   const [fadingOut, setFadingOut] = useState(false);
-  const [usePosterFallback, setUsePosterFallback] = useState(false);
+  const [useImageFallback, setUseImageFallback] = useState(false);
   const [reducedMotion, setReducedMotion] = useState(false);
-  const [posterSrc, setPosterSrc] = useState("/parikshapro-welcome-loader.jpg");
+  const [fallbackSrc, setFallbackSrc] = useState(
+    "/parikshapro-welcome-loader.jpg"
+  );
+  const [mediaFilter, setMediaFilter] = useState<string>(
+    "brightness(1.09) contrast(1.16)"
+  );
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const dismissedRef = useRef(false);
   const fadeTimerRef = useRef<number | null>(null);
+  const mainTimerRef = useRef<number | null>(null);
   const safetyTimerRef = useRef<number | null>(null);
-  const fallbackTimerRef = useRef<number | null>(null);
-  const stallTimerRef = useRef<number | null>(null);
 
   const clearTimers = useCallback(() => {
     if (fadeTimerRef.current !== null) window.clearTimeout(fadeTimerRef.current);
+    if (mainTimerRef.current !== null) window.clearTimeout(mainTimerRef.current);
     if (safetyTimerRef.current !== null)
       window.clearTimeout(safetyTimerRef.current);
-    if (fallbackTimerRef.current !== null)
-      window.clearTimeout(fallbackTimerRef.current);
-    if (stallTimerRef.current !== null)
-      window.clearTimeout(stallTimerRef.current);
   }, []);
 
   const markSessionSeen = useCallback(() => {
@@ -46,6 +46,10 @@ export default function WelcomeLoader() {
     if (dismissedRef.current) return;
     dismissedRef.current = true;
     markSessionSeen();
+
+    if (videoRef.current && !videoRef.current.paused) {
+      videoRef.current.pause();
+    }
     setFadingOut(true);
 
     if (fadeTimerRef.current !== null) {
@@ -56,16 +60,36 @@ export default function WelcomeLoader() {
     }, FADE_DURATION_MS);
   }, [markSessionSeen]);
 
-  const activatePosterFallback = useCallback(() => {
-    if (dismissedRef.current) return;
-    setUsePosterFallback(true);
-    if (fallbackTimerRef.current !== null) {
-      window.clearTimeout(fallbackTimerRef.current);
+  const handleVideoLoadedData = useCallback(() => {
+    const videoEl = videoRef.current;
+    if (!videoEl) return;
+    videoEl.playbackRate = 1.0;
+
+    try {
+      const w = videoEl.videoWidth;
+      const h = videoEl.videoHeight;
+      if (!w || !h) return;
+
+      const sampleCanvas = document.createElement("canvas");
+      sampleCanvas.width = 16;
+      sampleCanvas.height = 16;
+      const ctx = sampleCanvas.getContext("2d", { willReadFrequently: true });
+      if (!ctx) return;
+
+      // Sample top-left video perimeter pixel to crush any off-white tint to #FFFFFF.
+      ctx.drawImage(videoEl, 0, 0, 16, 16, 0, 0, 16, 16);
+      const pixel = ctx.getImageData(4, 4, 1, 1).data;
+      const minChannel = Math.min(pixel[0], pixel[1], pixel[2]);
+      if (minChannel >= 225 && minChannel < 255) {
+        const tunedBrightness = Number(
+          Math.min(1.16, Math.max(1.09, (255 / minChannel) * 1.04)).toFixed(3)
+        );
+        setMediaFilter(`brightness(${tunedBrightness}) contrast(1.16)`);
+      }
+    } catch {
+      // Keep default white-point CSS filter if canvas sampling is unavailable.
     }
-    fallbackTimerRef.current = window.setTimeout(() => {
-      triggerFadeOut();
-    }, FALLBACK_DISMISS_MS);
-  }, [triggerFadeOut]);
+  }, []);
 
   useEffect(() => {
     let alreadySeen = false;
@@ -90,13 +114,13 @@ export default function WelcomeLoader() {
     if (prefersReduced) {
       const raf = requestAnimationFrame(() => {
         setReducedMotion(true);
-        setUsePosterFallback(true);
+        setUseImageFallback(true);
       });
-      fallbackTimerRef.current = window.setTimeout(() => {
+      mainTimerRef.current = window.setTimeout(() => {
         triggerFadeOut();
-      }, REDUCED_MOTION_DISMISS_MS);
+      }, REDUCED_MOTION_HOLD_MS);
       safetyTimerRef.current = window.setTimeout(() => {
-        triggerFadeOut();
+        setHidden(true);
       }, SAFETY_TIMEOUT_MS);
 
       return () => {
@@ -105,37 +129,34 @@ export default function WelcomeLoader() {
       };
     }
 
-    // Hard 6-second safety cap so splash never blocks the app
-    safetyTimerRef.current = window.setTimeout(() => {
+    // Lock splash display to 4 full seconds on mount (only Skip dismisses earlier)
+    mainTimerRef.current = window.setTimeout(() => {
       triggerFadeOut();
+    }, SPLASH_DURATION_MS);
+
+    // Hard 5.5s safety fallback guarantees cleanup after fade-out
+    safetyTimerRef.current = window.setTimeout(() => {
+      markSessionSeen();
+      setFadingOut(true);
+      setHidden(true);
     }, SAFETY_TIMEOUT_MS);
 
     const videoEl = videoRef.current;
     if (videoEl) {
       videoEl.muted = true;
+      videoEl.playbackRate = 1.0;
       const playPromise = videoEl.play();
       if (playPromise && typeof playPromise.catch === "function") {
         playPromise.catch(() => {
-          activatePosterFallback();
+          setUseImageFallback(true);
         });
       }
-
-      // If video fails to start progressing within 2s (offline/slow), fall back to poster + shimmer
-      stallTimerRef.current = window.setTimeout(() => {
-        if (
-          !dismissedRef.current &&
-          videoEl.currentTime === 0 &&
-          (videoEl.paused || videoEl.readyState < 2)
-        ) {
-          activatePosterFallback();
-        }
-      }, VIDEO_STALL_CHECK_MS);
     }
 
     return () => {
       clearTimers();
     };
-  }, [activatePosterFallback, clearTimers, triggerFadeOut]);
+  }, [clearTimers, markSessionSeen, triggerFadeOut]);
 
   if (hidden) return null;
 
@@ -144,45 +165,36 @@ export default function WelcomeLoader() {
       id="parikshapro-welcome-loader"
       role="status"
       aria-label="Loading ParikshaPro"
-      className={`no-print fixed inset-0 z-[100] flex flex-col items-center justify-center bg-white transition-all duration-[450ms] ease-out ${
-        fadingOut
-          ? "pointer-events-none scale-[1.02] opacity-0"
-          : "scale-100 opacity-100"
+      className={`no-print fixed inset-0 z-[100] flex flex-col items-center justify-center bg-white transition-opacity duration-[450ms] ease-out ${
+        fadingOut ? "pointer-events-none opacity-0" : "opacity-100"
       }`}
     >
       {/* Subtle Skip Button */}
       <button
         type="button"
         onClick={triggerFadeOut}
-        className="absolute right-4 top-4 z-10 rounded-md px-3 py-1.5 text-xs font-medium text-slate-400 transition hover:text-slate-700 sm:right-6 sm:top-6"
+        className="absolute right-4 top-4 z-10 px-3 py-1.5 text-xs font-medium text-slate-400 transition hover:text-slate-700 sm:right-6 sm:top-6"
       >
         Skip
       </button>
 
-      {/* Centered Logo Video / Poster Fallback */}
-      <div className="relative flex items-center justify-center px-4">
-        {usePosterFallback ? (
-          <div className="relative overflow-hidden">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={posterSrc}
-              alt="ParikshaPro — The RankMaker AI Engine"
-              onError={() => {
-                if (posterSrc === "/parikshapro-welcome-loader.jpg") {
-                  setPosterSrc("/parikshapro-welcome-loader.gif");
-                } else if (posterSrc !== "/parikshapro-logo.jpg") {
-                  setPosterSrc("/parikshapro-logo.jpg");
-                }
-              }}
-              className="h-auto max-h-[88dvh] w-auto max-w-[92vw] object-contain mix-blend-multiply brightness-[1.03] contrast-[1.05]"
-            />
-            {!reducedMotion && (
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-0 -translate-x-full bg-gradient-to-r from-transparent via-white/45 to-transparent animate-[parikshapro-shimmer_1.6s_ease-in-out_infinite]"
-              />
-            )}
-          </div>
+      {/* Seamless Pure-White Video / Static Fallback */}
+      <div className="relative flex items-center justify-center bg-white px-4">
+        {useImageFallback ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={fallbackSrc}
+            alt="ParikshaPro — The RankMaker AI Engine"
+            style={{ filter: mediaFilter }}
+            onError={() => {
+              if (fallbackSrc === "/parikshapro-welcome-loader.jpg") {
+                setFallbackSrc("/parikshapro-welcome-loader.gif");
+              } else if (fallbackSrc !== "/parikshapro-logo.jpg") {
+                setFallbackSrc("/parikshapro-logo.jpg");
+              }
+            }}
+            className="welcome-media-seamless block h-auto max-h-[88dvh] w-auto max-w-[92vw] object-contain"
+          />
         ) : (
           <video
             ref={videoRef}
@@ -191,24 +203,22 @@ export default function WelcomeLoader() {
             muted
             playsInline
             preload="auto"
-            poster="/parikshapro-welcome-loader.jpg"
-            onEnded={triggerFadeOut}
-            onError={activatePosterFallback}
-            className="h-auto max-h-[88dvh] w-auto max-w-[92vw] object-contain mix-blend-multiply brightness-[1.03] contrast-[1.05]"
+            style={{ filter: mediaFilter }}
+            onLoadedData={handleVideoLoadedData}
+            onError={() => setUseImageFallback(true)}
+            className="welcome-media-seamless block h-auto max-h-[88dvh] w-auto max-w-[92vw] object-contain"
           />
         )}
       </div>
 
-      {/* Ultra-thin Emerald-to-Gold Progress Bar */}
+      {/* Ultra-thin Emerald-to-Gold 4-Second Progress Bar */}
       <div className="fixed bottom-6 left-1/2 -translate-x-1/2 sm:bottom-8">
         <div className="h-[3px] w-40 overflow-hidden rounded-full bg-slate-100">
           <div
             className={`h-full rounded-full bg-gradient-to-r from-emerald-500 via-teal-400 to-[#F59E0B] ${
               reducedMotion
-                ? "w-full"
-                : fadingOut
-                ? "w-full transition-all duration-300"
-                : "animate-[parikshapro-bar-fill_5.2s_cubic-bezier(0.22,1,0.36,1)_forwards]"
+                ? "w-full transition-opacity duration-[450ms]"
+                : "animate-[parikshapro-bar-fill_4s_linear_forwards]"
             }`}
           />
         </div>

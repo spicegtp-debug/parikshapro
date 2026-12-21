@@ -34,6 +34,42 @@ html.dark body {
   color: #f1f5f9;
 }
 
+/* Prevent repeat splash flash in the same session before React mounts */
+html[data-splash-seen="1"] #parikshapro-welcome-loader {
+  display: none !important;
+}
+
+/* Crush off-white compression tints to pure #FFFFFF and feather perimeter edges */
+.welcome-media-seamless {
+  filter: brightness(1.09) contrast(1.16);
+  -webkit-mask-image:
+    linear-gradient(to bottom, transparent 0%, #000 8%, #000 92%, transparent 100%),
+    linear-gradient(to right, transparent 0%, #000 6%, #000 94%, transparent 100%);
+  mask-image:
+    linear-gradient(to bottom, transparent 0%, #000 8%, #000 92%, transparent 100%),
+    linear-gradient(to right, transparent 0%, #000 6%, #000 94%, transparent 100%);
+  -webkit-mask-composite: source-in;
+  mask-composite: intersect;
+}
+
+@keyframes parikshapro-bar-fill {
+  0% {
+    width: 6%;
+  }
+  100% {
+    width: 100%;
+  }
+}
+
+@keyframes parikshapro-shimmer {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(100%);
+  }
+}
+
 /* Crisp Malayalam & Tamil rendering */
 .font-malayalam {
   font-family: var(--font-malayalam), var(--font-tamil), var(--font-inter), sans-serif;
