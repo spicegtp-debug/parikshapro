@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Inter, Noto_Sans_Malayalam, Noto_Sans_Tamil } from "next/font/google";
 import PwaServiceWorker from "@/components/PwaServiceWorker";
+import WelcomeLoader from "@/components/WelcomeLoader";
 import "./globals.css";
 
 const inter = Inter({
@@ -56,11 +57,12 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       <head>
         <script
           dangerouslySetInnerHTML={{
-            __html: `(function(){try{if(localStorage.getItem('parikshapro_theme_v1')==='dark'){document.documentElement.classList.add('dark');}}catch(e){}})();`,
+            __html: `(function(){try{if(localStorage.getItem('parikshapro_theme_v1')==='dark'){document.documentElement.classList.add('dark');}if(sessionStorage.getItem('parikshapro_splash_seen')==='1'){document.documentElement.setAttribute('data-splash-seen','1');}}catch(e){}})();`,
           }}
         />
       </head>
       <body className="min-h-full flex flex-col bg-white dark:bg-slate-950 text-[#0F172A] dark:text-slate-100 selection:bg-[#2563EB]/15 selection:text-[#0F172A] dark:selection:text-slate-100">
+        <WelcomeLoader />
         <PwaServiceWorker />
         {children}
       </body>
