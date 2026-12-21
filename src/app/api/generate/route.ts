@@ -334,79 +334,61 @@ async function generateBatch({
 
   const languageGuide =
     language === "Malayalam"
-      ? "Write all questions, options, correct answers, and explanations in crisp, grammatically accurate Malayalam Unicode."
+      ? "Write everything in crisp Malayalam Unicode."
       : language === "Tamil"
-      ? "Write all questions, options, correct answers, and explanations in crisp, grammatically accurate Tamil Unicode (சமச்சீர் கல்வி / தேர்வுத் தமிழ்)."
+      ? "Write everything in crisp Tamil Unicode."
       : language === "Bilingual"
-      ? `Write questions and options in Bilingual format (${bilingualPair}) and provide clear explanations. Return strictly valid JSON with properly escaped quotes.`
-      : "Write all questions, options, and explanations in clear academic English.";
+      ? `Write questions and options in Bilingual format (${bilingualPair}); escape JSON quotes properly.`
+      : "Write everything in clear academic English.";
 
   const batchNote =
     totalBatches > 1
-      ? `This is batch ${batchIndex + 1} of ${totalBatches}. Generate ${batchCount} distinct, non-overlapping questions covering different sub-concepts from the material.`
-      : `Generate exactly ${batchCount} high-yield questions.`;
+      ? `Batch ${batchIndex + 1}/${totalBatches}: generate ${batchCount} unique non-overlapping questions.`
+      : `Generate exactly ${batchCount} questions.`;
 
   const formatLabels = allowedFormats
     .map((f) => {
       const m = getDefaultMarkForType(f, preset, marksPerType);
-      if (f === "mcq") return `MCQ Objective ("questionType": "mcq", "marks": ${m})`;
-      if (f === "fill_blank")
-        return `Fill in the Blanks ("questionType": "fill_blank", "marks": ${m}, include a visible ________ blank in "question")`;
-      if (f === "short")
-        return `Short Answer ("questionType": "short", "marks": ${m})`;
-      return `Long Answer / Essay ("questionType": "essay", "marks": ${m})`;
+      if (f === "mcq") return `mcq(${m}m)`;
+      if (f === "fill_blank") return `fill_blank(${m}m, include ________)`;
+      if (f === "short") return `short(${m}m)`;
+      return `essay(${m}m)`;
     })
-    .join("; ");
+    .join(", ");
 
-  const formatRulesGuide = `Requested Question Formats & Marking Scheme:
-- Allowed formats ONLY: ${allowedFormats.join(", ")}.
-- Format & Mark assignments: ${formatLabels}.
-${
-  allowedFormats.length > 1
-    ? "- Distribute the questions balanced across these selected formats."
-    : `- ALL questions MUST have "questionType": "${allowedFormats[0]}".`
-}
-${
-  typeof totalMarks === "number" && totalMarks > 0 && totalBatches === 1
-    ? `- Target Total Marks across these ${batchCount} questions: ${totalMarks} marks.`
-    : ""
-}
-- For "mcq": include 4 distinct options in "options": {"A": "...", "B": "...", "C": "...", "D": "..."} and set "correctAnswer" to "A", "B", "C", or "D".
-- For "fill_blank", "short", and "essay": set "options": {"A": "", "B": "", "C": "", "D": ""}, put the exact expected answer / model answer points in "correctAnswer", and put the marking rubric / explanation in "explanation".`;
+  const formatRulesGuide = `Formats: ${formatLabels}. ${
+    allowedFormats.length > 1
+      ? "Mix across these formats."
+      : `All items must have "questionType": "${allowedFormats[0]}".`
+  }${
+    typeof totalMarks === "number" && totalMarks > 0 && totalBatches === 1
+      ? ` Target total marks: ${totalMarks}.`
+      : ""
+  } For mcq: fill options A-D and set correctAnswer to "A"|"B"|"C"|"D". For non-mcq: set options A-D to "" and put the model answer in correctAnswer.`;
 
-  const prompt = `You are ParikshaPro RankMaker AI, an expert exam paper setter for Indian tuition centers and coaching academies.
-
-${batchNote}
-
-${languageGuide}
-
-Exam Preset & Rules (${preset.categoryLabel} — ${preset.name}):
-${preset.aiPromptGuide}
-
+  const prompt = `You are ParikshaPro Exam Setter. ${batchNote} ${languageGuide}
+Preset (${preset.categoryLabel} - ${preset.name}): ${preset.aiPromptGuide}
 ${formatRulesGuide}
+Keep each "explanation" concise (1 sentence). Return ONLY a JSON array:
+[{"question":"...","options":{"A":"...","B":"...","C":"...","D":"..."},"correctAnswer":"...","explanation":"...","questionType":"${allowedFormats[0]}","marks":${getDefaultMarkForType(allowedFormats[0], preset, marksPerType)}}]
+Source: ${
+    text
+      ? text
+      : attachedFiles.length > 1
+      ? `Combine concepts across all ${attachedFiles.length} attached pages.`
+      : "Use the attached page."
+  }`;
 
-Extract concepts accurately from the provided study material (image/PDF/syllabus notes). If the material is brief, expand thoughtfully using authentic curriculum knowledge matching ${preset.name}.
-
-Return STRICT JSON ONLY as an array of objects with this exact structure:
-[
-  {
-    "question": "...",
-    "options": { "A": "...", "B": "...", "C": "...", "D": "..." },
-    "correctAnswer": "...",
-    "explanation": "...",
-    "questionType": "${allowedFormats.join(" | ")}",
-    "marks": ${getDefaultMarkForType(allowedFormats[0], preset, marksPerType)}
-  }
-]
-
-Study Material / Syllabus Input:
-${
-  text
-    ? text
-    : attachedFiles.length > 1
-    ? `(See all ${attachedFiles.length} attached study material pages — extract and combine concepts across every page into one cohesive question paper)`
-    : "(See attached study notes image/PDF)"
-}`;
+  const tokensPerQuestion =
+    language === "Bilingual"
+      ? 360
+      : allowedFormats.includes("essay") || allowedFormats.includes("short")
+      ? 280
+      : 220;
+  const maxOutputTokens = Math.min(
+    8192,
+    Math.max(1200, batchCount * tokensPerQuestion + 300)
+  );
 
   const parts: Array<
     string | { inlineData: { data: string; mimeType: string } }
@@ -431,7 +413,8 @@ ${
       model: modelName,
       generationConfig: {
         responseMimeType: "application/json",
-        temperature: 0.4,
+        temperature: 0.3,
+        maxOutputTokens,
       },
     });
 

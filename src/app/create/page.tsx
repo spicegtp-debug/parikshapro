@@ -89,8 +89,8 @@ function getSpeechLocaleForLanguage(lang: ExamLanguage): string {
   return "ml-IN"; // Malayalam & Bilingual
 }
 
-const MAX_IMAGE_DIMENSION = 1200;
-const JPEG_COMPRESSION_QUALITY = 0.75;
+const MAX_IMAGE_DIMENSION = 1024;
+const JPEG_COMPRESSION_QUALITY = 0.65;
 
 function compressImageFile(file: File): Promise<File> {
   if (!file.type.startsWith("image/")) {
@@ -336,6 +336,7 @@ export default function CreatePage() {
       : estimatedTotalMarks;
 
   const [loading, setLoading] = useState(false);
+  const [loadingStatus, setLoadingStatus] = useState("");
   const [error, setError] = useState("");
   const [canRegenerate, setCanRegenerate] = useState(false);
   const [generatedPaper, setGeneratedPaper] = useState<Paper | null>(null);
@@ -567,8 +568,7 @@ export default function CreatePage() {
         void handleFilesPick([file]);
         closeCameraModal();
       },
-      "image/jpeg",
-      0.75
+      "image/png"
     );
   };
 
@@ -646,11 +646,26 @@ export default function CreatePage() {
     }
 
     setLoading(true);
+    const hasImages = inputMode === "image" && sourceFiles.length > 0;
+    setLoadingStatus(
+      hasImages ? "Optimizing scan..." : "Generating questions..."
+    );
+
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), 30000);
+    let readingStageTimer: number | null = null;
+
     try {
-      const encodedFiles =
-        inputMode === "image" && sourceFiles.length > 0
-          ? await Promise.all(sourceFiles.map((file) => fileToBase64(file)))
-          : [];
+      const encodedFiles = hasImages
+        ? await Promise.all(sourceFiles.map((file) => fileToBase64(file)))
+        : [];
+
+      if (hasImages) {
+        setLoadingStatus("Reading page...");
+        readingStageTimer = window.setTimeout(() => {
+          setLoadingStatus("Generating questions...");
+        }, 2200);
+      }
 
       const requestBody = {
         language,
@@ -679,6 +694,7 @@ export default function CreatePage() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(requestBody),
+        signal: controller.signal,
       });
 
       const rawResponseText = await res.text();
@@ -783,7 +799,12 @@ export default function CreatePage() {
       setCanRegenerate(true);
       setError("Server busy — tap to regenerate");
     } finally {
+      window.clearTimeout(timeoutId);
+      if (readingStageTimer !== null) {
+        window.clearTimeout(readingStageTimer);
+      }
       setLoading(false);
+      setLoadingStatus("");
     }
   };
 
@@ -1465,12 +1486,14 @@ export default function CreatePage() {
                 {compressingFiles ? (
                   <>
                     <Loader2 className="h-4 w-4 animate-spin" />
-                    <span>Optimizing Images...</span>
+                    <span>Optimizing scan...</span>
                   </>
                 ) : loading ? (
                   <>
                     <Loader2 className="h-4 w-4 animate-spin" />
-                    <span>Generating {count} Questions...</span>
+                    <span>
+                      {loadingStatus || `Generating ${count} Questions...`}
+                    </span>
                   </>
                 ) : (
                   <>
