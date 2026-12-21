@@ -276,8 +276,82 @@ function extractJsonArray(rawText: string): unknown[] {
   throw new Error("Model output did not contain a questions array.");
 }
 
+const GROQ_API_URL = "https://api.groq.com/openai/v1/chat/completions";
+const GROQ_MODEL = "llama-3.3-70b-versatile";
+
+async function generateWithGroq({
+  groqApiKey,
+  prompt,
+  maxOutputTokens,
+  preset,
+  allowedFormats,
+  marksPerType,
+  batchIndex,
+}: {
+  groqApiKey: string;
+  prompt: string;
+  maxOutputTokens: number;
+  preset: ExamCoursePreset;
+  allowedFormats: QuestionType[];
+  marksPerType: Partial<Record<QuestionType, number>>;
+  batchIndex: number;
+}): Promise<{ questions: QuestionItem[]; modelUsed: string }> {
+  const response = await fetch(GROQ_API_URL, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${groqApiKey}`,
+    },
+    body: JSON.stringify({
+      model: GROQ_MODEL,
+      temperature: 0.3,
+      max_tokens: maxOutputTokens,
+      response_format: { type: "json_object" },
+      messages: [
+        {
+          role: "system",
+          content:
+            'You are ParikshaPro Exam Setter. Output strictly a JSON object {"questions": [...]} with valid JSON only.',
+        },
+        {
+          role: "user",
+          content: prompt,
+        },
+      ],
+    }),
+    signal: AbortSignal.timeout(25000),
+  });
+
+  if (!response.ok) {
+    const errBody = await response.text().catch(() => "");
+    throw new Error(`Groq HTTP ${response.status}: ${errBody.slice(0, 240)}`);
+  }
+
+  const json = (await response.json()) as {
+    choices?: Array<{ message?: { content?: string | null } }>;
+  };
+  const content = json.choices?.[0]?.message?.content;
+  if (!content) {
+    throw new Error("Groq returned empty content.");
+  }
+
+  const rawItems = extractJsonArray(content);
+  const questions = sanitizeQuestions(
+    rawItems,
+    preset,
+    allowedFormats,
+    marksPerType,
+    `ai-${Date.now()}-b${batchIndex + 1}`
+  );
+  if (questions.length === 0) {
+    throw new Error("Groq returned 0 valid questions.");
+  }
+  return { questions, modelUsed: GROQ_MODEL };
+}
+
 async function generateBatch({
-  apiKey,
+  groqApiKey,
+  geminiApiKey,
   text,
   language,
   preset,
@@ -289,7 +363,8 @@ async function generateBatch({
   totalBatches,
   attachedFiles,
 }: {
-  apiKey: string;
+  groqApiKey?: string;
+  geminiApiKey?: string;
   text: string;
   language: ExamLanguage;
   preset: ExamCoursePreset;
@@ -301,7 +376,6 @@ async function generateBatch({
   totalBatches: number;
   attachedFiles: AttachedFileInput[];
 }): Promise<{ questions: QuestionItem[]; modelUsed: string }> {
-  const genAI = new GoogleGenerativeAI(apiKey);
 
   const bilingualPair =
     preset.categoryId === "tamil-nadu"
@@ -345,8 +419,8 @@ async function generateBatch({
   const prompt = `You are ParikshaPro Exam Setter. ${batchNote} ${languageGuide}
 Preset (${preset.categoryLabel} - ${preset.name}): ${preset.aiPromptGuide}
 ${formatRulesGuide}
-Keep each "explanation" concise (1 sentence). Return ONLY a JSON array:
-[{"question":"...","options":{"A":"...","B":"...","C":"...","D":"..."},"correctAnswer":"...","explanation":"...","questionType":"${allowedFormats[0]}","marks":${getDefaultMarkForType(allowedFormats[0], preset, marksPerType)}}]
+Keep each "explanation" concise (1 sentence). Return ONLY a JSON object with a "questions" array:
+{"questions":[{"question":"...","options":{"A":"...","B":"...","C":"...","D":"..."},"correctAnswer":"...","explanation":"...","questionType":"${allowedFormats[0]}","marks":${getDefaultMarkForType(allowedFormats[0], preset, marksPerType)}}]}
 Source: ${
     text
       ? text
@@ -366,68 +440,93 @@ Source: ${
     Math.max(1200, batchCount * tokensPerQuestion + 300)
   );
 
-  const parts: Array<
-    string | { inlineData: { data: string; mimeType: string } }
-  > = [];
+  let lastError: unknown = new Error("All AI providers failed.");
 
-  for (const fileItem of attachedFiles) {
-    if (fileItem.data && fileItem.mimeType) {
-      parts.push({
-        inlineData: {
-          data: fileItem.data,
-          mimeType: fileItem.mimeType,
-        },
+  // 1. Primary: Groq (ultra-fast text generation when plain text is provided)
+  if (groqApiKey && attachedFiles.length === 0) {
+    try {
+      return await generateWithGroq({
+        groqApiKey,
+        prompt,
+        maxOutputTokens,
+        preset,
+        allowedFormats,
+        marksPerType,
+        batchIndex,
       });
+    } catch (groqErr) {
+      lastError = groqErr;
+      console.error(
+        `[/api/generate] Groq (${GROQ_MODEL}) failed, falling back to Gemini:`,
+        groqErr
+      );
     }
   }
-  parts.push(prompt);
 
-  let lastError: unknown = new Error("All Gemini models failed.");
+  // 2. Fallback: Gemini chain (gemini-3.8-flash -> gemini-3.5-flash-lite)
+  if (geminiApiKey) {
+    const genAI = new GoogleGenerativeAI(geminiApiKey);
+    const parts: Array<
+      string | { inlineData: { data: string; mimeType: string } }
+    > = [];
 
-  for (const modelName of GEMINI_MODEL_CHAIN) {
-    const model = genAI.getGenerativeModel({
-      model: modelName,
-      generationConfig: {
-        responseMimeType: "application/json",
-        temperature: 0.3,
-        maxOutputTokens,
-      },
-    });
+    for (const fileItem of attachedFiles) {
+      if (fileItem.data && fileItem.mimeType) {
+        parts.push({
+          inlineData: {
+            data: fileItem.data,
+            mimeType: fileItem.mimeType,
+          },
+        });
+      }
+    }
+    parts.push(prompt);
 
-    for (let attempt = 0; attempt < 2; attempt++) {
-      try {
-        const result = await model.generateContent(parts);
-        const responseText = result.response.text();
-        const rawItems = extractJsonArray(responseText);
-        const questions = sanitizeQuestions(
-          rawItems,
-          preset,
-          allowedFormats,
-          marksPerType,
-          `ai-${Date.now()}-b${batchIndex + 1}`
-        );
-        if (questions.length === 0) {
-          throw new Error(`${modelName} returned 0 valid questions.`);
+    for (const modelName of GEMINI_MODEL_CHAIN) {
+      const model = genAI.getGenerativeModel({
+        model: modelName,
+        generationConfig: {
+          responseMimeType: "application/json",
+          temperature: 0.3,
+          maxOutputTokens,
+        },
+      });
+
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const result = await model.generateContent(parts);
+          const responseText = result.response.text();
+          const rawItems = extractJsonArray(responseText);
+          const questions = sanitizeQuestions(
+            rawItems,
+            preset,
+            allowedFormats,
+            marksPerType,
+            `ai-${Date.now()}-b${batchIndex + 1}`
+          );
+          if (questions.length === 0) {
+            throw new Error(`${modelName} returned 0 valid questions.`);
+          }
+          return { questions, modelUsed: modelName };
+        } catch (err) {
+          lastError = err;
+          console.error(
+            `[/api/generate] Model ${modelName} attempt ${attempt + 1} failed:`,
+            err
+          );
+          if (attempt === 0 && isTransientOverloadError(err)) {
+            await sleep(TRANSIENT_RETRY_DELAY_MS);
+            continue;
+          }
+          break;
         }
-        return { questions, modelUsed: modelName };
-      } catch (err) {
-        lastError = err;
-        console.error(
-          `[/api/generate] Model ${modelName} attempt ${attempt + 1} failed:`,
-          err
-        );
-        if (attempt === 0 && isTransientOverloadError(err)) {
-          await sleep(TRANSIENT_RETRY_DELAY_MS);
-          continue;
-        }
-        break;
       }
     }
   }
 
   throw lastError instanceof Error
     ? lastError
-    : new Error("All Gemini models in fallback chain failed.");
+    : new Error("All AI providers failed.");
 }
 
 export async function POST(request: NextRequest) {
@@ -614,9 +713,13 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  const groqApiKey = process.env.GROQ_API_KEY?.trim();
+  const geminiApiKey = process.env.GEMINI_API_KEY?.trim();
 
-  if (!apiKey) {
+  if (!groqApiKey && !geminiApiKey) {
+    console.warn(
+      "[/api/generate] Neither GROQ_API_KEY nor GEMINI_API_KEY is configured; returning Demo Mode sample questions."
+    );
     const fallbackQuestions = buildFallbackQuestions({
       language,
       pattern,
@@ -642,8 +745,6 @@ export async function POST(request: NextRequest) {
         negativeMark: preset.negativeMark,
       },
       usedFallback: true,
-      fallbackReason:
-        "GEMINI_API_KEY is not configured yet. Showing authentic sample questions in Demo Mode.",
       model: "demo-fallback",
     });
   }
@@ -661,7 +762,8 @@ export async function POST(request: NextRequest) {
     const batchResults = await Promise.all(
       batchSizes.map((batchCount, idx) =>
         generateBatch({
-          apiKey,
+          groqApiKey,
+          geminiApiKey,
           text,
           language,
           preset,
@@ -679,10 +781,10 @@ export async function POST(request: NextRequest) {
     const combined = batchResults
       .flatMap((batch) => batch.questions)
       .slice(0, count);
-    const usedModel = batchResults[0]?.modelUsed || GEMINI_MODEL_CHAIN[0];
+    const usedModel = batchResults[0]?.modelUsed || GROQ_MODEL;
 
     if (combined.length === 0) {
-      throw new Error("Gemini returned 0 valid questions.");
+      throw new Error("AI returned 0 valid questions.");
     }
 
     return NextResponse.json({
@@ -698,7 +800,7 @@ export async function POST(request: NextRequest) {
       model: usedModel,
     });
   } catch (err) {
-    console.error("[/api/generate] All Gemini models failed:", err);
+    console.error("[/api/generate] All AI providers failed:", err);
     return NextResponse.json(
       {
         error: "SERVER_BUSY",

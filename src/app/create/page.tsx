@@ -19,10 +19,18 @@ import {
   MicOff,
   Plus,
   RefreshCw,
+  ScanLine,
   Trash2,
   X,
 } from "lucide-react";
 import AppShell from "@/components/AppShell";
+import {
+  captureVideoToEnhancedScan,
+  enhanceDocumentImageFile,
+  extractTextFromScannedImages,
+  getOcrLanguages,
+  isImageFile,
+} from "@/lib/camscanner";
 import {
   EXAM_CATEGORIES,
   ExamCategoryId,
@@ -87,130 +95,6 @@ function getSpeechLocaleForLanguage(lang: ExamLanguage): string {
   if (lang === "English") return "en-IN";
   if (lang === "Tamil") return "ta-IN";
   return "ml-IN"; // Malayalam & Bilingual
-}
-
-const MAX_IMAGE_DIMENSION = 1024;
-const JPEG_COMPRESSION_QUALITY = 0.65;
-
-function isImageFile(file: File): boolean {
-  return (
-    file.type.startsWith("image/") ||
-    /\.(jpe?g|png|webp|gif|bmp|heic|heif|avif)$/i.test(file.name)
-  );
-}
-
-function canvasToCompressedJpegFile(
-  source: CanvasImageSource,
-  srcWidth: number,
-  srcHeight: number,
-  originalName: string
-): Promise<File | null> {
-  return new Promise((resolve) => {
-    try {
-      if (!srcWidth || !srcHeight) {
-        resolve(null);
-        return;
-      }
-
-      const scale = Math.min(
-        1,
-        MAX_IMAGE_DIMENSION / Math.max(srcWidth, srcHeight)
-      );
-      const targetWidth = Math.max(1, Math.round(srcWidth * scale));
-      const targetHeight = Math.max(1, Math.round(srcHeight * scale));
-
-      const canvas = document.createElement("canvas");
-      canvas.width = targetWidth;
-      canvas.height = targetHeight;
-
-      const ctx = canvas.getContext("2d");
-      if (!ctx) {
-        resolve(null);
-        return;
-      }
-
-      // White backdrop avoids black transparency when exporting PNG/WebP as JPEG.
-      ctx.fillStyle = "#FFFFFF";
-      ctx.fillRect(0, 0, targetWidth, targetHeight);
-      ctx.drawImage(source, 0, 0, targetWidth, targetHeight);
-
-      canvas.toBlob(
-        (blob) => {
-          if (!blob) {
-            resolve(null);
-            return;
-          }
-          const baseName = originalName.replace(/\.[^/.]+$/, "") || "page";
-          resolve(
-            new File([blob], `${baseName}.jpg`, {
-              type: "image/jpeg",
-              lastModified: Date.now(),
-            })
-          );
-        },
-        "image/jpeg",
-        JPEG_COMPRESSION_QUALITY
-      );
-    } catch {
-      resolve(null);
-    }
-  });
-}
-
-function compressImageFile(file: File): Promise<File> {
-  if (!isImageFile(file)) {
-    return Promise.resolve(file);
-  }
-
-  return new Promise((resolve) => {
-    const objectUrl = URL.createObjectURL(file);
-    const img = new Image();
-
-    img.onload = async () => {
-      try {
-        const compressed = await canvasToCompressedJpegFile(
-          img,
-          img.naturalWidth || img.width,
-          img.naturalHeight || img.height,
-          file.name
-        );
-        resolve(compressed ?? file);
-      } finally {
-        URL.revokeObjectURL(objectUrl);
-      }
-    };
-
-    img.onerror = () => {
-      URL.revokeObjectURL(objectUrl);
-      resolve(file);
-    };
-
-    img.src = objectUrl;
-  });
-}
-
-function fileToBase64(file: File): Promise<{
-  data: string;
-  mimeType: string;
-  fileName: string;
-}> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const raw = String(reader.result || "");
-      const base64 = raw.replace(/^data:[^;]+;base64,/i, "").trim();
-      resolve({
-        data: base64,
-        mimeType: isImageFile(file)
-          ? "image/jpeg"
-          : file.type || "application/pdf",
-        fileName: file.name,
-      });
-    };
-    reader.onerror = () =>
-      reject(new Error(`Failed to read "${file.name}". Please try again.`));
-    reader.readAsDataURL(file);
-  });
 }
 
 const QUESTION_COUNTS = [5, 10, 25, 50, 100] as const;
@@ -362,6 +246,10 @@ export default function CreatePage() {
 
   const [loading, setLoading] = useState(false);
   const [loadingStatus, setLoadingStatus] = useState("");
+  const [ocrRunning, setOcrRunning] = useState(false);
+  const [ocrProgress, setOcrProgress] = useState(0);
+  const [ocrStatusLabel, setOcrStatusLabel] = useState("");
+  const [ocrHint, setOcrHint] = useState("");
   const [error, setError] = useState("");
   const [canRegenerate, setCanRegenerate] = useState(false);
   const [generatedPaper, setGeneratedPaper] = useState<Paper | null>(null);
@@ -453,6 +341,56 @@ export default function CreatePage() {
   );
   const trialStatus = getTrialStatus(activeInstitute, nowDate);
 
+  const runOcrForFiles = async (
+    filesToScan: File[],
+    replaceExisting = false
+  ) => {
+    const imageTargets = filesToScan.filter((f) => isImageFile(f));
+    if (imageTargets.length === 0) {
+      setOcrHint(
+        "PDF uploaded. Please paste or type key points in the text box below (browser OCR supports JPG/PNG images)."
+      );
+      return;
+    }
+
+    setOcrRunning(true);
+    setOcrHint("");
+    setOcrProgress(5);
+    setOcrStatusLabel("Starting scanner...");
+
+    try {
+      const langs = getOcrLanguages(language, categoryId);
+      const extracted = await extractTextFromScannedImages(
+        imageTargets,
+        langs,
+        ({ percent, label }) => {
+          setOcrProgress(percent);
+          setOcrStatusLabel(label);
+        }
+      );
+
+      if (!extracted.trim()) {
+        setOcrHint(
+          "Could not detect clear printed text. Try brighter lighting or type key topics below."
+        );
+        return;
+      }
+
+      setRawText((prev) => {
+        if (replaceExisting || !prev.trim()) {
+          return extracted;
+        }
+        return `${prev.trimEnd()}\n\n${extracted}`;
+      });
+    } catch {
+      setOcrHint(
+        "Browser OCR could not read this page cleanly. You can type or dictate notes below."
+      );
+    } finally {
+      setOcrRunning(false);
+    }
+  };
+
   const appendProcessedFiles = (processedFiles: File[]) => {
     const newPreviews: Array<string | null> = processedFiles.map((file) => {
       if (isImageFile(file)) {
@@ -471,6 +409,7 @@ export default function CreatePage() {
     incoming: FileList | File[] | null | undefined
   ) => {
     setError("");
+    setOcrHint("");
     if (!incoming || incoming.length === 0) return;
 
     const list = Array.from(incoming);
@@ -483,12 +422,6 @@ export default function CreatePage() {
       if (!isValidType) {
         rejectedMessages.push(
           `"${file.name}" is not a supported image or PDF file.`
-        );
-        continue;
-      }
-      if (file.type === "application/pdf" && file.size > 4 * 1024 * 1024) {
-        rejectedMessages.push(
-          `"${file.name}" PDF exceeds 4 MB. Please upload single pages or convert pages to images.`
         );
         continue;
       }
@@ -506,13 +439,18 @@ export default function CreatePage() {
     if (rawAcceptedFiles.length === 0) return;
 
     setCompressingFiles(true);
+    let processedFiles: File[] = [];
     try {
-      const processedFiles = await Promise.all(
-        rawAcceptedFiles.map((file) => compressImageFile(file))
+      processedFiles = await Promise.all(
+        rawAcceptedFiles.map((file) => enhanceDocumentImageFile(file))
       );
       appendProcessedFiles(processedFiles);
     } finally {
       setCompressingFiles(false);
+    }
+
+    if (processedFiles.length > 0) {
+      await runOcrForFiles(processedFiles, false);
     }
   };
 
@@ -581,19 +519,22 @@ export default function CreatePage() {
     if (!video || !video.videoWidth || !video.videoHeight) return;
 
     setCompressingFiles(true);
+    let enhancedScan: File | null = null;
     try {
-      const compressed = await canvasToCompressedJpegFile(
+      enhancedScan = await captureVideoToEnhancedScan(
         video,
-        video.videoWidth,
-        video.videoHeight,
         `scanned-page-${Date.now()}.jpg`
       );
-      if (compressed) {
-        appendProcessedFiles([compressed]);
+      if (enhancedScan) {
+        appendProcessedFiles([enhancedScan]);
       }
     } finally {
       setCompressingFiles(false);
       closeCameraModal();
+    }
+
+    if (enhancedScan) {
+      await runOcrForFiles([enhancedScan], false);
     }
   };
 
@@ -657,41 +598,27 @@ export default function CreatePage() {
     setError("");
     setCanRegenerate(false);
 
-    if (inputMode === "image" && sourceFiles.length === 0 && !rawText.trim()) {
-      setError(
-        "Please upload one or more textbook images/PDF pages, or add optional instructions."
-      );
+    if (ocrRunning) {
+      setError("Please wait a moment while text scanning completes.");
       return;
     }
-    if (inputMode === "text" && !rawText.trim()) {
+
+    if (!rawText.trim()) {
       setError(
-        "Please paste Malayalam or English syllabus text/topics (or click a sample topic above)."
+        inputMode === "image"
+          ? "Please scan/upload a textbook photo to extract text, or type study notes below."
+          : "Please paste Malayalam or English syllabus text/topics (or click a sample topic above)."
       );
       return;
     }
 
     setLoading(true);
-    const hasImages = inputMode === "image" && sourceFiles.length > 0;
-    setLoadingStatus(
-      hasImages ? "Optimizing scan..." : "Generating questions..."
-    );
+    setLoadingStatus("Generating questions...");
 
     const controller = new AbortController();
     const timeoutId = window.setTimeout(() => controller.abort(), 30000);
-    let readingStageTimer: number | null = null;
 
     try {
-      const encodedFiles = hasImages
-        ? await Promise.all(sourceFiles.map((file) => fileToBase64(file)))
-        : [];
-
-      if (hasImages) {
-        setLoadingStatus("Reading page...");
-        readingStageTimer = window.setTimeout(() => {
-          setLoadingStatus("Generating questions...");
-        }, 2200);
-      }
-
       const requestBody = {
         language,
         pattern: activePreset.categoryLabel,
@@ -712,7 +639,6 @@ export default function CreatePage() {
           ? { totalMarks: parsedCustomTotal }
           : {}),
         text: rawText.trim(),
-        files: encodedFiles,
       };
 
       const res = await fetch("/api/generate", {
@@ -825,9 +751,6 @@ export default function CreatePage() {
       setError("Server busy — tap to regenerate");
     } finally {
       window.clearTimeout(timeoutId);
-      if (readingStageTimer !== null) {
-        window.clearTimeout(readingStageTimer);
-      }
       setLoading(false);
       setLoadingStatus("");
     }
@@ -1122,16 +1045,62 @@ export default function CreatePage() {
                   </span>
                 </button>
 
+                {/* Live Browser OCR Progress Bar */}
+                {ocrRunning && (
+                  <div className="rounded-lg border border-violet-200 bg-violet-50/80 p-3 dark:border-violet-500/30 dark:bg-violet-950/40">
+                    <div className="mb-1.5 flex items-center justify-between text-xs font-semibold text-violet-800 dark:text-violet-200">
+                      <span className="inline-flex items-center gap-1.5">
+                        <ScanLine className="h-3.5 w-3.5 animate-pulse" />
+                        {ocrStatusLabel || "Scanning text..."}
+                      </span>
+                      <span>{ocrProgress}%</span>
+                    </div>
+                    <div className="h-2 w-full overflow-hidden rounded-full bg-violet-200/80 dark:bg-slate-800">
+                      <div
+                        className="h-full rounded-full bg-gradient-to-r from-violet-600 to-indigo-600 transition-all duration-200"
+                        style={{ width: `${Math.max(4, ocrProgress)}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {ocrHint && !ocrRunning && (
+                  <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-800 dark:border-amber-500/30 dark:bg-amber-950/50 dark:text-amber-200">
+                    {ocrHint}
+                  </p>
+                )}
+
+                {/* Extracted & Editable Study Notes Box */}
                 <div>
-                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-100 mb-1">
-                    Optional Focus Topic / Instructions
-                  </label>
-                  <input
-                    type="text"
+                  <div className="mb-1.5 flex items-center justify-between gap-2">
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-100">
+                      Extracted Text (Review &amp; Edit)
+                    </label>
+                    <div className="flex items-center gap-2">
+                      {rawText.trim() && (
+                        <span className="text-[10px] font-medium text-slate-500 dark:text-slate-200">
+                          {rawText.trim().length} chars
+                        </span>
+                      )}
+                      {sourceFiles.some((f) => isImageFile(f)) && (
+                        <button
+                          type="button"
+                          disabled={ocrRunning}
+                          onClick={() => void runOcrForFiles(sourceFiles, true)}
+                          className="inline-flex items-center gap-1 rounded border border-[#E2E8F0] bg-white px-2 py-0.5 text-[11px] font-semibold text-[#2563EB] hover:bg-blue-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-sky-300 dark:hover:bg-slate-700"
+                        >
+                          <RefreshCw className="h-3 w-3" />
+                          Re-scan ({getOcrLanguages(language, categoryId)})
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <textarea
+                    rows={5}
                     value={rawText}
                     onChange={(e) => setRawText(e.target.value)}
-                    placeholder="e.g., Focus on dates, articles & statement-type traps"
-                    className="min-h-[44px] w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-base sm:text-sm text-[#0F172A] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder:text-slate-400"
+                    placeholder="Scanned textbook text appears here automatically (you can edit or add extra instructions before generating)..."
+                    className="font-malayalam w-full rounded-xl border border-slate-300 bg-white p-3 text-base sm:text-sm text-[#0F172A] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder:text-slate-400"
                   />
                 </div>
               </div>
@@ -1503,6 +1472,7 @@ export default function CreatePage() {
                 disabled={
                   loading ||
                   compressingFiles ||
+                  ocrRunning ||
                   trialStatus.isLocked ||
                   !subCheck.active
                 }
@@ -1511,7 +1481,12 @@ export default function CreatePage() {
                 {compressingFiles ? (
                   <>
                     <Loader2 className="h-4 w-4 animate-spin" />
-                    <span>Optimizing scan...</span>
+                    <span>Enhancing scan...</span>
+                  </>
+                ) : ocrRunning ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <span>{ocrStatusLabel || `Scanning text... ${ocrProgress}%`}</span>
                   </>
                 ) : loading ? (
                   <>
