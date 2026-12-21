@@ -1,7 +1,9 @@
 import { ExamLanguage } from "@/types/schema";
 
-const MAX_SCAN_WIDTH = 1200;
-const SCAN_JPEG_QUALITY = 0.82;
+const MAX_SCAN_WIDTH = 1400;
+const SCAN_JPEG_QUALITY = 0.85;
+const VISION_FALLBACK_MAX_DIM = 1024;
+const VISION_FALLBACK_QUALITY = 0.62;
 
 export function isImageFile(file: File): boolean {
   return (
@@ -11,9 +13,9 @@ export function isImageFile(file: File): boolean {
 }
 
 /**
- * Applies a CamScanner-style document enhancement pass on a canvas:
- * resizes to max 1200px width, converts to grayscale, normalizes paper/ink contrast,
- * and applies light 3x3 sharpening so printed & handwritten text OCRs cleanly.
+ * Applies a gentle CamScanner-style document enhancement pass on a canvas:
+ * resizes to max 1400px width, converts to grayscale, and applies mild contrast (1.25x)
+ * without harsh binary thresholding so Malayalam curves and diacritics remain intact.
  */
 export function applyCamScannerFilterToCanvas(
   source: CanvasImageSource,
@@ -49,69 +51,19 @@ export function applyCamScannerFilterToCanvas(
 
       const imageData = ctx.getImageData(0, 0, targetWidth, targetHeight);
       const data = imageData.data;
-      const pixelCount = targetWidth * targetHeight;
-      const luma = new Uint8ClampedArray(pixelCount);
-      const histogram = new Uint32Array(256);
 
-      for (let i = 0, p = 0; i < data.length; i += 4, p++) {
-        const y = Math.round(
-          0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]
-        );
-        luma[p] = y;
-        histogram[y]++;
-      }
-
-      // Auto-level percentile stretch (2% ink black, 92% paper white).
-      const lowTarget = Math.floor(pixelCount * 0.02);
-      const highTarget = Math.floor(pixelCount * 0.92);
-      let cumulative = 0;
-      let lowLevel = 20;
-      let highLevel = 235;
-      let foundLow = false;
-
-      for (let bin = 0; bin < 256; bin++) {
-        cumulative += histogram[bin];
-        if (!foundLow && cumulative >= lowTarget) {
-          lowLevel = bin;
-          foundLow = true;
-        }
-        if (cumulative >= highTarget) {
-          highLevel = bin;
-          break;
-        }
-      }
-
-      const range = Math.max(24, highLevel - lowLevel);
-      const contrastStretched = new Uint8ClampedArray(pixelCount);
-      for (let p = 0; p < pixelCount; p++) {
-        const normalized = ((luma[p] - lowLevel) * 255) / range;
-        // Crisp document S-curve pushing off-white paper toward pure white.
-        const boosted = (normalized - 126) * 1.48 + 136;
-        contrastStretched[p] =
-          boosted <= 0 ? 0 : boosted >= 255 ? 255 : Math.round(boosted);
-      }
-
-      // Fast 3x3 sharpening convolution on interior pixels for crisp glyphs.
-      for (let y = 0; y < targetHeight; y++) {
-        for (let x = 0; x < targetWidth; x++) {
-          const p = y * targetWidth + x;
-          let sharpened = contrastStretched[p];
-          if (x > 0 && x < targetWidth - 1 && y > 0 && y < targetHeight - 1) {
-            const center = contrastStretched[p];
-            const neighbors =
-              contrastStretched[p - 1] +
-              contrastStretched[p + 1] +
-              contrastStretched[p - targetWidth] +
-              contrastStretched[p + targetWidth];
-            const val = Math.round(center * 2.6 - neighbors * 0.4);
-            sharpened = val <= 0 ? 0 : val >= 255 ? 255 : val;
-          }
-          const idx = p * 4;
-          data[idx] = sharpened;
-          data[idx + 1] = sharpened;
-          data[idx + 2] = sharpened;
-          data[idx + 3] = 255;
-        }
+      // Gentle grayscale + mild 1.25x contrast preserving Malayalam curves/diacritics.
+      const contrastFactor = 1.25;
+      for (let i = 0; i < data.length; i += 4) {
+        const luma =
+          0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+        const adjusted = (luma - 128) * contrastFactor + 128;
+        const clamped =
+          adjusted <= 0 ? 0 : adjusted >= 255 ? 255 : Math.round(adjusted);
+        data[i] = clamped;
+        data[i + 1] = clamped;
+        data[i + 2] = clamped;
+        data[i + 3] = 255;
       }
 
       ctx.putImageData(imageData, 0, 0);
@@ -188,6 +140,87 @@ export function captureVideoToEnhancedScan(
   );
 }
 
+/**
+ * Produces a lightweight (~100-140KB) pure-base64 JPEG for Gemini Vision fallback
+ * when Malayalam text or complex layouts need direct visual reading.
+ */
+export function compressForVisionFallback(file: File): Promise<{
+  data: string;
+  mimeType: "image/jpeg";
+  fileName: string;
+}> {
+  return new Promise((resolve, reject) => {
+    const objectUrl = URL.createObjectURL(file);
+    const img = new Image();
+
+    img.onload = () => {
+      try {
+        const srcWidth = img.naturalWidth || img.width;
+        const srcHeight = img.naturalHeight || img.height;
+        const scale = Math.min(
+          1,
+          VISION_FALLBACK_MAX_DIM / Math.max(srcWidth || 1, srcHeight || 1)
+        );
+        const w = Math.max(1, Math.round(srcWidth * scale));
+        const h = Math.max(1, Math.round(srcHeight * scale));
+
+        const canvas = document.createElement("canvas");
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          throw new Error("Canvas unavailable.");
+        }
+        ctx.fillStyle = "#FFFFFF";
+        ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
+
+        const dataUrl = canvas.toDataURL("image/jpeg", VISION_FALLBACK_QUALITY);
+        const pureBase64 = dataUrl.replace(/^data:[^;]+;base64,/i, "").trim();
+        resolve({
+          data: pureBase64,
+          mimeType: "image/jpeg",
+          fileName: file.name,
+        });
+      } catch (err) {
+        reject(err);
+      } finally {
+        URL.revokeObjectURL(objectUrl);
+      }
+    };
+
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      reject(new Error(`Failed to prepare "${file.name}" for AI scan.`));
+    };
+
+    img.src = objectUrl;
+  });
+}
+
+/**
+ * Heuristic detector for garbled OCR output (e.g., broken Malayalam or dense symbols
+ * like @, ©, €, ~, |, Latin-1 artifacts) so the client can attach a compact JPEG for Gemini.
+ */
+export function isOcrTextGarbled(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed || trimmed.length < 20) return true;
+
+  const nonWhitespace = trimmed.replace(/\s+/g, "");
+  if (!nonWhitespace) return true;
+
+  const garbledMatches =
+    nonWhitespace.match(/[©€£¥§¶¤~^|\\@#$_*+={}\[\]<>]|[\u00C0-\u024F]/g) ||
+    [];
+  if (garbledMatches.length >= 4) return true;
+  if (garbledMatches.length / nonWhitespace.length > 0.04) return true;
+
+  // Check if meaningful script characters (ASCII letters/digits, Malayalam, Tamil) are < 55%.
+  const readableMatches =
+    nonWhitespace.match(/[a-zA-Z0-9\u0D00-\u0D7F\u0B80-\u0BFF]/g) || [];
+  return readableMatches.length / nonWhitespace.length < 0.55;
+}
+
 export function getOcrLanguages(
   language: ExamLanguage,
   categoryId?: string
@@ -243,7 +276,10 @@ export async function extractTextFromScannedImages(
         msg.status === "initializing api" ||
         msg.status === "loading tesseract core"
       ) {
-        const prepPct = Math.min(18, Math.max(6, Math.round((msg.progress || 0) * 18)));
+        const prepPct = Math.min(
+          18,
+          Math.max(6, Math.round((msg.progress || 0) * 18))
+        );
         onProgress({
           percent: prepPct,
           label: `Loading ${langs.toUpperCase()} OCR... ${prepPct}%`,

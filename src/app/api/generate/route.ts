@@ -247,20 +247,30 @@ function extractJsonArray(rawText: string): unknown[] {
   try {
     parsed = JSON.parse(cleaned);
   } catch {
-    const firstBracket = cleaned.indexOf("[");
-    const lastBracket = cleaned.lastIndexOf("]");
+    const candidates: string[] = [];
     const firstBrace = cleaned.indexOf("{");
     const lastBrace = cleaned.lastIndexOf("}");
+    const firstBracket = cleaned.indexOf("[");
+    const lastBracket = cleaned.lastIndexOf("]");
 
-    if (
-      firstBracket !== -1 &&
-      lastBracket > firstBracket &&
-      (firstBrace === -1 || firstBracket < firstBrace)
-    ) {
-      parsed = JSON.parse(cleaned.slice(firstBracket, lastBracket + 1));
-    } else if (firstBrace !== -1 && lastBrace > firstBrace) {
-      parsed = JSON.parse(cleaned.slice(firstBrace, lastBrace + 1));
-    } else {
+    if (firstBrace !== -1 && lastBrace > firstBrace) {
+      candidates.push(cleaned.slice(firstBrace, lastBrace + 1));
+    }
+    if (firstBracket !== -1 && lastBracket > firstBracket) {
+      candidates.push(cleaned.slice(firstBracket, lastBracket + 1));
+    }
+
+    let recovered = false;
+    for (const slice of candidates) {
+      try {
+        parsed = JSON.parse(slice);
+        recovered = true;
+        break;
+      } catch {
+        // Try next candidate slice
+      }
+    }
+    if (!recovered) {
       throw new Error("Model output did not contain valid JSON.");
     }
   }
@@ -277,10 +287,15 @@ function extractJsonArray(rawText: string): unknown[] {
 }
 
 const GROQ_API_URL = "https://api.groq.com/openai/v1/chat/completions";
-const GROQ_MODEL = "llama-3.3-70b-versatile";
+const GROQ_MODEL_CHAIN = [
+  "llama-3.3-70b-versatile",
+  "llama-3.1-8b-instant",
+] as const;
 
 async function generateWithGroq({
   groqApiKey,
+  modelName,
+  systemInstruction,
   prompt,
   maxOutputTokens,
   preset,
@@ -289,6 +304,8 @@ async function generateWithGroq({
   batchIndex,
 }: {
   groqApiKey: string;
+  modelName: string;
+  systemInstruction: string;
   prompt: string;
   maxOutputTokens: number;
   preset: ExamCoursePreset;
@@ -303,15 +320,13 @@ async function generateWithGroq({
       Authorization: `Bearer ${groqApiKey}`,
     },
     body: JSON.stringify({
-      model: GROQ_MODEL,
+      model: modelName,
       temperature: 0.3,
       max_tokens: maxOutputTokens,
-      response_format: { type: "json_object" },
       messages: [
         {
           role: "system",
-          content:
-            'You are ParikshaPro Exam Setter. Output strictly a JSON object {"questions": [...]} with valid JSON only.',
+          content: systemInstruction,
         },
         {
           role: "user",
@@ -324,7 +339,9 @@ async function generateWithGroq({
 
   if (!response.ok) {
     const errBody = await response.text().catch(() => "");
-    throw new Error(`Groq HTTP ${response.status}: ${errBody.slice(0, 240)}`);
+    throw new Error(
+      `Groq (${modelName}) HTTP ${response.status}: ${errBody.slice(0, 240)}`
+    );
   }
 
   const json = (await response.json()) as {
@@ -332,7 +349,7 @@ async function generateWithGroq({
   };
   const content = json.choices?.[0]?.message?.content;
   if (!content) {
-    throw new Error("Groq returned empty content.");
+    throw new Error(`Groq (${modelName}) returned empty content.`);
   }
 
   const rawItems = extractJsonArray(content);
@@ -344,9 +361,9 @@ async function generateWithGroq({
     `ai-${Date.now()}-b${batchIndex + 1}`
   );
   if (questions.length === 0) {
-    throw new Error("Groq returned 0 valid questions.");
+    throw new Error(`Groq (${modelName}) returned 0 valid questions.`);
   }
-  return { questions, modelUsed: GROQ_MODEL };
+  return { questions, modelUsed: modelName };
 }
 
 async function generateBatch({
@@ -382,14 +399,27 @@ async function generateBatch({
       ? "Tamil / English side-by-side"
       : "Malayalam / English side-by-side";
 
+  const usesMalayalam =
+    language === "Malayalam" ||
+    (language === "Bilingual" && preset.categoryId !== "tamil-nadu");
+
+  const malayalamStrictRule =
+    "Use ONLY pure Malayalam script (മലയാളം) and English technical terms where needed. Never mix Hindi, Gujarati, or other Indian scripts.";
+
   const languageGuide =
     language === "Malayalam"
-      ? "Write everything in crisp Malayalam Unicode."
+      ? `Write everything in crisp Malayalam Unicode. ${malayalamStrictRule}`
       : language === "Tamil"
       ? "Write everything in crisp Tamil Unicode."
       : language === "Bilingual"
-      ? `Write questions and options in Bilingual format (${bilingualPair}); escape JSON quotes properly.`
+      ? `Write questions and options in Bilingual format (${bilingualPair}); escape JSON quotes properly.${
+          usesMalayalam ? ` ${malayalamStrictRule}` : ""
+        }`
       : "Write everything in clear academic English.";
+
+  const systemInstruction = `You are ParikshaPro Exam Setter. Output ONLY a single valid raw JSON object {"questions": [...]} with NO markdown fences and NO extra commentary.${
+    usesMalayalam ? ` ${malayalamStrictRule}` : ""
+  }`;
 
   const batchNote =
     totalBatches > 1
@@ -416,10 +446,11 @@ async function generateBatch({
       : ""
   } For mcq: fill options A-D and set correctAnswer to "A"|"B"|"C"|"D". For non-mcq: set options A-D to "" and put the model answer in correctAnswer.`;
 
-  const prompt = `You are ParikshaPro Exam Setter. ${batchNote} ${languageGuide}
+  const prompt = `${systemInstruction}
+${batchNote} ${languageGuide}
 Preset (${preset.categoryLabel} - ${preset.name}): ${preset.aiPromptGuide}
 ${formatRulesGuide}
-Keep each "explanation" concise (1 sentence). Return ONLY a JSON object with a "questions" array:
+Keep each "explanation" concise (1 sentence). Return ONLY this raw JSON object structure:
 {"questions":[{"question":"...","options":{"A":"...","B":"...","C":"...","D":"..."},"correctAnswer":"...","explanation":"...","questionType":"${allowedFormats[0]}","marks":${getDefaultMarkForType(allowedFormats[0], preset, marksPerType)}}]}
 Source: ${
     text
@@ -442,28 +473,33 @@ Source: ${
 
   let lastError: unknown = new Error("All AI providers failed.");
 
-  // 1. Primary: Groq (ultra-fast text generation when plain text is provided)
-  if (groqApiKey && attachedFiles.length === 0) {
-    try {
-      return await generateWithGroq({
-        groqApiKey,
-        prompt,
-        maxOutputTokens,
-        preset,
-        allowedFormats,
-        marksPerType,
-        batchIndex,
-      });
-    } catch (groqErr) {
-      lastError = groqErr;
-      console.error(
-        `[/api/generate] Groq (${GROQ_MODEL}) failed, falling back to Gemini:`,
-        groqErr
-      );
+  // 1 & 2. Fast Groq fallback chain (llama-3.3-70b-versatile -> llama-3.1-8b-instant)
+  // Run Groq first for text-only requests (or if Gemini key is absent and text is present).
+  if (groqApiKey && (attachedFiles.length === 0 || (!geminiApiKey && Boolean(text)))) {
+    for (const groqModel of GROQ_MODEL_CHAIN) {
+      try {
+        return await generateWithGroq({
+          groqApiKey,
+          modelName: groqModel,
+          systemInstruction,
+          prompt,
+          maxOutputTokens,
+          preset,
+          allowedFormats,
+          marksPerType,
+          batchIndex,
+        });
+      } catch (groqErr) {
+        lastError = groqErr;
+        console.error(
+          `[/api/generate] Groq (${groqModel}) failed:`,
+          groqErr
+        );
+      }
     }
   }
 
-  // 2. Fallback: Gemini chain (gemini-3.8-flash -> gemini-3.5-flash-lite)
+  // 3. Gemini Vision / Text fallback (gemini-3.8-flash -> gemini-3.5-flash-lite)
   if (geminiApiKey) {
     const genAI = new GoogleGenerativeAI(geminiApiKey);
     const parts: Array<
@@ -781,7 +817,7 @@ export async function POST(request: NextRequest) {
     const combined = batchResults
       .flatMap((batch) => batch.questions)
       .slice(0, count);
-    const usedModel = batchResults[0]?.modelUsed || GROQ_MODEL;
+    const usedModel = batchResults[0]?.modelUsed || GROQ_MODEL_CHAIN[0];
 
     if (combined.length === 0) {
       throw new Error("AI returned 0 valid questions.");

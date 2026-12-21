@@ -26,10 +26,12 @@ import {
 import AppShell from "@/components/AppShell";
 import {
   captureVideoToEnhancedScan,
+  compressForVisionFallback,
   enhanceDocumentImageFile,
   extractTextFromScannedImages,
   getOcrLanguages,
   isImageFile,
+  isOcrTextGarbled,
 } from "@/lib/camscanner";
 import {
   EXAM_CATEGORIES,
@@ -369,10 +371,15 @@ export default function CreatePage() {
         }
       );
 
-      if (!extracted.trim()) {
+      if (!extracted.trim() || isOcrTextGarbled(extracted)) {
         setOcrHint(
-          "Could not detect clear printed text. Try brighter lighting or type key topics below."
+          extracted.trim()
+            ? "Detected complex Malayalam/printed layout — a compact ~120KB page scan will also be sent so Gemini reads the page directly."
+            : "Could not detect clear printed text. A compact page scan will be sent directly to AI when you generate, or type notes below."
         );
+      }
+
+      if (!extracted.trim()) {
         return;
       }
 
@@ -603,7 +610,15 @@ export default function CreatePage() {
       return;
     }
 
-    if (!rawText.trim()) {
+    const scannedImages = sourceFiles.filter((file) => isImageFile(file));
+    const isMalayalamMode =
+      language === "Malayalam" ||
+      (language === "Bilingual" && categoryId !== "tamil-nadu");
+    const shouldAttachCompactScan =
+      scannedImages.length > 0 &&
+      (isMalayalamMode || !rawText.trim() || isOcrTextGarbled(rawText));
+
+    if (!rawText.trim() && !shouldAttachCompactScan) {
       setError(
         inputMode === "image"
           ? "Please scan/upload a textbook photo to extract text, or type study notes below."
@@ -613,12 +628,24 @@ export default function CreatePage() {
     }
 
     setLoading(true);
-    setLoadingStatus("Generating questions...");
+    setLoadingStatus(
+      shouldAttachCompactScan ? "Reading page..." : "Generating questions..."
+    );
 
     const controller = new AbortController();
     const timeoutId = window.setTimeout(() => controller.abort(), 30000);
 
     try {
+      const attachedFiles = shouldAttachCompactScan
+        ? await Promise.all(
+            scannedImages.map((file) => compressForVisionFallback(file))
+          )
+        : [];
+
+      if (shouldAttachCompactScan) {
+        setLoadingStatus("Generating questions...");
+      }
+
       const requestBody = {
         language,
         pattern: activePreset.categoryLabel,
@@ -639,6 +666,7 @@ export default function CreatePage() {
           ? { totalMarks: parsedCustomTotal }
           : {}),
         text: rawText.trim(),
+        ...(attachedFiles.length > 0 ? { files: attachedFiles } : {}),
       };
 
       const res = await fetch("/api/generate", {
