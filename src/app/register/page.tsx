@@ -8,7 +8,9 @@ import {
   ArrowRight,
   Building2,
   CheckCircle2,
+  Eye,
   FileText,
+  Info,
   KeyRound,
   Languages,
   Mail,
@@ -16,7 +18,9 @@ import {
   Phone,
   Printer,
   ShieldCheck,
+  Target,
   Trophy,
+  X,
 } from "lucide-react";
 import LiquidThemeToggle from "@/components/LiquidThemeToggle";
 import { submitAdminRequest } from "@/lib/admin-requests";
@@ -53,6 +57,16 @@ function RegisterContent() {
 
   const [errorMsg, setErrorMsg] = useState("");
   const [successMsg, setSuccessMsg] = useState("");
+  const [aboutOpen, setAboutOpen] = useState(false);
+
+  useEffect(() => {
+    if (!aboutOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setAboutOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [aboutOpen]);
 
   useEffect(() => {
     const raf = requestAnimationFrame(() => {
@@ -584,8 +598,8 @@ function RegisterContent() {
                 </form>
               )}
 
-              {/* Subtle WhatsApp Help Link below submit button */}
-              <div className="pt-1 text-center">
+              {/* Subtle WhatsApp Help Link & About ParikshaPro Link below submit button */}
+              <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-2 pt-1 text-center">
                 <a
                   href={whatsAppHelpUrl}
                   target="_blank"
@@ -599,11 +613,139 @@ function RegisterContent() {
                       : "Need help? Chat on WhatsApp"}
                   </span>
                 </a>
+                <span
+                  aria-hidden="true"
+                  className="text-xs text-slate-300 dark:text-slate-600"
+                >
+                  •
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setAboutOpen(true)}
+                  className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 transition hover:text-[#2563EB] dark:text-slate-100 dark:hover:text-sky-300"
+                >
+                  <Info className="h-3.5 w-3.5 text-[#2563EB] dark:text-sky-300" />
+                  <span>
+                    {isMl ? "ParikshaPro-യെ കുറിച്ച്" : "About ParikshaPro"}
+                  </span>
+                </button>
               </div>
             </div>
           </section>
         </div>
       </main>
+
+      {/* Lightweight Bilingual About ParikshaPro Modal */}
+      {aboutOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#0F172A]/65 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="about-parikshapro-title"
+          onClick={() => setAboutOpen(false)}
+        >
+          <div
+            className="w-full max-w-lg overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white shadow-xl dark:border-slate-700 dark:bg-slate-900"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Modal Header */}
+            <div className="flex items-center justify-between border-b border-[#E2E8F0] bg-[#0F172A] px-5 py-4 text-white dark:border-slate-800">
+              <div className="flex items-center gap-3">
+                <div className="h-10 w-10 shrink-0 overflow-hidden rounded-xl bg-white p-1">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src="/parikshapro-logo.jpg"
+                    alt="ParikshaPro"
+                    className="h-full w-full object-contain"
+                  />
+                </div>
+                <div>
+                  <h3
+                    id="about-parikshapro-title"
+                    className="text-sm font-bold tracking-tight text-white"
+                  >
+                    {isMl ? "ParikshaPro-യെ കുറിച്ച്" : "About ParikshaPro"}
+                  </h3>
+                  <p className="text-[11px] font-medium text-[#F59E0B]">
+                    {isMl
+                      ? "കേരളത്തിലെ കോച്ചിംഗ് സെന്ററുകൾക്കായുള്ള RankMaker എഞ്ചിൻ"
+                      : "The RankMaker Exam Engine for Coaching Centers"}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAboutOpen(false)}
+                aria-label={isMl ? "അടയ്ക്കുക" : "Close modal"}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-300 transition hover:bg-slate-800 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {/* Modal Body */}
+            <div className="max-h-[75vh] space-y-4 overflow-y-auto p-5 text-xs leading-relaxed text-slate-600 dark:text-slate-200">
+              {/* About Us */}
+              <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-4 dark:border-slate-800 dark:bg-slate-800/70">
+                <div className="mb-1.5 flex items-center gap-2">
+                  <Info className="h-4 w-4 shrink-0 text-[#2563EB] dark:text-sky-300" />
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-[#0F172A] dark:text-white">
+                    {isMl ? "ഞങ്ങളെ കുറിച്ച്" : "About Us"}
+                  </h4>
+                </div>
+                <p className="font-malayalam">
+                  {isMl
+                    ? "കേരളത്തിലെ PSC കോച്ചിംഗ് സെന്ററുകൾ, ട്യൂഷൻ അക്കാദമികൾ, എൻട്രൻസ് ഇൻസ്റ്റിറ്റ്യൂട്ടുകൾ എന്നിവയ്ക്കായി പ്രത്യേകം രൂപകൽപ്പന ചെയ്ത സമ്പൂർണ്ണ പരീക്ഷാ നിർമ്മാണ പ്ലാറ്റ്‌ഫോമാണ് ParikshaPro. പാഠപുസ്തക പേജുകൾ, നോട്ട്‌സ്, സിലബസ് വിഷയങ്ങൾ എന്നിവയിൽ നിന്ന് നിമിഷങ്ങൾക്കകം നിങ്ങളുടെ സ്ഥാപനത്തിന്റെ സ്വന്തം പേരും ലോഗോയും ഉൾപ്പെടുന്ന A4 ചോദ്യപേപ്പറുകളും OMR ഷീറ്റുകളും ഓൺലൈൻ മോക്ക് ടെസ്റ്റുകളും തയ്യാറാക്കാം."
+                    : "ParikshaPro is an end-to-end exam authoring and assessment platform built specifically for Kerala PSC coaching centers, tuition academies, and entrance institutes. From textbook cutouts, handwritten notes, or syllabus topics, teachers can generate white-label A4 question papers, matching OMR sheets, and mobile mock tests in Malayalam, English, Tamil, and Bilingual formats."}
+                </p>
+              </div>
+
+              {/* Vision */}
+              <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-4 dark:border-slate-800 dark:bg-slate-800/70">
+                <div className="mb-1.5 flex items-center gap-2">
+                  <Eye className="h-4 w-4 shrink-0 text-[#F59E0B]" />
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-[#0F172A] dark:text-white">
+                    {isMl ? "ഞങ്ങളുടെ കാഴ്ചപ്പാട് (Vision)" : "Our Vision"}
+                  </h4>
+                </div>
+                <p className="font-malayalam">
+                  {isMl
+                    ? "എല്ലാ പ്രാദേശിക ട്യൂഷൻ സെന്ററുകളെയും കോച്ചിംഗ് അക്കാദമികളെയും സ്വന്തം ബ്രാൻഡ് ഐഡന്റിറ്റിയിൽ തന്നെ ആധുനികവും കൃത്യവുമായ പരീക്ഷാ സാങ്കേതികവിദ്യ ഉപയോഗിച്ച് ശാക്തീകരിക്കുക എന്നതാണ് ഞങ്ങളുടെ കാഴ്ചപ്പാട്."
+                    : "To empower every neighborhood tuition center and regional coaching academy with modern, accessible exam technology—helping educators deliver competitive, rank-oriented training under their own trusted institute brand."}
+                </p>
+              </div>
+
+              {/* Aim / Mission */}
+              <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-4 dark:border-slate-800 dark:bg-slate-800/70">
+                <div className="mb-1.5 flex items-center gap-2">
+                  <Target className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-[#0F172A] dark:text-white">
+                    {isMl
+                      ? "ലക്ഷ്യവും ദൗത്യവും (Aim & Mission)"
+                      : "Aim & Mission"}
+                  </h4>
+                </div>
+                <p className="font-malayalam">
+                  {isMl
+                    ? "അധ്യാപകരുടെ മണിക്കൂറുകൾ നീളുന്ന ടൈപ്പിംഗും പേപ്പർ സെറ്റിംഗും ലളിതമാക്കുകയും, വിദ്യാർത്ഥികൾക്ക് വേഗത്തിലുള്ള ഓൺലൈൻ മോക്ക് ടെസ്റ്റുകളും OMR മൂല്യനിർണ്ണയവും സുതാര്യമായ റാങ്ക് ലിസ്റ്റുകളും ഉറപ്പാക്കുകയുമാണ് ഞങ്ങളുടെ ദൗത്യം."
+                    : "Our mission is to eliminate hours of manual typing and formatting for teachers while giving students fast mobile mock tests, instant OMR grading, and transparent rank lists that drive measurable exam readiness."}
+                </p>
+              </div>
+            </div>
+
+            {/* Modal Footer */}
+            <div className="flex items-center justify-end border-t border-[#E2E8F0] bg-white px-5 py-3 dark:border-slate-800 dark:bg-slate-900">
+              <button
+                type="button"
+                onClick={() => setAboutOpen(false)}
+                className="min-h-[40px] rounded-md bg-[#0F172A] px-4 py-2 text-xs font-semibold text-white transition hover:bg-slate-800 dark:bg-[#2563EB] dark:hover:bg-blue-600"
+              >
+                {isMl ? "അടയ്ക്കുക" : "Close"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
