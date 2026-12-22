@@ -326,9 +326,12 @@ function fileToPureBase64(file: File): Promise<string> {
   });
 }
 
+const MAX_OCR_PAYLOAD_BYTES = 950 * 1024;
+
 /**
- * Prepares a crisp pure-base64 JPEG (max 1800px, quality 0.90) for Google Cloud Vision
- * DOCUMENT_TEXT_DETECTION. Avoids double-compressing already-prepared JPEG scans.
+ * Prepares a crisp pure-base64 JPEG (max 1800px, quality 0.90) for zero-cost OCR
+ * (Sarvam Vision / Gemini Flash-Lite / OCR.space E3). Steps quality down slightly
+ * only if the encoded JPEG exceeds 950 KB so OCR.space's 1 MB limit is always respected.
  */
 export async function prepareCropImageForOcr(file: File): Promise<{
   data: string;
@@ -338,7 +341,7 @@ export async function prepareCropImageForOcr(file: File): Promise<{
   if (
     file.type === "image/jpeg" &&
     file.name.endsWith("-scan.jpg") &&
-    file.size <= 3.5 * 1024 * 1024
+    file.size <= MAX_OCR_PAYLOAD_BYTES
   ) {
     const pureBase64 = await fileToPureBase64(file);
     return {
@@ -348,12 +351,71 @@ export async function prepareCropImageForOcr(file: File): Promise<{
     };
   }
 
-  return compressForVisionFallback(file);
+  const primary = await compressForVisionFallback(file);
+  const approxBytes = Math.floor((primary.data.length * 3) / 4);
+  if (approxBytes <= MAX_OCR_PAYLOAD_BYTES) {
+    return primary;
+  }
+
+  return compressWithQualityCap(file, MAX_OCR_PAYLOAD_BYTES);
+}
+
+function compressWithQualityCap(
+  file: File,
+  maxBytes: number
+): Promise<{ data: string; mimeType: "image/jpeg"; fileName: string }> {
+  return new Promise((resolve, reject) => {
+    const objectUrl = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const srcWidth = img.naturalWidth || img.width;
+        const srcHeight = img.naturalHeight || img.height;
+        const scale = Math.min(
+          1,
+          VISION_MAX_DIM / Math.max(srcWidth || 1, srcHeight || 1)
+        );
+        const w = Math.max(1, Math.round(srcWidth * scale));
+        const h = Math.max(1, Math.round(srcHeight * scale));
+
+        const canvas = document.createElement("canvas");
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) throw new Error("Canvas unavailable.");
+        ctx.fillStyle = "#FFFFFF";
+        ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
+
+        for (const q of [0.82, 0.72, 0.62]) {
+          const dataUrl = canvas.toDataURL("image/jpeg", q);
+          const pure = dataUrl.replace(/^data:[^;]+;base64,/i, "").trim();
+          if (Math.floor((pure.length * 3) / 4) <= maxBytes || q === 0.62) {
+            resolve({
+              data: pure,
+              mimeType: "image/jpeg",
+              fileName: file.name,
+            });
+            return;
+          }
+        }
+      } catch (err) {
+        reject(err);
+      } finally {
+        URL.revokeObjectURL(objectUrl);
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      reject(new Error(`Failed to prepare "${file.name}" for OCR.`));
+    };
+    img.src = objectUrl;
+  });
 }
 
 /**
  * Produces a crisp JPEG (up to 1800px max dimension, quality 0.90) pure-base64 payload
- * so dense Malayalam print stays sharp for Google Cloud Vision DOCUMENT_TEXT_DETECTION.
+ * so dense Malayalam print stays sharp for Sarvam / Gemini / OCR.space.
  */
 export function compressForVisionFallback(file: File): Promise<{
   data: string;

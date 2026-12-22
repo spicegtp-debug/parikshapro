@@ -10,6 +10,7 @@ import {
   stripBase64Prefix,
   TRANSIENT_RETRY_DELAY_MS,
 } from "@/lib/gemini";
+import { runZeroCostOcr, type SarvamContentType } from "@/lib/free-ocr";
 import { assessOcrTextQuality } from "@/lib/ocr-quality";
 import { checkAndConsumeDemoQuota } from "@/lib/rate-limit";
 import { evaluateTrialSubscription } from "@/lib/trial";
@@ -32,6 +33,7 @@ interface AttachedFileInput {
 
 interface GeneratePayload {
   mode?: "generate" | "ocr";
+  contentType?: SarvamContentType;
   batchIndex?: number;
   batchGroupId?: string;
   text?: string;
@@ -750,106 +752,8 @@ function extractJsonArray(rawText: string): unknown[] {
   throw new Error("Model output did not contain a questions array.");
 }
 
-const GOOGLE_CLOUD_VISION_URL =
-  "https://vision.googleapis.com/v1/images:annotate";
-const STAGE1_OCR_TIMEOUT_MS = 15000;
-
 const MALAYALAM_STRICT_RULE =
   "Use ONLY pure Malayalam script (മലയാളം) and English technical terms where needed. Never mix Hindi, Gujarati, or other Indian scripts.";
-
-/**
- * Stage 1 Dedicated OCR via Google Cloud Vision API (DOCUMENT_TEXT_DETECTION).
- * Enforces a hard 15s timeout with zero retries and fails loudly on missing key or HTTP/API errors.
- */
-async function runGoogleCloudVisionOcr({
-  visionApiKey,
-  attachedFiles,
-}: {
-  visionApiKey: string;
-  attachedFiles: AttachedFileInput[];
-}): Promise<{ extractedText: string; modelUsed: string }> {
-  const response = await fetch(
-    `${GOOGLE_CLOUD_VISION_URL}?key=${encodeURIComponent(visionApiKey)}`,
-    {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        requests: attachedFiles.map((f) => ({
-          image: { content: stripBase64Prefix(f.data) },
-          features: [{ type: "DOCUMENT_TEXT_DETECTION" }],
-          imageContext: { languageHints: ["ml", "en"] },
-        })),
-      }),
-      signal: AbortSignal.timeout(STAGE1_OCR_TIMEOUT_MS),
-    }
-  );
-
-  const rawBody = await response.text();
-  let parsed: {
-    error?: { code?: number; message?: string; status?: string };
-    responses?: Array<{
-      fullTextAnnotation?: { text?: string };
-      error?: { code?: number; message?: string; status?: string };
-    }>;
-  } = {};
-
-  if (rawBody) {
-    try {
-      parsed = JSON.parse(rawBody) as typeof parsed;
-    } catch {
-      parsed = {};
-    }
-  }
-
-  if (!response.ok) {
-    const apiMsg =
-      parsed.error?.message ||
-      rawBody.slice(0, 240) ||
-      `Google Cloud Vision request failed with HTTP ${response.status}.`;
-    const err = new Error(
-      `Google Cloud Vision OCR error (HTTP ${response.status}): ${apiMsg}`
-    ) as Error & { status?: number };
-    err.status = response.status;
-    throw err;
-  }
-
-  const responses = Array.isArray(parsed.responses) ? parsed.responses : [];
-  const extractedParts: string[] = [];
-
-  for (let i = 0; i < responses.length; i++) {
-    const item = responses[i];
-    if (item?.error) {
-      const code = Number(item.error.code) || 400;
-      const err = new Error(
-        `Google Cloud Vision error (HTTP ${code}): ${
-          item.error.message || item.error.status || "Image annotation failed."
-        }`
-      ) as Error & { status?: number };
-      err.status = code >= 400 && code < 600 ? code : 400;
-      throw err;
-    }
-    const pageText = (item?.fullTextAnnotation?.text || "").trim();
-    if (pageText) {
-      extractedParts.push(pageText);
-    }
-  }
-
-  const extractedText = extractedParts.join("\n\n").trim();
-  if (!extractedText) {
-    const emptyErr = new Error(
-      "No readable text found in selected crop."
-    ) as Error & { status?: number };
-    emptyErr.status = 422;
-    throw emptyErr;
-  }
-
-  return {
-    extractedText,
-    modelUsed: "google-cloud-vision:document_text_detection",
-  };
-}
 
 async function enforceMalayalamPurity({
   questions,
@@ -1069,6 +973,21 @@ Source: ${compactText}`;
           `[/api/generate] Stage 2 ${modelName} attempt ${attempt + 1} failed:`,
           err
         );
+        const errMsg = (
+          err instanceof Error ? err.message : String(err || "")
+        ).toLowerCase();
+        const is429RateLimit =
+          (err &&
+            typeof err === "object" &&
+            Number((err as { status?: unknown }).status) === 429) ||
+          errMsg.includes("429") ||
+          errMsg.includes("quota") ||
+          errMsg.includes("rate limit") ||
+          errMsg.includes("resource exhausted");
+        // Fast-fail over from gemini-3.8-flash to gemini-3.5-flash-lite immediately on HTTP 429
+        if (is429RateLimit && modelName === "gemini-3.8-flash") {
+          break;
+        }
         if (attempt === 0 && isTransientOverloadError(err)) {
           await sleep(TRANSIENT_RETRY_DELAY_MS);
           continue;
@@ -1144,6 +1063,12 @@ export async function POST(request: NextRequest) {
       const json = (await request.json()) as GeneratePayload;
       payload = {
         mode: json.mode === "ocr" ? "ocr" : "generate",
+        contentType:
+          json.contentType === "printed" ||
+          json.contentType === "handwritten" ||
+          json.contentType === "mixed"
+            ? json.contentType
+            : "mixed",
         batchIndex:
           typeof json.batchIndex === "number" ? json.batchIndex : undefined,
         batchGroupId:
@@ -1300,7 +1225,6 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const visionApiKey = process.env.GOOGLE_CLOUD_VISION_API_KEY?.trim();
   const geminiApiKey = process.env.GEMINI_API_KEY?.trim();
 
   if (payload.mode === "ocr") {
@@ -1313,29 +1237,23 @@ export async function POST(request: NextRequest) {
         { status: 400 }
       );
     }
-    if (!visionApiKey) {
-      return NextResponse.json(
-        {
-          error: "MISSING_VISION_API_KEY",
-          message:
-            "OCR failed (HTTP 503): GOOGLE_CLOUD_VISION_API_KEY is not configured on the server.",
-        },
-        { status: 503 }
-      );
-    }
     try {
-      const ocrResult = await runGoogleCloudVisionOcr({
-        visionApiKey,
+      const ocrResult = await runZeroCostOcr({
         attachedFiles,
+        language,
+        categoryId: preset.categoryId,
+        contentType: payload.contentType || "mixed",
       });
       const quality = assessOcrTextQuality(ocrResult.extractedText);
       return NextResponse.json({
         extractedText: ocrResult.extractedText,
         model: ocrResult.modelUsed,
+        ocrEngine: ocrResult.ocrEngine,
+        engineLabel: ocrResult.ocrEngine,
         quality,
       });
     } catch (err) {
-      console.error("[/api/generate] Google Cloud Vision OCR failed:", err);
+      console.error("[/api/generate] Zero-Cost OCR failed:", err);
       const errWithStatus = err as Error & { status?: number };
       const isTimeout =
         err instanceof Error &&
@@ -1347,13 +1265,18 @@ export async function POST(request: NextRequest) {
         ? errWithStatus.status
         : 502;
       const reason = isTimeout
-        ? "Google Cloud Vision OCR timed out after 15s."
+        ? "OCR timed out after 15s."
         : err instanceof Error && err.message
         ? err.message
-        : "Google Cloud Vision OCR failed.";
+        : "OCR failed.";
       return NextResponse.json(
         {
-          error: status === 422 ? "NO_READABLE_TEXT" : "OCR_FAILED",
+          error:
+            status === 422
+              ? "NO_READABLE_TEXT"
+              : status === 503
+              ? "MISSING_OCR_API_KEY"
+              : "OCR_FAILED",
           message: reason,
         },
         { status }

@@ -251,6 +251,7 @@ export default function CreatePage() {
     null
   );
   const [readingArea, setReadingArea] = useState(false);
+  const [ocrEngineLabel, setOcrEngineLabel] = useState("");
   const [textDrawerOpen, setTextDrawerOpen] = useState(false);
 
   const [language, setLanguage] = useState<ExamLanguage>("Malayalam");
@@ -419,10 +420,11 @@ export default function CreatePage() {
     setGeneratedPaper(null);
     if (replaceExisting) {
       setRawText("");
+      setOcrEngineLabel("");
     }
     setReadingArea(true);
     const controller = new AbortController();
-    const timeoutId = window.setTimeout(() => controller.abort(), 16000);
+    const timeoutId = window.setTimeout(() => controller.abort(), 38000);
 
     try {
       const compactFiles = await Promise.all(
@@ -443,6 +445,9 @@ export default function CreatePage() {
       const rawBody = await res.text();
       let parsed: {
         extractedText?: string;
+        model?: string;
+        ocrEngine?: string;
+        engineLabel?: string;
         quality?: { ok?: boolean; reason?: string };
         message?: string;
         error?: string;
@@ -473,6 +478,9 @@ export default function CreatePage() {
           ? cleaned
           : `${rawText.trimEnd()}\n\n${cleaned}`;
       setRawText(nextCombined);
+      setOcrEngineLabel(
+        parsed.ocrEngine || parsed.engineLabel || parsed.model || ""
+      );
 
       const clientQuality = assessOcrTextQuality(nextCombined);
       if (!clientQuality.ok || parsed.quality?.ok === false) {
@@ -487,7 +495,7 @@ export default function CreatePage() {
     } catch (err) {
       const message =
         err instanceof Error && err.name === "AbortError"
-          ? "Scan timed out (15s) — crop tighter or check your connection and tap Read Selected Area."
+          ? "Scan timed out — crop tighter or check your connection and tap Read Selected Area."
           : err instanceof Error
           ? err.message
           : "Could not read text from the selected crop.";
@@ -564,6 +572,7 @@ export default function CreatePage() {
       setOriginalSourceFiles([]);
       setFilePreviews([]);
       setRawText("");
+      setOcrEngineLabel("");
       setGeneratedPaper(null);
     }
 
@@ -688,6 +697,7 @@ export default function CreatePage() {
     setGeneratedPaper(null);
     if (remainingCount <= 0) {
       setRawText("");
+      setOcrEngineLabel("");
       setReadHint("");
     }
   };
@@ -701,6 +711,7 @@ export default function CreatePage() {
     setOriginalSourceFiles([]);
     setFilePreviews([]);
     setRawText("");
+    setOcrEngineLabel("");
     setGeneratedPaper(null);
     setReadHint("");
     setError("");
@@ -772,6 +783,7 @@ export default function CreatePage() {
       setOriginalSourceFiles([]);
       setFilePreviews([]);
       setRawText("");
+      setOcrEngineLabel("");
       setGeneratedPaper(null);
     }
     setError("");
@@ -1609,6 +1621,11 @@ export default function CreatePage() {
                           ) : (
                             <span className="text-[11px] text-slate-500 dark:text-slate-300">
                               Optional review box
+                            </span>
+                          )}
+                          {hasText && ocrEngineLabel && (
+                            <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
+                              OCR: {ocrEngineLabel}
                             </span>
                           )}
                         </div>
