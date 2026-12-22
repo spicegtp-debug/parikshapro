@@ -83,11 +83,24 @@ export async function checkAndConsumeDemoQuota(
     email?: string;
     subscription?: Partial<InstituteSubscription>;
     isOcrOnly?: boolean;
+    batchIndex?: number;
+    batchGroupId?: string;
   }
 ): Promise<DemoRateLimitResult> {
   // Authenticated owner console sessions bypass demo rate limits.
   const ownerCookie = request.cookies.get(OWNER_SESSION_COOKIE)?.value;
   if (verifyOwnerSessionToken(ownerCookie)) {
+    return { allowed: true };
+  }
+
+  // Continuation batches of a single >12-question generation run don't trigger cooldown or double-count daily quota.
+  if (
+    typeof options.batchIndex === "number" &&
+    options.batchIndex > 0 &&
+    options.batchIndex <= 10 &&
+    typeof options.batchGroupId === "string" &&
+    options.batchGroupId.trim().length > 0
+  ) {
     return { allowed: true };
   }
 

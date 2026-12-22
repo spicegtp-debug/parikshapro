@@ -31,6 +31,14 @@ export interface QuestionItem {
   explanation: string;
   questionType?: QuestionType;
   marks?: number;
+  // Optional structured paired fields for Malayalam + English (Bilingual)
+  question_ml?: string;
+  question_en?: string;
+  options_ml?: string[];
+  options_en?: string[];
+  answer?: string;
+  explanation_ml?: string;
+  explanation_en?: string;
 }
 
 export type SubscriptionPlan = "trial" | "monthly" | "annual";

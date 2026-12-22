@@ -36,6 +36,13 @@ import {
   PaperToast,
   RenamePaperModal,
 } from "@/components/PaperActionsControl";
+import {
+  formatPairedText,
+  getExplanationDisplayLines,
+  getOptionDisplayLines,
+  getQuestionDisplayLines,
+  hasStructuredBilingualFields,
+} from "@/lib/bilingual";
 import { normalizeHexColor } from "@/lib/brand-color";
 import { toInstituteTitleCase } from "@/lib/format";
 import {
@@ -137,10 +144,40 @@ export default function PaperPage() {
 
   const saveEdit = () => {
     if (!draftQuestion) return;
+    let syncedQuestion: QuestionItem = { ...draftQuestion };
+    if (hasStructuredBilingualFields(syncedQuestion)) {
+      const optKeys = ["A", "B", "C", "D"] as const;
+      const syncedOptions = { ...syncedQuestion.options };
+      if (
+        syncedQuestion.options_ml?.length === 4 &&
+        syncedQuestion.options_en?.length === 4
+      ) {
+        optKeys.forEach((k, i) => {
+          syncedOptions[k] = formatPairedText(
+            syncedQuestion.options_ml?.[i],
+            syncedQuestion.options_en?.[i]
+          );
+        });
+      }
+      syncedQuestion = {
+        ...syncedQuestion,
+        question: formatPairedText(
+          syncedQuestion.question_ml,
+          syncedQuestion.question_en
+        ),
+        options: syncedOptions,
+        answer: syncedQuestion.correctAnswer,
+        explanation: formatPairedText(
+          syncedQuestion.explanation_ml,
+          syncedQuestion.explanation_en
+        ),
+      };
+    }
+
     const updatedPaper: ExamPaper = {
       ...paper,
       questions: paper.questions.map((q) =>
-        q.id === draftQuestion.id ? draftQuestion : q
+        q.id === syncedQuestion.id ? syncedQuestion : q
       ),
     };
     setPaper(updatedPaper);
@@ -858,24 +895,61 @@ export default function PaperPage() {
                         </div>
                       </div>
 
-                      <textarea
-                        rows={3}
-                        value={draftQuestion.question}
-                        onChange={(e) =>
-                          setDraftQuestion({
-                            ...draftQuestion,
-                            question: e.target.value,
-                          })
-                        }
-                        className="font-malayalam w-full rounded-lg border border-slate-300 p-2.5 text-base sm:text-sm focus:border-[#2563EB] focus:outline-none"
-                      />
+                      {hasStructuredBilingualFields(draftQuestion) ? (
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                          <div>
+                            <label className="block text-[10px] font-semibold text-slate-600 mb-1">
+                              Question (Malayalam)
+                            </label>
+                            <textarea
+                              rows={3}
+                              value={draftQuestion.question_ml || ""}
+                              onChange={(e) =>
+                                setDraftQuestion({
+                                  ...draftQuestion,
+                                  question_ml: e.target.value,
+                                })
+                              }
+                              className="font-malayalam w-full rounded-lg border border-slate-300 p-2 text-base sm:text-xs focus:border-[#2563EB] focus:outline-none"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[10px] font-semibold text-slate-600 mb-1">
+                              Question (English)
+                            </label>
+                            <textarea
+                              rows={3}
+                              value={draftQuestion.question_en || ""}
+                              onChange={(e) =>
+                                setDraftQuestion({
+                                  ...draftQuestion,
+                                  question_en: e.target.value,
+                                })
+                              }
+                              className="w-full rounded-lg border border-slate-300 p-2 text-base sm:text-xs focus:border-[#2563EB] focus:outline-none"
+                            />
+                          </div>
+                        </div>
+                      ) : (
+                        <textarea
+                          rows={3}
+                          value={draftQuestion.question}
+                          onChange={(e) =>
+                            setDraftQuestion({
+                              ...draftQuestion,
+                              question: e.target.value,
+                            })
+                          }
+                          className="font-malayalam w-full rounded-lg border border-slate-300 p-2.5 text-base sm:text-sm focus:border-[#2563EB] focus:outline-none"
+                        />
+                      )}
 
                       {(draftQuestion.questionType || "mcq") === "mcq" ? (
                         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                          {(["A", "B", "C", "D"] as const).map((optKey) => (
+                          {(["A", "B", "C", "D"] as const).map((optKey, optIdx) => (
                             <div
                               key={optKey}
-                              className="flex items-center gap-1.5"
+                              className="flex items-start gap-1.5"
                             >
                               <button
                                 type="button"
@@ -885,7 +959,7 @@ export default function PaperPage() {
                                     correctAnswer: optKey,
                                   })
                                 }
-                                className={`h-7 w-7 shrink-0 rounded-md text-xs font-bold ${
+                                className={`mt-1 h-7 w-7 shrink-0 rounded-md text-xs font-bold ${
                                   draftQuestion.correctAnswer === optKey
                                     ? "bg-emerald-600 text-white"
                                     : "bg-slate-200 text-slate-700"
@@ -894,20 +968,58 @@ export default function PaperPage() {
                               >
                                 {optKey}
                               </button>
-                              <input
-                                type="text"
-                                value={draftQuestion.options[optKey]}
-                                onChange={(e) =>
-                                  setDraftQuestion({
-                                    ...draftQuestion,
-                                    options: {
-                                      ...draftQuestion.options,
-                                      [optKey]: e.target.value,
-                                    },
-                                  })
-                                }
-                                className="font-malayalam min-h-[40px] sm:min-h-0 w-full rounded-md border border-slate-300 px-2.5 py-1 text-base sm:text-xs focus:border-[#2563EB] focus:outline-none"
-                              />
+                              {draftQuestion.options_ml?.length === 4 &&
+                              draftQuestion.options_en?.length === 4 ? (
+                                <div className="w-full space-y-1">
+                                  <input
+                                    type="text"
+                                    value={draftQuestion.options_ml[optIdx] || ""}
+                                    onChange={(e) => {
+                                      const nextMl = [
+                                        ...(draftQuestion.options_ml || ["", "", "", ""]),
+                                      ];
+                                      nextMl[optIdx] = e.target.value;
+                                      setDraftQuestion({
+                                        ...draftQuestion,
+                                        options_ml: nextMl,
+                                      });
+                                    }}
+                                    placeholder="Malayalam"
+                                    className="font-malayalam min-h-[36px] sm:min-h-0 w-full rounded-md border border-slate-300 px-2 py-1 text-base sm:text-xs focus:border-[#2563EB] focus:outline-none"
+                                  />
+                                  <input
+                                    type="text"
+                                    value={draftQuestion.options_en[optIdx] || ""}
+                                    onChange={(e) => {
+                                      const nextEn = [
+                                        ...(draftQuestion.options_en || ["", "", "", ""]),
+                                      ];
+                                      nextEn[optIdx] = e.target.value;
+                                      setDraftQuestion({
+                                        ...draftQuestion,
+                                        options_en: nextEn,
+                                      });
+                                    }}
+                                    placeholder="English"
+                                    className="min-h-[36px] sm:min-h-0 w-full rounded-md border border-slate-300 px-2 py-1 text-base sm:text-xs focus:border-[#2563EB] focus:outline-none"
+                                  />
+                                </div>
+                              ) : (
+                                <input
+                                  type="text"
+                                  value={draftQuestion.options[optKey]}
+                                  onChange={(e) =>
+                                    setDraftQuestion({
+                                      ...draftQuestion,
+                                      options: {
+                                        ...draftQuestion.options,
+                                        [optKey]: e.target.value,
+                                      },
+                                    })
+                                  }
+                                  className="font-malayalam min-h-[40px] sm:min-h-0 w-full rounded-md border border-slate-300 px-2.5 py-1 text-base sm:text-xs focus:border-[#2563EB] focus:outline-none"
+                                />
+                              )}
                             </div>
                           ))}
                         </div>
@@ -934,17 +1046,47 @@ export default function PaperPage() {
                         <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                           Explanation / Marking Rubric
                         </label>
-                        <textarea
-                          rows={2}
-                          value={draftQuestion.explanation}
-                          onChange={(e) =>
-                            setDraftQuestion({
-                              ...draftQuestion,
-                              explanation: e.target.value,
-                            })
-                          }
-                          className="font-malayalam w-full rounded-lg border border-slate-300 p-2 text-base sm:text-xs"
-                        />
+                        {draftQuestion.explanation_ml !== undefined &&
+                        draftQuestion.explanation_en !== undefined ? (
+                          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                            <textarea
+                              rows={2}
+                              value={draftQuestion.explanation_ml || ""}
+                              onChange={(e) =>
+                                setDraftQuestion({
+                                  ...draftQuestion,
+                                  explanation_ml: e.target.value,
+                                })
+                              }
+                              placeholder="Malayalam explanation"
+                              className="font-malayalam w-full rounded-lg border border-slate-300 p-2 text-base sm:text-xs"
+                            />
+                            <textarea
+                              rows={2}
+                              value={draftQuestion.explanation_en || ""}
+                              onChange={(e) =>
+                                setDraftQuestion({
+                                  ...draftQuestion,
+                                  explanation_en: e.target.value,
+                                })
+                              }
+                              placeholder="English explanation"
+                              className="w-full rounded-lg border border-slate-300 p-2 text-base sm:text-xs"
+                            />
+                          </div>
+                        ) : (
+                          <textarea
+                            rows={2}
+                            value={draftQuestion.explanation}
+                            onChange={(e) =>
+                              setDraftQuestion({
+                                ...draftQuestion,
+                                explanation: e.target.value,
+                              })
+                            }
+                            className="font-malayalam w-full rounded-lg border border-slate-300 p-2 text-base sm:text-xs"
+                          />
+                        )}
                       </div>
 
                       <div className="flex items-center justify-end gap-2">
@@ -998,21 +1140,33 @@ export default function PaperPage() {
                           {idx + 1}
                         </span>
                         <div className="flex-1 min-w-0">
-                          <p className="font-malayalam whitespace-pre-line text-[13px] font-medium text-[#0F172A]">
-                            {q.question}
-                            {(mode === "teacher" ||
-                              paper.pattern === "Kerala SCERT" ||
-                              paper.pattern === "SCERT / School" ||
-                              paper.pattern === "School Tuition" ||
-                              paper.pattern === "CBSE / ICSE" ||
-                              qType !== "mcq" ||
-                              (q.marks !== undefined && q.marks !== 1)) && (
-                              <span className="ml-2 text-[11px] font-semibold text-slate-500">
-                                ({q.marks || 1} mark
-                                {(q.marks || 1) === 1 ? "" : "s"})
-                              </span>
-                            )}
-                          </p>
+                          {(() => {
+                            const qLines = getQuestionDisplayLines(q);
+                            return (
+                              <div className="font-malayalam text-[13px] font-medium text-[#0F172A]">
+                                <span className="whitespace-pre-line">
+                                  {qLines.primary}
+                                </span>
+                                {(mode === "teacher" ||
+                                  paper.pattern === "Kerala SCERT" ||
+                                  paper.pattern === "SCERT / School" ||
+                                  paper.pattern === "School Tuition" ||
+                                  paper.pattern === "CBSE / ICSE" ||
+                                  qType !== "mcq" ||
+                                  (q.marks !== undefined && q.marks !== 1)) && (
+                                  <span className="ml-2 text-[11px] font-semibold text-slate-500">
+                                    ({q.marks || 1} mark
+                                    {(q.marks || 1) === 1 ? "" : "s"})
+                                  </span>
+                                )}
+                                {qLines.secondary && (
+                                  <p className="mt-1 whitespace-pre-line font-sans text-[12px] font-normal text-slate-700">
+                                    {qLines.secondary}
+                                  </p>
+                                )}
+                              </div>
+                            );
+                          })()}
 
                           {qType === "mcq" ? (
                             <div
@@ -1026,20 +1180,34 @@ export default function PaperPage() {
                                 const isAns =
                                   mode === "teacher" &&
                                   q.correctAnswer === optKey;
+                                const optLines = getOptionDisplayLines(
+                                  q,
+                                  optKey
+                                );
                                 return (
                                   <div
                                     key={optKey}
-                                    className={`font-malayalam text-xs rounded px-1.5 py-0.5 ${
+                                    className={`font-malayalam text-xs rounded px-1.5 py-0.5 flex items-start gap-1 ${
                                       isAns
                                         ? "bg-emerald-100 font-bold text-emerald-950 border border-emerald-400"
                                         : "text-slate-800"
                                     }`}
                                   >
-                                    <span className="font-bold mr-1">
+                                    <span className="font-bold shrink-0">
                                       ({optKey})
                                     </span>
-                                    {q.options[optKey]}
-                                    {isAns && " ✓"}
+                                    <div className="min-w-0">
+                                      <span className="block leading-snug">
+                                        {optLines.primary}
+                                        {!optLines.secondary && isAns && " ✓"}
+                                      </span>
+                                      {optLines.secondary && (
+                                        <span className="block font-sans text-[11px] font-normal text-slate-600 leading-snug">
+                                          {optLines.secondary}
+                                          {isAns && " ✓"}
+                                        </span>
+                                      )}
+                                    </div>
                                   </div>
                                 );
                               })}
@@ -1078,12 +1246,24 @@ export default function PaperPage() {
                               className="font-malayalam mt-2 rounded border-l-2 bg-slate-50 px-2.5 py-1.5 text-[11px] text-slate-700"
                               style={{ borderLeftColor: "var(--brand-primary)" }}
                             >
-                              <strong className="text-[#0F172A]">
-                                {qType === "mcq"
-                                  ? `Answer (${q.correctAnswer}): `
-                                  : "Rubric: "}
-                              </strong>
-                              {q.explanation}
+                              {(() => {
+                                const expLines = getExplanationDisplayLines(q);
+                                return (
+                                  <>
+                                    <strong className="text-[#0F172A]">
+                                      {qType === "mcq"
+                                        ? `Answer (${q.correctAnswer}): `
+                                        : "Rubric: "}
+                                    </strong>
+                                    <span>{expLines.primary}</span>
+                                    {expLines.secondary && (
+                                      <p className="mt-0.5 font-sans text-[10.5px] text-slate-600">
+                                        {expLines.secondary}
+                                      </p>
+                                    )}
+                                  </>
+                                );
+                              })()}
                             </div>
                           )}
                         </div>

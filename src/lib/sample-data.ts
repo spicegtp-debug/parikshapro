@@ -471,33 +471,63 @@ const BILINGUAL_PSC_POOL: QuestionItem[] = [
     id: "psc-bi-1",
     questionType: "mcq",
     marks: 1,
+    question_ml: "കേരളത്തിലെ ആദ്യത്തെ സമ്പൂർണ്ണ സാക്ഷരതാ നഗരം ഏതായിരുന്നു?",
+    question_en: "Which was the first fully literate municipality/town in Kerala?",
+    options_ml: ["കോട്ടയം", "എറണാകുളം", "തൃശ്ശൂർ", "തിരുവനന്തപുരം"],
+    options_en: ["Kottayam", "Ernakulam", "Thrissur", "Thiruvananthapuram"],
+    answer: "A",
+    explanation_ml:
+      "1989-ൽ കോട്ടയം മുനിസിപ്പാലിറ്റി ഇന്ത്യയിലെ ആദ്യത്തെ സമ്പൂർണ്ണ സാക്ഷരതാ നഗരമായി പ്രഖ്യാപിക്കപ്പെട്ടു.",
+    explanation_en:
+      "Kottayam municipality became India's first 100% literate town in 1989, followed by Ernakulam as the first fully literate district in 1990.",
     question:
-      "കേരളത്തിലെ ആദ്യത്തെ സമ്പൂർണ്ണ സാക്ഷരതാ നഗരം ഏതായിരുന്നു? / Which was the first fully literate city/municipality in Kerala?",
+      "കേരളത്തിലെ ആദ്യത്തെ സമ്പൂർണ്ണ സാക്ഷരതാ നഗരം ഏതായിരുന്നു?\nWhich was the first fully literate municipality/town in Kerala?",
     options: {
-      A: "കോട്ടയം (Kottayam)",
-      B: "എറണാകുളം (Ernakulam)",
-      C: "തൃശ്ശൂർ (Thrissur)",
-      D: "തിരുവനന്തപുരം (Thiruvananthapuram)",
+      A: "കോട്ടയം\nKottayam",
+      B: "എറണാകുളം\nErnakulam",
+      C: "തൃശ്ശൂർ\nThrissur",
+      D: "തിരുവനന്തപുരം\nThiruvananthapuram",
     },
     correctAnswer: "A",
     explanation:
-      "1989-ൽ കോട്ടയം മുനിസിപ്പാലിറ്റി ഇന്ത്യയിലെ ആദ്യത്തെ സമ്പൂർണ്ണ സാക്ഷരതാ നഗരമായി പ്രഖ്യാപിക്കപ്പെട്ടു (Kottayam became India's first 100% literate town in 1989, followed by Ernakulam as the first fully literate district in 1990).",
+      "1989-ൽ കോട്ടയം മുനിസിപ്പാലിറ്റി ഇന്ത്യയിലെ ആദ്യത്തെ സമ്പൂർണ്ണ സാക്ഷരതാ നഗരമായി പ്രഖ്യാപിക്കപ്പെട്ടു.\nKottayam municipality became India's first 100% literate town in 1989, followed by Ernakulam as the first fully literate district in 1990.",
   },
   {
     id: "psc-bi-2",
     questionType: "mcq",
     marks: 1,
+    question_ml:
+      "താഴെ പറയുന്ന പ്രസ്താവനകൾ പരിശോധിക്കുക:\n(i) സാധുജന പരിപാലന സംഘം സ്ഥാപിച്ചത് അയ്യങ്കാളിയാണ്.\n(ii) 1907-ലാണ് ഇത് സ്ഥാപിതമായത്.\nശരിയായ ഉത്തരം തിരഞ്ഞെടുക്കുക:",
+    question_en:
+      "Examine the statements:\n(i) Ayyankali founded Sadhujana Paripalana Sangham.\n(ii) It was founded in 1907.\nSelect the correct answer:",
+    options_ml: [
+      "(i) മാത്രം ശരിയാണ്",
+      "(ii) മാത്രം ശരിയാണ്",
+      "(i)-ഉം (ii)-ഉം ശരിയാണ്",
+      "രണ്ടും തെറ്റാണ്",
+    ],
+    options_en: [
+      "(i) only is correct",
+      "(ii) only is correct",
+      "Both (i) and (ii) are correct",
+      "Both are incorrect",
+    ],
+    answer: "C",
+    explanation_ml:
+      "1907-ൽ തിരുവനന്തപുരത്ത് വെങ്ങാനൂരിൽ അയ്യങ്കാളി സാധുജന പരിപാലന സംഘം സ്ഥാപിച്ചു.",
+    explanation_en:
+      "Mahatma Ayyankali founded Sadhujana Paripalana Sangham at Venganoor, Thiruvananthapuram in 1907.",
     question:
-      "താഴെ പറയുന്ന പ്രസ്താവനകൾ പരിശോധിക്കുക / Examine the statements:\n(i) സാധുജന പരിപാലന സംഘം സ്ഥാപിച്ചത് അയ്യങ്കാളിയാണ് (Ayyankali founded Sadhujana Paripalana Sangham).\n(ii) 1907-ലാണ് ഇത് സ്ഥാപിതമായത് (It was founded in 1907).\nശരിയായ ഉത്തരം തിരഞ്ഞെടുക്കുക / Select the correct answer:",
+      "താഴെ പറയുന്ന പ്രസ്താവനകൾ പരിശോധിക്കുക:\n(i) സാധുജന പരിപാലന സംഘം സ്ഥാപിച്ചത് അയ്യങ്കാളിയാണ്.\n(ii) 1907-ലാണ് ഇത് സ്ഥാപിതമായത്.\nശരിയായ ഉത്തരം തിരഞ്ഞെടുക്കുക:\nExamine the statements:\n(i) Ayyankali founded Sadhujana Paripalana Sangham.\n(ii) It was founded in 1907.\nSelect the correct answer:",
     options: {
-      A: "(i) മാത്രം / (i) only",
-      B: "(ii) മാത്രം / (ii) only",
-      C: "(i)-ഉം (ii)-ഉം ശരിയാണ് / Both (i) and (ii) are correct",
-      D: "രണ്ടും തെറ്റാണ് / Both are incorrect",
+      A: "(i) മാത്രം ശരിയാണ്\n(i) only is correct",
+      B: "(ii) മാത്രം ശരിയാണ്\n(ii) only is correct",
+      C: "(i)-ഉം (ii)-ഉം ശരിയാണ്\nBoth (i) and (ii) are correct",
+      D: "രണ്ടും തെറ്റാണ്\nBoth are incorrect",
     },
     correctAnswer: "C",
     explanation:
-      "1907-ൽ തിരുവനന്തപുരത്ത് വെങ്ങാനൂരിൽ അയ്യങ്കാളി സാധുജന പരിപാലന സംഘം സ്ഥാപിച്ചു.",
+      "1907-ൽ തിരുവനന്തപുരത്ത് വെങ്ങാനൂരിൽ അയ്യങ്കാളി സാധുജന പരിപാലന സംഘം സ്ഥാപിച്ചു.\nMahatma Ayyankali founded Sadhujana Paripalana Sangham at Venganoor, Thiruvananthapuram in 1907.",
   },
   ...SAMPLE_PSC_MALAYALAM_QUESTIONS.slice(2, 5).map((q, idx) => ({
     ...q,

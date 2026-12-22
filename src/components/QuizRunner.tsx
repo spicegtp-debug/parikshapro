@@ -24,6 +24,11 @@ import {
   User,
   XCircle,
 } from "lucide-react";
+import {
+  getExplanationDisplayLines,
+  getOptionDisplayLines,
+  getQuestionDisplayLines,
+} from "@/lib/bilingual";
 import { toInstituteTitleCase } from "@/lib/format";
 import {
   checkDuplicateRegisterNumber,
@@ -767,13 +772,26 @@ export default function QuizRunner({
               </span>
             </div>
 
-            <p className="font-malayalam whitespace-pre-line text-base font-medium text-[#0F172A] sm:text-[17px] dark:text-white">
-              {currentQuestion.question}
-            </p>
+            {(() => {
+              const qLines = getQuestionDisplayLines(currentQuestion);
+              return (
+                <div className="space-y-1.5">
+                  <p className="font-malayalam whitespace-pre-line text-base font-medium text-[#0F172A] sm:text-[17px] dark:text-white">
+                    {qLines.primary}
+                  </p>
+                  {qLines.secondary && (
+                    <p className="whitespace-pre-line text-sm text-slate-600 dark:text-slate-100">
+                      {qLines.secondary}
+                    </p>
+                  )}
+                </div>
+              );
+            })()}
 
             <div className="mt-5 space-y-2.5">
               {(["A", "B", "C", "D"] as const).map((optKey) => {
                 const selected = answers[currentQuestion.id] === optKey;
+                const optLines = getOptionDisplayLines(currentQuestion, optKey);
                 return (
                   <button
                     key={optKey}
@@ -799,8 +817,13 @@ export default function QuizRunner({
                     >
                       {optKey}
                     </span>
-                    <span className="leading-snug">
-                      {currentQuestion.options[optKey]}
+                    <span className="leading-snug min-w-0">
+                      <span className="block">{optLines.primary}</span>
+                      {optLines.secondary && (
+                        <span className="block font-sans text-xs font-normal text-slate-600 dark:text-slate-200 mt-0.5">
+                          {optLines.secondary}
+                        </span>
+                      )}
                     </span>
                   </button>
                 );
@@ -1044,18 +1067,31 @@ export default function QuizRunner({
                     )}
                   </div>
 
-                  <p className="font-malayalam whitespace-pre-line text-sm font-medium text-[#0F172A] dark:text-white">
-                    {q.question}
-                  </p>
+                  {(() => {
+                    const qLines = getQuestionDisplayLines(q);
+                    return (
+                      <div>
+                        <p className="font-malayalam whitespace-pre-line text-sm font-medium text-[#0F172A] dark:text-white">
+                          {qLines.primary}
+                        </p>
+                        {qLines.secondary && (
+                          <p className="mt-0.5 whitespace-pre-line text-xs text-slate-600 dark:text-slate-100">
+                            {qLines.secondary}
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })()}
 
                   <div className="mt-2.5 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
                     {(["A", "B", "C", "D"] as const).map((key) => {
                       const isAns = q.correctAnswer === key;
                       const isChosenWrong = chosen === key && !isAns;
+                      const optLines = getOptionDisplayLines(q, key);
                       return (
                         <div
                           key={key}
-                          className={`font-malayalam rounded border px-3 py-1.5 text-xs ${
+                          className={`font-malayalam rounded border px-3 py-1.5 text-xs flex items-start gap-1 ${
                             isAns
                               ? "border-emerald-300 bg-emerald-50/70 font-semibold text-emerald-950 dark:border-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-100"
                               : isChosenWrong
@@ -1063,17 +1099,36 @@ export default function QuizRunner({
                               : "border-[#E2E8F0] bg-[#F8FAFC] text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
                           }`}
                         >
-                          <span className="font-semibold mr-1">({key})</span>
-                          {q.options[key]}
+                          <span className="font-semibold shrink-0">({key})</span>
+                          <div className="min-w-0">
+                            <span className="block">{optLines.primary}</span>
+                            {optLines.secondary && (
+                              <span className="block font-sans text-[11px] font-normal opacity-90">
+                                {optLines.secondary}
+                              </span>
+                            )}
+                          </div>
                         </div>
                       );
                     })}
                   </div>
 
-                  <p className="font-malayalam mt-2.5 rounded-md bg-[#F8FAFC] p-2.5 text-xs text-slate-700 border border-[#E2E8F0] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100">
-                    <strong className="text-[#0F172A] dark:text-white">{t.explanation}:</strong>{" "}
-                    {q.explanation}
-                  </p>
+                  {(() => {
+                    const expLines = getExplanationDisplayLines(q);
+                    return (
+                      <div className="font-malayalam mt-2.5 rounded-md bg-[#F8FAFC] p-2.5 text-xs text-slate-700 border border-[#E2E8F0] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100">
+                        <strong className="text-[#0F172A] dark:text-white">
+                          {t.explanation}:
+                        </strong>{" "}
+                        <span>{expLines.primary}</span>
+                        {expLines.secondary && (
+                          <p className="mt-1 font-sans text-[11px] text-slate-600 dark:text-slate-200">
+                            {expLines.secondary}
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </div>
               );
             })}

@@ -2,7 +2,6 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import type { CornerPoints } from "scanic";
 import {
   AlertCircle,
   ArrowRight,
@@ -10,6 +9,8 @@ import {
   Camera,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Crop,
   Eye,
   FilePlus2,
@@ -22,22 +23,18 @@ import {
   MicOff,
   Plus,
   RefreshCw,
-  ScanLine,
+  Scissors,
   Trash2,
   X,
 } from "lucide-react";
 import AppShell from "@/components/AppShell";
-import CornerEditorModal from "@/components/CornerEditorModal";
+import FreeFormCropModal from "@/components/FreeFormCropModal";
 import {
-  captureVideoToScanicDocument,
-  compressForVisionFallback,
-  extractManualCornersAndEnhance,
-  extractTextFromScannedImages,
-  getOcrLanguages,
-  isImageFile,
-  isOcrTextGarbled,
-  scanAndEnhanceDocumentFile,
-} from "@/lib/camscanner";
+  getExplanationDisplayLines,
+  getOptionDisplayLines,
+  getQuestionDisplayLines,
+} from "@/lib/bilingual";
+import { compressForVisionFallback, isImageFile } from "@/lib/camscanner";
 import {
   EXAM_CATEGORIES,
   ExamCategoryId,
@@ -149,6 +146,54 @@ function formatQuestionTypeLabel(qType?: QuestionType): string {
   return "MCQ";
 }
 
+function reconcileCombinedTotalMarks(
+  questions: QuestionItem[],
+  requestedTotal: number
+): QuestionItem[] {
+  if (!requestedTotal || requestedTotal <= 0 || questions.length === 0) {
+    return questions;
+  }
+  const cloned = questions.map((q) => ({ ...q }));
+  const currentSum = Number(
+    cloned.reduce((acc, q) => acc + (Number(q.marks) || 1), 0).toFixed(2)
+  );
+  let delta = Number((requestedTotal - currentSum).toFixed(2));
+  if (Math.abs(delta) < 0.01) return cloned;
+
+  const priorityOrder = cloned
+    .map((q, idx) => ({
+      idx,
+      weight:
+        q.questionType === "essay"
+          ? 3
+          : q.questionType === "short"
+          ? 2
+          : 1,
+    }))
+    .sort((a, b) => b.weight - a.weight || b.idx - a.idx);
+
+  for (const item of priorityOrder) {
+    if (Math.abs(delta) < 0.01) break;
+    const currentMark = Number(cloned[item.idx].marks) || 1;
+    if (delta > 0) {
+      cloned[item.idx].marks = Number((currentMark + delta).toFixed(2));
+      delta = 0;
+    } else {
+      const maxReducible = Math.max(0, currentMark - 0.5);
+      if (maxReducible > 0) {
+        const take = Math.min(maxReducible, Math.abs(delta));
+        cloned[item.idx].marks = Number((currentMark - take).toFixed(2));
+        delta = Number((delta + take).toFixed(2));
+      }
+    }
+  }
+  return cloned;
+}
+
+type CropModalTarget =
+  | { mode: "new"; file: File; queue: File[]; isExtraCutout?: boolean }
+  | { mode: "edit"; index: number; file: File };
+
 const SAMPLE_PROMPTS = [
   {
     label: "കേരള നവോത്ഥാനം (PSC)",
@@ -200,16 +245,12 @@ export default function CreatePage() {
   const [rawText, setRawText] = useState("");
   const [sourceFiles, setSourceFiles] = useState<File[]>([]);
   const [originalSourceFiles, setOriginalSourceFiles] = useState<File[]>([]);
-  const [detectedCornersList, setDetectedCornersList] = useState<
-    Array<CornerPoints | null>
-  >([]);
   const [filePreviews, setFilePreviews] = useState<Array<string | null>>([]);
-  const [compressingFiles, setCompressingFiles] = useState(false);
-  const [editingCornerIndex, setEditingCornerIndex] = useState<number | null>(
+  const [cropModalTarget, setCropModalTarget] = useState<CropModalTarget | null>(
     null
   );
-  const [applyingCorners, setApplyingCorners] = useState(false);
-  const [smartReading, setSmartReading] = useState(false);
+  const [readingArea, setReadingArea] = useState(false);
+  const [textDrawerOpen, setTextDrawerOpen] = useState(false);
 
   const [language, setLanguage] = useState<ExamLanguage>("Malayalam");
   const [categoryId, setCategoryId] = useState<ExamCategoryId>("kerala-psc");
@@ -266,10 +307,7 @@ export default function CreatePage() {
 
   const [loading, setLoading] = useState(false);
   const [loadingStatus, setLoadingStatus] = useState("");
-  const [ocrRunning, setOcrRunning] = useState(false);
-  const [ocrProgress, setOcrProgress] = useState(0);
-  const [ocrStatusLabel, setOcrStatusLabel] = useState("");
-  const [ocrHint, setOcrHint] = useState("");
+  const [readHint, setReadHint] = useState("");
   const [error, setError] = useState("");
   const [canRegenerate, setCanRegenerate] = useState(false);
   const [rateLimited, setRateLimited] = useState(false);
@@ -282,6 +320,7 @@ export default function CreatePage() {
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const addMoreInputRef = useRef<HTMLInputElement | null>(null);
   const previewUrlsRef = useRef<string[]>([]);
+  const pendingCropReadRef = useRef<File[]>([]);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const [cameraModalOpen, setCameraModalOpen] = useState(false);
@@ -362,68 +401,24 @@ export default function CreatePage() {
   );
   const trialStatus = getTrialStatus(activeInstitute, nowDate);
 
-  const runOcrForFiles = async (
-    filesToScan: File[],
+  const readCutoutsWithAi = async (
+    filesToRead: File[],
     replaceExisting = false
-  ) => {
-    const imageTargets = filesToScan.filter((f) => isImageFile(f));
+  ): Promise<string> => {
+    const imageTargets = filesToRead.filter((f) => isImageFile(f));
     if (imageTargets.length === 0) {
-      setOcrHint(
-        "PDF uploaded. Please paste or type key points in the text box below (browser OCR supports JPG/PNG images)."
+      setReadHint(
+        "PDF added. Type or paste key topics inside Check / Edit Text below."
       );
-      return;
+      return "";
     }
-
-    setOcrRunning(true);
-    setOcrHint("");
-    setOcrProgress(5);
-    setOcrStatusLabel("Starting scanner...");
-
-    try {
-      const langs = getOcrLanguages(language, categoryId);
-      const extracted = await extractTextFromScannedImages(
-        imageTargets,
-        langs,
-        ({ percent, label }) => {
-          setOcrProgress(percent);
-          setOcrStatusLabel(label);
-        }
-      );
-
-      if (!extracted.trim() || isOcrTextGarbled(extracted)) {
-        setOcrHint(
-          extracted.trim()
-            ? "Text may contain broken curves — tap AI Smart Read for instant cloud OCR, or generate directly (compact ~120KB scan attaches automatically)."
-            : "Could not detect clear printed text offline. Tap AI Smart Read or Adjust Corners."
-        );
-      }
-
-      if (!extracted.trim()) {
-        return;
-      }
-
-      setRawText((prev) => {
-        if (replaceExisting || !prev.trim()) {
-          return extracted;
-        }
-        return `${prev.trimEnd()}\n\n${extracted}`;
-      });
-    } catch {
-      setOcrHint(
-        "Browser OCR could not read this page cleanly. Tap AI Smart Read or type notes below."
-      );
-    } finally {
-      setOcrRunning(false);
-    }
-  };
-
-  const handleAiSmartRead = async () => {
-    const imageTargets = sourceFiles.filter((f) => isImageFile(f));
-    if (imageTargets.length === 0) return;
 
     setError("");
-    setOcrHint("");
-    setSmartReading(true);
+    setReadHint("");
+    setReadingArea(true);
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), 40000);
+
     try {
       const compactFiles = await Promise.all(
         imageTargets.map((file) => compressForVisionFallback(file))
@@ -437,7 +432,9 @@ export default function CreatePage() {
           courseId: activePreset.id,
           files: compactFiles,
         }),
+        signal: controller.signal,
       });
+
       const rawBody = await res.text();
       let parsed: { extractedText?: string; message?: string; error?: string } =
         {};
@@ -445,32 +442,43 @@ export default function CreatePage() {
         try {
           parsed = JSON.parse(rawBody) as typeof parsed;
         } catch {
-          throw new Error("Server busy — tap AI Smart Read again");
+          throw new Error(
+            "High demand right now — please wait 10 seconds and tap Read Selected Area."
+          );
         }
       }
       if (!res.ok || !parsed.extractedText?.trim()) {
         throw new Error(
-          parsed.message || parsed.error || "Could not read page via AI Smart Read."
+          parsed.message ||
+            parsed.error ||
+            "Could not read text clearly from this selection. Try cropping closer to the text."
         );
       }
-      setRawText(parsed.extractedText.trim());
-      setOcrHint("");
+
+      const cleaned = parsed.extractedText.trim();
+      setRawText((prev) => {
+        if (replaceExisting || !prev.trim()) {
+          return cleaned;
+        }
+        return `${prev.trimEnd()}\n\n${cleaned}`;
+      });
+      return cleaned;
     } catch (err) {
-      setOcrHint(
-        err instanceof Error
+      const message =
+        err instanceof Error && err.name === "AbortError"
+          ? "Reading took too long — tap Read Selected Area to retry."
+          : err instanceof Error
           ? err.message
-          : "AI Smart Read unavailable right now."
-      );
+          : "Could not read selected area right now.";
+      setReadHint(message);
+      return "";
     } finally {
-      setSmartReading(false);
+      window.clearTimeout(timeoutId);
+      setReadingArea(false);
     }
   };
 
-  const appendProcessedFiles = (
-    processedFiles: File[],
-    originals: File[],
-    corners: Array<CornerPoints | null>
-  ) => {
+  const appendProcessedFiles = (processedFiles: File[], originals: File[]) => {
     const newPreviews: Array<string | null> = processedFiles.map((file) => {
       if (isImageFile(file)) {
         const url = URL.createObjectURL(file);
@@ -482,19 +490,19 @@ export default function CreatePage() {
 
     setSourceFiles((prev) => [...prev, ...processedFiles]);
     setOriginalSourceFiles((prev) => [...prev, ...originals]);
-    setDetectedCornersList((prev) => [...prev, ...corners]);
     setFilePreviews((prev) => [...prev, ...newPreviews]);
   };
 
-  const handleFilesPick = async (
+  const handleFilesPick = (
     incoming: FileList | File[] | null | undefined
   ) => {
     setError("");
-    setOcrHint("");
+    setReadHint("");
     if (!incoming || incoming.length === 0) return;
 
     const list = Array.from(incoming);
-    const rawAcceptedFiles: File[] = [];
+    const acceptedImages: File[] = [];
+    const acceptedPdfs: File[] = [];
     const rejectedMessages: string[] = [];
 
     for (const file of list) {
@@ -510,77 +518,114 @@ export default function CreatePage() {
         rejectedMessages.push(`"${file.name}" exceeds the 25 MB limit.`);
         continue;
       }
-      rawAcceptedFiles.push(file);
+      if (isImageFile(file)) {
+        acceptedImages.push(file);
+      } else {
+        acceptedPdfs.push(file);
+      }
     }
 
     if (rejectedMessages.length > 0) {
       setError(rejectedMessages[0]);
     }
 
-    if (rawAcceptedFiles.length === 0) return;
-
-    setCompressingFiles(true);
-    let processedFiles: File[] = [];
-    try {
-      const results = await Promise.all(
-        rawAcceptedFiles.map((file) => scanAndEnhanceDocumentFile(file))
+    if (acceptedPdfs.length > 0) {
+      appendProcessedFiles(acceptedPdfs, acceptedPdfs);
+      setTextDrawerOpen(true);
+      setReadHint(
+        "PDF added. Paste or type key topics inside Check / Edit Text below."
       );
-      processedFiles = results.map((r) => r.scannedFile);
-      const corners = results.map((r) => r.detectedCorners);
-      appendProcessedFiles(processedFiles, rawAcceptedFiles, corners);
-    } finally {
-      setCompressingFiles(false);
     }
 
-    if (processedFiles.length > 0) {
-      await runOcrForFiles(processedFiles, false);
+    // Auto-open full-screen free-form Crop & Rotate modal before any OCR
+    if (acceptedImages.length > 0) {
+      pendingCropReadRef.current = [];
+      setCropModalTarget({
+        mode: "new",
+        file: acceptedImages[0],
+        queue: acceptedImages.slice(1),
+      });
     }
   };
 
-  const handleApplyManualCorners = useCallback(
-    async (corners: CornerPoints) => {
-      if (editingCornerIndex === null) return;
-      const idx = editingCornerIndex;
-      const originalFile = originalSourceFiles[idx];
-      if (!originalFile) {
-        setEditingCornerIndex(null);
+  const handleCropConfirmed = async (
+    croppedEnhancedFile: File,
+    originalRotatedFile: File
+  ) => {
+    if (!cropModalTarget) return;
+    const target = cropModalTarget;
+
+    if (target.mode === "new") {
+      appendProcessedFiles([croppedEnhancedFile], [originalRotatedFile]);
+      pendingCropReadRef.current.push(croppedEnhancedFile);
+
+      if (target.queue.length > 0) {
+        const [nextFile, ...restQueue] = target.queue;
+        setCropModalTarget({
+          mode: "new",
+          file: nextFile,
+          queue: restQueue,
+        });
         return;
       }
 
-      setApplyingCorners(true);
-      try {
-        const updatedScan = await extractManualCornersAndEnhance(
-          originalFile,
-          corners
-        );
-        const oldUrl = filePreviews[idx];
-        if (oldUrl) {
-          URL.revokeObjectURL(oldUrl);
-          previewUrlsRef.current = previewUrlsRef.current.filter(
-            (u) => u !== oldUrl
-          );
-        }
-        const nextUrl = URL.createObjectURL(updatedScan);
-        previewUrlsRef.current.push(nextUrl);
+      const batchToRead = [...pendingCropReadRef.current];
+      pendingCropReadRef.current = [];
+      setCropModalTarget(null);
+      await readCutoutsWithAi(batchToRead, false);
+      return;
+    }
 
-        const updatedSourceList = sourceFiles.map((f, i) =>
-          i === idx ? updatedScan : f
-        );
-        setSourceFiles(updatedSourceList);
-        setDetectedCornersList((prev) =>
-          prev.map((c, i) => (i === idx ? corners : c))
-        );
-        setFilePreviews((prev) => prev.map((u, i) => (i === idx ? nextUrl : u)));
-        setEditingCornerIndex(null);
+    // Editing an existing cropped cutout
+    const idx = target.index;
+    const oldUrl = filePreviews[idx];
+    if (oldUrl) {
+      URL.revokeObjectURL(oldUrl);
+      previewUrlsRef.current = previewUrlsRef.current.filter(
+        (u) => u !== oldUrl
+      );
+    }
+    const nextUrl = URL.createObjectURL(croppedEnhancedFile);
+    previewUrlsRef.current.push(nextUrl);
 
-        await runOcrForFiles(updatedSourceList, true);
-      } finally {
-        setApplyingCorners(false);
+    const updatedSourceList = sourceFiles.map((f, i) =>
+      i === idx ? croppedEnhancedFile : f
+    );
+    setSourceFiles(updatedSourceList);
+    setOriginalSourceFiles((prev) =>
+      prev.map((f, i) => (i === idx ? originalRotatedFile : f))
+    );
+    setFilePreviews((prev) => prev.map((u, i) => (i === idx ? nextUrl : u)));
+    setCropModalTarget(null);
+
+    await readCutoutsWithAi(updatedSourceList, true);
+  };
+
+  const handleCancelCrop = () => {
+    const batchToRead = [...pendingCropReadRef.current];
+    pendingCropReadRef.current = [];
+    setCropModalTarget(null);
+    if (batchToRead.length > 0) {
+      void readCutoutsWithAi(batchToRead, false);
+    }
+  };
+
+  const handleAddAnotherCutout = () => {
+    for (let i = originalSourceFiles.length - 1; i >= 0; i--) {
+      const candidate = originalSourceFiles[i];
+      if (candidate && isImageFile(candidate)) {
+        pendingCropReadRef.current = [];
+        setCropModalTarget({
+          mode: "new",
+          file: candidate,
+          queue: [],
+          isExtraCutout: true,
+        });
+        return;
       }
-    },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [editingCornerIndex, originalSourceFiles, filePreviews, sourceFiles, language, categoryId]
-  );
+    }
+    cameraInputRef.current?.click();
+  };
 
   const removeSourceFile = (index: number) => {
     const targetUrl = filePreviews[index];
@@ -592,7 +637,6 @@ export default function CreatePage() {
     }
     setSourceFiles((prev) => prev.filter((_, i) => i !== index));
     setOriginalSourceFiles((prev) => prev.filter((_, i) => i !== index));
-    setDetectedCornersList((prev) => prev.filter((_, i) => i !== index));
     setFilePreviews((prev) => prev.filter((_, i) => i !== index));
   };
 
@@ -603,9 +647,8 @@ export default function CreatePage() {
     previewUrlsRef.current = [];
     setSourceFiles([]);
     setOriginalSourceFiles([]);
-    setDetectedCornersList([]);
     setFilePreviews([]);
-    setOcrHint("");
+    setReadHint("");
   };
 
   const openScanner = async () => {
@@ -651,30 +694,28 @@ export default function CreatePage() {
     const video = videoRef.current;
     if (!video || !video.videoWidth || !video.videoHeight) return;
 
-    setCompressingFiles(true);
-    let scannedResult: Awaited<
-      ReturnType<typeof captureVideoToScanicDocument>
-    > = null;
-    try {
-      scannedResult = await captureVideoToScanicDocument(
-        video,
-        `scanned-page-${Date.now()}.jpg`
-      );
-      if (scannedResult) {
-        appendProcessedFiles(
-          [scannedResult.scannedFile],
-          [scannedResult.originalFile],
-          [scannedResult.detectedCorners]
-        );
-      }
-    } finally {
-      setCompressingFiles(false);
-      closeCameraModal();
-    }
+    const canvas = document.createElement("canvas");
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
 
-    if (scannedResult) {
-      await runOcrForFiles([scannedResult.scannedFile], false);
-    }
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, "image/jpeg", 0.92)
+    );
+    closeCameraModal();
+    if (!blob) return;
+
+    const capturedFile = new File([blob], `scanned-page-${Date.now()}.jpg`, {
+      type: "image/jpeg",
+    });
+    pendingCropReadRef.current = [];
+    setCropModalTarget({
+      mode: "new",
+      file: capturedFile,
+      queue: [],
+    });
   };
 
   const toggleVoiceDictation = () => {
@@ -764,153 +805,238 @@ export default function CreatePage() {
     setCanRegenerate(false);
     setRateLimited(false);
 
-    if (ocrRunning) {
-      setError("Please wait a moment while text scanning completes.");
+    if (readingArea) {
+      setError("Please wait a moment while reading your selected area.");
       return;
     }
 
     const scannedImages = sourceFiles.filter((file) => isImageFile(file));
-    const shouldAttachCompactScan =
-      scannedImages.length > 0 &&
-      (!rawText.trim() || isOcrTextGarbled(rawText));
+    let effectiveText = rawText.trim();
 
-    if (!rawText.trim() && !shouldAttachCompactScan) {
+    if (!effectiveText && scannedImages.length === 0) {
       setError(
         inputMode === "image"
-          ? "Please scan/upload a textbook photo to extract text, or type study notes below."
+          ? "Please crop/upload a textbook photo or paste study notes inside Check / Edit Text."
           : "Please paste Malayalam or English syllabus text/topics (or click a sample topic above)."
       );
       return;
     }
 
     setLoading(true);
-    setLoadingStatus(
-      shouldAttachCompactScan ? "Reading page..." : "Generating questions..."
-    );
-
-    const controller = new AbortController();
-    const timeoutId = window.setTimeout(() => controller.abort(), 30000);
+    let currentController: AbortController | null = null;
+    let currentTimeoutId: number | null = null;
 
     try {
-      const attachedFiles = shouldAttachCompactScan
-        ? await Promise.all(
-            scannedImages.map((file) => compressForVisionFallback(file))
-          )
-        : [];
+      let fallbackFiles: Awaited<ReturnType<typeof compressForVisionFallback>>[] =
+        [];
 
-      if (shouldAttachCompactScan) {
-        setLoadingStatus("Generating questions...");
+      if (!effectiveText && scannedImages.length > 0) {
+        setLoadingStatus("Reading selected area cleanly...");
+        const extracted = await readCutoutsWithAi(scannedImages, true);
+        if (extracted.trim()) {
+          effectiveText = extracted.trim();
+        } else {
+          fallbackFiles = await Promise.all(
+            scannedImages.map((file) => compressForVisionFallback(file))
+          );
+        }
       }
 
-      const requestBody = {
-        language,
-        pattern: activePreset.categoryLabel,
-        courseId: activePreset.id,
-        instituteId: activeInstitute.id || getOrCreateInstituteId(),
-        email: activeInstitute.email || "",
-        subscription: {
-          ...activeInstitute.subscription,
-          trialStartedAt: trialStatus.trialStartedAt,
-          trialPapersUsed: trialStatus.papersUsed,
-        },
-        count,
-        formats: selectedFormats,
-        marksPerType,
-        ...(customTotalMarks.trim() &&
-        !Number.isNaN(parsedCustomTotal) &&
-        parsedCustomTotal > 0
-          ? { totalMarks: parsedCustomTotal }
-          : {}),
-        text: rawText.trim(),
-        ...(attachedFiles.length > 0 ? { files: attachedFiles } : {}),
-      };
+      const BATCH_SIZE = 10;
+      const totalBatches = count > 12 ? Math.ceil(count / BATCH_SIZE) : 1;
+      const batchGroupId =
+        totalBatches > 1
+          ? `bg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+          : undefined;
 
-      const res = await fetch("/api/generate", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(requestBody),
-        signal: controller.signal,
-      });
+      const combinedQuestions: QuestionItem[] = [];
+      let lastReturnedTotalMarks: number | undefined;
+      let anyUsedFallback = false;
 
-      const rawResponseText = await res.text();
-      let data: {
-        questions?: QuestionItem[];
-        totalMarks?: number;
-        usedFallback?: boolean;
-        rateLimited?: boolean;
-        message?: string;
-        error?: string;
-      } = {};
+      for (let batchIdx = 0; batchIdx < totalBatches; batchIdx++) {
+        const batchCount =
+          totalBatches === 1
+            ? count
+            : Math.min(BATCH_SIZE, count - batchIdx * BATCH_SIZE);
+        const startQ = batchIdx * BATCH_SIZE + 1;
+        const endQ = startQ + batchCount - 1;
 
-      if (rawResponseText) {
-        try {
-          data = JSON.parse(rawResponseText) as typeof data;
-        } catch {
+        setLoadingStatus(
+          totalBatches > 1
+            ? `Generating ${startQ}–${endQ} of ${count} questions...`
+            : `Generating ${count} questions...`
+        );
+
+        currentController = new AbortController();
+        currentTimeoutId = window.setTimeout(
+          () => currentController?.abort(),
+          45000
+        );
+
+        const requestBody = {
+          language,
+          pattern: activePreset.categoryLabel,
+          courseId: activePreset.id,
+          instituteId: activeInstitute.id || getOrCreateInstituteId(),
+          email: activeInstitute.email || "",
+          subscription: {
+            ...activeInstitute.subscription,
+            trialStartedAt: trialStatus.trialStartedAt,
+            trialPapersUsed: trialStatus.papersUsed,
+          },
+          count: batchCount,
+          formats: selectedFormats,
+          marksPerType,
+          ...(totalBatches === 1 &&
+          customTotalMarks.trim() &&
+          !Number.isNaN(parsedCustomTotal) &&
+          parsedCustomTotal > 0
+            ? { totalMarks: parsedCustomTotal }
+            : {}),
+          ...(batchGroupId ? { batchIndex: batchIdx, batchGroupId } : {}),
+          text: effectiveText,
+          ...(fallbackFiles.length > 0 && batchIdx === 0
+            ? { files: fallbackFiles }
+            : {}),
+        };
+
+        const res = await fetch("/api/generate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(requestBody),
+          signal: currentController.signal,
+        });
+
+        window.clearTimeout(currentTimeoutId);
+        currentTimeoutId = null;
+
+        const rawResponseText = await res.text();
+        let data: {
+          questions?: QuestionItem[];
+          totalMarks?: number;
+          usedFallback?: boolean;
+          rateLimited?: boolean;
+          message?: string;
+          error?: string;
+        } = {};
+
+        if (rawResponseText) {
+          try {
+            data = JSON.parse(rawResponseText) as typeof data;
+          } catch {
+            if (res.status === 413) {
+              setError(
+                "Upload size exceeded server limit. Please try fewer pages or smaller PDF files."
+              );
+              return;
+            }
+            setCanRegenerate(true);
+            setError(
+              "High demand right now — please wait 10 seconds and tap Retry."
+            );
+            return;
+          }
+        }
+
+        if (!res.ok) {
           if (res.status === 413) {
             setError(
               "Upload size exceeded server limit. Please try fewer pages or smaller PDF files."
             );
             return;
           }
+          if (res.status === 429) {
+            if (data.rateLimited) {
+              setRateLimited(true);
+              setCanRegenerate(false);
+              setError(
+                data.message ||
+                  "Daily free demo limit reached. Try the instant Sample Paper below or contact +91 9744311855 for unlimited access."
+              );
+            } else {
+              setCanRegenerate(true);
+              setError(
+                data.message ||
+                  "High demand right now — please wait 10 seconds and tap Retry."
+              );
+            }
+            return;
+          }
+          if (res.status === 403 && data.error === "TRIAL_EXPIRED") {
+            setError(
+              data.message ||
+                "Your 3-day free trial or paper limit has ended. Please upgrade to continue."
+            );
+            return;
+          }
+          if (res.status === 400 && data.error) {
+            setError(data.error);
+            return;
+          }
           setCanRegenerate(true);
-          setError("Server busy — tap to regenerate");
+          setError(
+            data.message ||
+              "High demand right now — please wait 10 seconds and tap Retry."
+          );
           return;
+        }
+
+        const batchQuestions = (data.questions || []) as QuestionItem[];
+        if (batchQuestions.length === 0) {
+          setCanRegenerate(true);
+          setError(
+            "High demand right now — please wait 10 seconds and tap Retry."
+          );
+          return;
+        }
+
+        combinedQuestions.push(...batchQuestions);
+        if (typeof data.totalMarks === "number") {
+          lastReturnedTotalMarks = data.totalMarks;
+        }
+        if (data.usedFallback) {
+          anyUsedFallback = true;
         }
       }
 
-      if (!res.ok) {
-        if (res.status === 413) {
-          setError(
-            "Upload size exceeded server limit. Please try fewer pages or smaller PDF files."
-          );
-          return;
-        }
-        if (res.status === 429 || data.rateLimited) {
-          setRateLimited(true);
-          setCanRegenerate(false);
-          setError(
-            data.message ||
-              "Daily free demo limit reached. Try the instant Sample Paper below or contact +91 9744311855 for unlimited access."
-          );
-          return;
-        }
-        if (res.status === 403 && data.error === "TRIAL_EXPIRED") {
-          setError(
-            data.message ||
-              "Your 3-day free trial or paper limit has ended. Please upgrade to continue."
-          );
-          return;
-        }
-        if (res.status === 400 && data.error) {
-          setError(data.error);
-          return;
-        }
-        setCanRegenerate(true);
-        setError("Server busy — tap to regenerate");
-        return;
+      let finalQuestions = combinedQuestions.map((q, idx) => ({
+        ...q,
+        id: `q-${idx + 1}`,
+      }));
+
+      const requestedFullTotal =
+        customTotalMarks.trim() &&
+        !Number.isNaN(parsedCustomTotal) &&
+        parsedCustomTotal > 0
+          ? parsedCustomTotal
+          : undefined;
+
+      if (totalBatches > 1 && requestedFullTotal) {
+        finalQuestions = reconcileCombinedTotalMarks(
+          finalQuestions,
+          requestedFullTotal
+        );
       }
 
-      const questions = (data.questions || []) as QuestionItem[];
-      if (questions.length === 0) {
-        setCanRegenerate(true);
-        setError("Server busy — tap to regenerate");
-        return;
-      }
       const computedMaxMarks =
-        typeof data.totalMarks === "number" && data.totalMarks > 0
-          ? Number(data.totalMarks.toFixed(2))
+        totalBatches === 1 &&
+        typeof lastReturnedTotalMarks === "number" &&
+        lastReturnedTotalMarks > 0
+          ? Number(lastReturnedTotalMarks.toFixed(2))
           : Number(
-              questions.reduce((sum, q) => sum + (q.marks || 1), 0).toFixed(2)
+              finalQuestions
+                .reduce((sum, q) => sum + (q.marks || 1), 0)
+                .toFixed(2)
             );
       const autoTitle =
         paperTitle.trim() ||
-        `${activePreset.name} — ${language} (${questions.length} Qs)`;
+        `${activePreset.name} — ${language} (${finalQuestions.length} Qs)`;
 
       const filesSummary =
         sourceFiles.length === 1
           ? sourceFiles[0].name
           : sourceFiles.length > 1
-          ? `${sourceFiles.length} pages (${sourceFiles[0].name} +${
+          ? `${sourceFiles.length} cutouts (${sourceFiles[0].name} +${
               sourceFiles.length - 1
             } more)`
           : "";
@@ -935,9 +1061,10 @@ export default function CreatePage() {
         createdAt: new Date().toISOString(),
         sourceSummary:
           filesSummary ||
-          rawText.trim().slice(0, 110) + (rawText.length > 110 ? "..." : ""),
-        usedFallback: Boolean(data.usedFallback),
-        questions,
+          effectiveText.slice(0, 110) +
+            (effectiveText.length > 110 ? "..." : ""),
+        usedFallback: anyUsedFallback,
+        questions: finalQuestions,
       };
 
       saveActivePaper(newPaper);
@@ -946,9 +1073,13 @@ export default function CreatePage() {
       setGeneratedPaper(newPaper);
     } catch {
       setCanRegenerate(true);
-      setError("Server busy — tap to regenerate");
+      setError(
+        "High demand right now — please wait 10 seconds and tap Retry."
+      );
     } finally {
-      window.clearTimeout(timeoutId);
+      if (currentTimeoutId !== null) {
+        window.clearTimeout(currentTimeoutId);
+      }
       setLoading(false);
       setLoadingStatus("");
     }
@@ -958,6 +1089,14 @@ export default function CreatePage() {
     e.preventDefault();
     void runGeneration();
   };
+
+  const activeStep: 1 | 2 | 3 = generatedPaper
+    ? 3
+    : rawText.trim().length > 0
+    ? 2
+    : sourceFiles.length > 0
+    ? 2
+    : 1;
 
   return (
     <AppShell pageTitle="Create Paper">
@@ -990,6 +1129,37 @@ export default function CreatePage() {
               View Active Paper
             </Link>
           </div>
+        </div>
+
+        {/* Simple 3-Step Indicator */}
+        <div className="mb-5 flex flex-wrap items-center gap-2 rounded-lg border border-[#E2E8F0] bg-white px-4 py-2.5 text-xs dark:border-slate-800 dark:bg-slate-900">
+          {[
+            { num: 1, label: "1. Crop Area" },
+            { num: 2, label: "2. Check Text" },
+            { num: 3, label: "3. Create Paper" },
+          ].map((step, idx) => {
+            const isCurrent = activeStep === step.num;
+            const isDone = activeStep > step.num;
+            return (
+              <React.Fragment key={step.num}>
+                <span
+                  className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-semibold transition ${
+                    isCurrent
+                      ? "bg-[#0F172A] text-white dark:bg-[#2563EB]"
+                      : isDone
+                      ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300"
+                      : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-200"
+                  }`}
+                >
+                  {isDone && <Check className="h-3 w-3" />}
+                  {step.label}
+                </span>
+                {idx < 2 && (
+                  <span className="text-slate-300 dark:text-slate-600">→</span>
+                )}
+              </React.Fragment>
+            );
+          })}
         </div>
 
         {/* Contextual Subscription Grace / Expired Banner */}
@@ -1167,20 +1337,20 @@ export default function CreatePage() {
                       </div>
 
                       {/* Horizontal Thumbnail Preview Strip */}
-                      <div className="flex items-stretch gap-2.5 overflow-x-auto pb-1.5">
+                      <div className="flex items-stretch gap-3 overflow-x-auto pb-1.5">
                         {sourceFiles.map((file, idx) => {
                           const preview = filePreviews[idx];
                           return (
                             <div
                               key={`${file.name}-${file.size}-${idx}`}
-                              className="group relative flex w-28 shrink-0 flex-col overflow-hidden rounded-lg border border-slate-200 bg-white shadow-2xs dark:border-slate-700 dark:bg-slate-900"
+                              className="group relative flex w-36 shrink-0 flex-col overflow-hidden rounded-lg border border-slate-200 bg-white shadow-2xs dark:border-slate-700 dark:bg-slate-900"
                             >
                               <div className="relative aspect-[3/4] w-full overflow-hidden bg-slate-100 dark:bg-slate-800 flex items-center justify-center">
                                 {preview ? (
                                   // eslint-disable-next-line @next/next/no-img-element
                                   <img
                                     src={preview}
-                                    alt={`Page ${idx + 1}: ${file.name}`}
+                                    alt={`Cutout ${idx + 1}: ${file.name}`}
                                     className="h-full w-full object-cover"
                                   />
                                 ) : (
@@ -1194,41 +1364,42 @@ export default function CreatePage() {
 
                                 {/* Page Number Badge */}
                                 <span className="absolute left-1.5 top-1.5 rounded bg-[#0F172A]/85 px-1.5 py-0.5 text-[10px] font-bold text-white">
-                                  Page {idx + 1}
+                                  Cutout {idx + 1}
                                 </span>
 
                                 {/* Small × Remove Button in Top-Right */}
                                 <button
                                   type="button"
                                   onClick={() => removeSourceFile(idx)}
-                                  aria-label={`Remove Page ${idx + 1}`}
-                                  title={`Remove Page ${idx + 1}`}
-                                  className="absolute right-1 top-1 flex h-5 w-5 items-center justify-center rounded-full bg-red-600 text-white shadow-xs transition hover:bg-red-700"
+                                  aria-label={`Remove Cutout ${idx + 1}`}
+                                  title={`Remove Cutout ${idx + 1}`}
+                                  className="absolute right-1 top-1 flex h-6 w-6 items-center justify-center rounded-full bg-red-600 text-white shadow-xs transition hover:bg-red-700"
                                 >
-                                  <X className="h-3 w-3" />
+                                  <X className="h-3.5 w-3.5" />
                                 </button>
                               </div>
 
-                              <div className="border-t border-slate-100 px-2 py-1.5 dark:border-slate-800 space-y-1">
-                                <p className="truncate text-[10px] font-medium text-[#0F172A] dark:text-slate-100">
-                                  {file.name}
-                                </p>
-                                <div className="flex items-center justify-between gap-1">
-                                  <span className="text-[9px] text-slate-400 dark:text-slate-200">
-                                    {(file.size / 1024).toFixed(0)} KB
-                                  </span>
-                                  {isImageFile(file) && (
-                                    <button
-                                      type="button"
-                                      onClick={() => setEditingCornerIndex(idx)}
-                                      className="inline-flex items-center gap-0.5 rounded bg-slate-100 px-1.5 py-0.5 text-[9px] font-semibold text-[#2563EB] hover:bg-blue-50 dark:bg-slate-800 dark:text-sky-300 dark:hover:bg-slate-700"
-                                      title="Adjust corners & flatten offline"
-                                    >
-                                      <Crop className="h-2.5 w-2.5" />
-                                      Crop
-                                    </button>
-                                  )}
-                                </div>
+                              <div className="border-t border-slate-100 p-1.5 dark:border-slate-800">
+                                {isImageFile(file) ? (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setCropModalTarget({
+                                        mode: "edit",
+                                        index: idx,
+                                        file: originalSourceFiles[idx] || file,
+                                      })
+                                    }
+                                    className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-md border border-blue-200 bg-blue-50 px-2 py-2 text-xs font-semibold text-[#2563EB] transition hover:bg-blue-100 dark:border-sky-500/30 dark:bg-sky-950/60 dark:text-sky-200 dark:hover:bg-sky-900/60"
+                                  >
+                                    <Crop className="h-3.5 w-3.5 shrink-0" />
+                                    <span>Crop / Edit Area</span>
+                                  </button>
+                                ) : (
+                                  <p className="truncate px-1 py-2 text-center text-[11px] font-medium text-[#0F172A] dark:text-slate-100">
+                                    {file.name}
+                                  </p>
+                                )}
                               </div>
                             </div>
                           );
@@ -1238,13 +1409,13 @@ export default function CreatePage() {
                         <button
                           type="button"
                           onClick={() => addMoreInputRef.current?.click()}
-                          className="flex w-28 shrink-0 flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed border-violet-300 bg-white/80 p-3 text-center text-violet-700 transition hover:border-violet-500 hover:bg-violet-50 dark:border-violet-500/40 dark:bg-slate-900/70 dark:text-violet-300 dark:hover:bg-violet-500/15"
+                          className="flex w-32 shrink-0 flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed border-violet-300 bg-white/80 p-3 text-center text-violet-700 transition hover:border-violet-500 hover:bg-violet-50 dark:border-violet-500/40 dark:bg-slate-900/70 dark:text-violet-300 dark:hover:bg-violet-500/15"
                         >
-                          <div className="flex h-8 w-8 items-center justify-center rounded-full bg-violet-100 text-violet-700 dark:bg-violet-500/20 dark:text-violet-300">
+                          <div className="flex h-9 w-9 items-center justify-center rounded-full bg-violet-100 text-violet-700 dark:bg-violet-500/20 dark:text-violet-300">
                             <Plus className="h-4 w-4" />
                           </div>
                           <span className="text-[11px] font-semibold leading-tight">
-                            + Add More Pages
+                            + Upload Another Page
                           </span>
                         </button>
                       </div>
@@ -1252,93 +1423,105 @@ export default function CreatePage() {
                   )}
                 </div>
 
-                {/* Continuous Camera Scan Button */}
-                <button
-                  type="button"
-                  onClick={() => void openScanner()}
-                  className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-lg border border-[#E2E8F0] bg-white px-4 py-2.5 text-xs font-semibold text-[#0F172A] transition hover:bg-[#F8FAFC] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
-                >
-                  <Camera className="h-4 w-4 text-violet-600 dark:text-violet-400" />
-                  <span>
-                    {sourceFiles.length > 0
-                      ? "Scan / Take Another Photo"
-                      : "Scan / Take Photo"}
-                  </span>
-                </button>
+                {/* Camera Scan + Add Another Cutout Buttons */}
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <button
+                    type="button"
+                    onClick={() => void openScanner()}
+                    className={`flex min-h-[46px] w-full items-center justify-center gap-2 rounded-lg border border-[#E2E8F0] bg-white px-4 py-2.5 text-xs font-semibold text-[#0F172A] transition hover:bg-[#F8FAFC] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700 ${
+                      !originalSourceFiles.some((f) => isImageFile(f))
+                        ? "sm:col-span-2"
+                        : ""
+                    }`}
+                  >
+                    <Camera className="h-4 w-4 text-violet-600 dark:text-violet-400" />
+                    <span>
+                      {sourceFiles.length > 0
+                        ? "Scan New Photo"
+                        : "Scan / Take Photo"}
+                    </span>
+                  </button>
 
-                {/* Live Browser OCR Progress Bar */}
-                {ocrRunning && (
-                  <div className="rounded-lg border border-violet-200 bg-violet-50/80 p-3 dark:border-violet-500/30 dark:bg-violet-950/40">
-                    <div className="mb-1.5 flex items-center justify-between text-xs font-semibold text-violet-800 dark:text-violet-200">
-                      <span className="inline-flex items-center gap-1.5">
-                        <ScanLine className="h-3.5 w-3.5 animate-pulse" />
-                        {ocrStatusLabel || "Scanning text..."}
-                      </span>
-                      <span>{ocrProgress}%</span>
-                    </div>
-                    <div className="h-2 w-full overflow-hidden rounded-full bg-violet-200/80 dark:bg-slate-800">
-                      <div
-                        className="h-full rounded-full bg-gradient-to-r from-violet-600 to-indigo-600 transition-all duration-200"
-                        style={{ width: `${Math.max(4, ocrProgress)}%` }}
-                      />
-                    </div>
-                  </div>
+                  {originalSourceFiles.some((f) => isImageFile(f)) && (
+                    <button
+                      type="button"
+                      onClick={handleAddAnotherCutout}
+                      className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-lg border border-violet-200 bg-violet-50 px-4 py-2.5 text-xs font-semibold text-violet-800 transition hover:bg-violet-100 dark:border-violet-500/40 dark:bg-violet-950/60 dark:text-violet-200 dark:hover:bg-violet-900/60"
+                    >
+                      <Scissors className="h-4 w-4" />
+                      <span>+ Add Another Cutout</span>
+                    </button>
+                  )}
+                </div>
+
+                {/* Primary Single-Button Cloud AI Scan Action */}
+                {sourceFiles.some((f) => isImageFile(f)) && (
+                  <button
+                    type="button"
+                    disabled={readingArea}
+                    onClick={() => void readCutoutsWithAi(sourceFiles, true)}
+                    className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-lg bg-[#2563EB] px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-blue-700 disabled:opacity-60"
+                  >
+                    {readingArea ? (
+                      <>
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                        <span>Reading selected area cleanly...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Eye className="h-4 w-4" />
+                        <span>Read Selected Area</span>
+                      </>
+                    )}
+                  </button>
                 )}
 
-                {ocrHint && !ocrRunning && (
-                  <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-800 dark:border-amber-500/30 dark:bg-amber-950/50 dark:text-amber-200">
-                    {ocrHint}
+                {readHint && !readingArea && (
+                  <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-500/30 dark:bg-amber-950/50 dark:text-amber-200">
+                    {readHint}
                   </p>
                 )}
 
-                {/* Extracted & Editable Study Notes Box */}
-                <div>
-                  <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
-                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-100">
-                      Extracted Text (Review &amp; Edit)
-                    </label>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {rawText.trim() && (
-                        <span className="text-[10px] font-medium text-slate-500 dark:text-slate-200">
-                          {rawText.trim().length} chars
+                {/* Collapsible "Check / Edit Text" Box */}
+                <div className="rounded-xl border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900">
+                  <button
+                    type="button"
+                    onClick={() => setTextDrawerOpen((prev) => !prev)}
+                    className="flex min-h-[44px] w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left"
+                  >
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-semibold text-[#0F172A] dark:text-slate-100">
+                        Check / Edit Text
+                      </span>
+                      {rawText.trim() ? (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">
+                          <CheckCircle2 className="h-3 w-3" />
+                          Text ready
+                        </span>
+                      ) : (
+                        <span className="text-[11px] text-slate-500 dark:text-slate-300">
+                          Optional review box
                         </span>
                       )}
-                      {sourceFiles.some((f) => isImageFile(f)) && (
-                        <>
-                          <button
-                            type="button"
-                            disabled={ocrRunning || smartReading}
-                            onClick={() => void runOcrForFiles(sourceFiles, true)}
-                            className="inline-flex items-center gap-1 rounded border border-[#E2E8F0] bg-white px-2 py-0.5 text-[11px] font-semibold text-[#2563EB] hover:bg-blue-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-sky-300 dark:hover:bg-slate-700"
-                          >
-                            <RefreshCw className="h-3 w-3" />
-                            Re-scan ({getOcrLanguages(language, categoryId)})
-                          </button>
-                          <button
-                            type="button"
-                            disabled={ocrRunning || smartReading}
-                            onClick={() => void handleAiSmartRead()}
-                            className="inline-flex items-center gap-1 rounded border border-violet-200 bg-violet-50 px-2 py-0.5 text-[11px] font-semibold text-violet-700 hover:bg-violet-100 disabled:opacity-50 dark:border-violet-500/40 dark:bg-violet-950/60 dark:text-violet-200 dark:hover:bg-violet-900/60"
-                            title="Run cloud Vision OCR (Qwen 3.8 / Gemini) for hard handwritten or Malayalam layouts"
-                          >
-                            {smartReading ? (
-                              <Loader2 className="h-3 w-3 animate-spin" />
-                            ) : (
-                              <Eye className="h-3 w-3" />
-                            )}
-                            {smartReading ? "Reading..." : "AI Smart Read"}
-                          </button>
-                        </>
-                      )}
                     </div>
-                  </div>
-                  <textarea
-                    rows={5}
-                    value={rawText}
-                    onChange={(e) => setRawText(e.target.value)}
-                    placeholder="Scanned textbook text appears here automatically (you can edit or add extra instructions before generating)..."
-                    className="font-malayalam w-full rounded-xl border border-slate-300 bg-white p-3 text-base sm:text-sm text-[#0F172A] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder:text-slate-400"
-                  />
+                    {textDrawerOpen ? (
+                      <ChevronUp className="h-4 w-4 text-slate-500 dark:text-slate-200" />
+                    ) : (
+                      <ChevronDown className="h-4 w-4 text-slate-500 dark:text-slate-200" />
+                    )}
+                  </button>
+
+                  {textDrawerOpen && (
+                    <div className="border-t border-slate-200 p-3 dark:border-slate-700">
+                      <textarea
+                        rows={5}
+                        value={rawText}
+                        onChange={(e) => setRawText(e.target.value)}
+                        placeholder="Extracted text appears here after you crop and read an area. You can edit or add extra notes before generating..."
+                        className="font-malayalam w-full rounded-lg border border-slate-300 bg-white p-3 text-base sm:text-sm text-[#0F172A] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder:text-slate-400"
+                      />
+                    </div>
+                  )}
                 </div>
               </div>
             ) : (
@@ -1459,7 +1642,7 @@ export default function CreatePage() {
                 <option value="Malayalam">Malayalam (മലയാളം)</option>
                 <option value="English">English</option>
                 <option value="Tamil">Tamil (தமிழ்)</option>
-                <option value="Bilingual">Bilingual (Regional + English)</option>
+                <option value="Bilingual">Malayalam + English (Bilingual)</option>
               </select>
             </div>
 
@@ -1690,28 +1873,15 @@ export default function CreatePage() {
                     : "border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-500/40 dark:bg-amber-950/60 dark:text-amber-100"
                 }`}
               >
-                <div className="flex flex-wrap items-center justify-between gap-2.5">
-                  <div className="flex items-start gap-2">
-                    <AlertCircle
-                      className={`h-4 w-4 shrink-0 mt-0.5 ${
-                        rateLimited
-                          ? "text-[#2563EB] dark:text-sky-300"
-                          : "text-amber-600 dark:text-amber-300"
-                      }`}
-                    />
-                    <span className="font-medium leading-relaxed">{error}</span>
-                  </div>
-                  {canRegenerate && (
-                    <button
-                      type="button"
-                      disabled={loading}
-                      onClick={() => void runGeneration()}
-                      className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-md bg-[#0F172A] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-slate-800 disabled:opacity-60 dark:bg-[#2563EB] dark:hover:bg-blue-600"
-                    >
-                      <RefreshCw className="h-3.5 w-3.5" />
-                      Regenerate
-                    </button>
-                  )}
+                <div className="flex items-start gap-2">
+                  <AlertCircle
+                    className={`h-4 w-4 shrink-0 mt-0.5 ${
+                      rateLimited
+                        ? "text-[#2563EB] dark:text-sky-300"
+                        : "text-amber-600 dark:text-amber-300"
+                    }`}
+                  />
+                  <span className="font-medium leading-relaxed">{error}</span>
                 </div>
 
                 {rateLimited && (
@@ -1743,28 +1913,30 @@ export default function CreatePage() {
                 type="submit"
                 disabled={
                   loading ||
-                  compressingFiles ||
-                  ocrRunning ||
+                  readingArea ||
                   trialStatus.isLocked ||
                   !subCheck.active
                 }
                 className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-md bg-[#0F172A] px-4 py-3 text-sm sm:text-xs font-semibold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60 dark:bg-[#2563EB] dark:hover:bg-blue-600"
               >
-                {compressingFiles ? (
+                {readingArea ? (
                   <>
                     <Loader2 className="h-4 w-4 animate-spin" />
-                    <span>Enhancing scan...</span>
-                  </>
-                ) : ocrRunning ? (
-                  <>
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                    <span>{ocrStatusLabel || `Scanning text... ${ocrProgress}%`}</span>
+                    <span>Reading selected area cleanly...</span>
                   </>
                 ) : loading ? (
                   <>
                     <Loader2 className="h-4 w-4 animate-spin" />
                     <span>
                       {loadingStatus || `Generating ${count} Questions...`}
+                    </span>
+                  </>
+                ) : canRegenerate ? (
+                  <>
+                    <RefreshCw className="h-4 w-4" />
+                    <span>
+                      Retry Generating Paper ({count} Qs • {effectiveTotalMarks}
+                      m)
                     </span>
                   </>
                 ) : (
@@ -1783,7 +1955,7 @@ export default function CreatePage() {
           {/* Output Preview Panel */}
           <div className="lg:col-span-7">
             {!generatedPaper ? (
-              <div className="flex h-full min-h-[460px] flex-col items-center justify-center rounded-lg border border-dashed border-[#E2E8F0] bg-white p-8 text-center dark:border-slate-700 dark:bg-slate-900">
+              <div className="flex h-full min-h-[420px] flex-col items-center justify-center rounded-lg border border-dashed border-[#E2E8F0] bg-white p-8 text-center dark:border-slate-700 dark:bg-slate-900">
                 <div className="mb-3 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-3 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100">
                   <FilePlus2 className="h-6 w-6" />
                 </div>
@@ -1791,9 +1963,8 @@ export default function CreatePage() {
                   Ready to Build Your Exam Paper
                 </h2>
                 <p className="mt-1.5 max-w-md text-xs text-slate-500 dark:text-slate-100 leading-relaxed">
-                  Upload a textbook page or paste syllabus topics on the left to
-                  generate structured questions ready for A4 print, OMR sheets,
-                  and online mock tests.
+                  Upload a photo or paste topics above to generate your exam
+                  paper
                 </p>
                 <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
                   <button
@@ -1903,67 +2074,93 @@ export default function CreatePage() {
 
                 {/* Questions Preview List */}
                 <div className="space-y-3 max-h-[680px] overflow-y-auto pr-1">
-                  {generatedPaper.questions.map((q, idx) => (
-                    <div
-                      key={q.id}
-                      className="rounded-lg border border-[#E2E8F0] bg-white p-4 dark:border-slate-800 dark:bg-slate-900"
-                    >
-                      <div className="flex items-center justify-between gap-2 mb-2">
-                        <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-[#0F172A] dark:bg-slate-800 dark:text-slate-100">
-                          Q{idx + 1}
-                        </span>
-                        <div className="flex items-center gap-2">
-                          <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-semibold uppercase text-[#2563EB] dark:bg-blue-500/15 dark:text-blue-300">
-                            {formatQuestionTypeLabel(q.questionType)}
+                  {generatedPaper.questions.map((q, idx) => {
+                    const qLines = getQuestionDisplayLines(q);
+                    const expLines = getExplanationDisplayLines(q);
+                    return (
+                      <div
+                        key={q.id}
+                        className="rounded-lg border border-[#E2E8F0] bg-white p-4 dark:border-slate-800 dark:bg-slate-900"
+                      >
+                        <div className="flex items-center justify-between gap-2 mb-2">
+                          <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-[#0F172A] dark:bg-slate-800 dark:text-slate-100">
+                            Q{idx + 1}
                           </span>
-                          <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-100">
-                            {q.marks || 1} Mark{(q.marks || 1) > 1 ? "s" : ""}
-                          </span>
+                          <div className="flex items-center gap-2">
+                            <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-semibold uppercase text-[#2563EB] dark:bg-blue-500/15 dark:text-blue-300">
+                              {formatQuestionTypeLabel(q.questionType)}
+                            </span>
+                            <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-100">
+                              {q.marks || 1} Mark{(q.marks || 1) > 1 ? "s" : ""}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="font-malayalam space-y-1 text-sm font-medium text-[#0F172A] dark:text-slate-100">
+                          <p className="whitespace-pre-line">{qLines.primary}</p>
+                          {qLines.secondary && (
+                            <p className="whitespace-pre-line text-xs font-normal text-slate-600 dark:text-slate-300">
+                              {qLines.secondary}
+                            </p>
+                          )}
+                        </div>
+
+                        {(q.questionType || "mcq") === "mcq" ? (
+                          <div className="mt-3 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                            {(["A", "B", "C", "D"] as const).map((key) => {
+                              const isCorrect = q.correctAnswer === key;
+                              const optLines = getOptionDisplayLines(q, key);
+                              return (
+                                <div
+                                  key={key}
+                                  className={`font-malayalam rounded-lg border px-3 py-1.5 text-xs ${
+                                    isCorrect
+                                      ? "border-emerald-300 bg-emerald-50 font-semibold text-emerald-900 dark:border-emerald-500/40 dark:bg-emerald-500/15 dark:text-emerald-200"
+                                      : "border-slate-200 bg-slate-50/70 text-slate-700 dark:border-slate-700 dark:bg-slate-800/70 dark:text-white"
+                                  }`}
+                                >
+                                  <div className="flex items-start gap-1.5">
+                                    <span className="font-bold shrink-0">
+                                      ({key})
+                                    </span>
+                                    <div className="space-y-0.5">
+                                      <p>{optLines.primary}</p>
+                                      {optLines.secondary && (
+                                        <p className="text-[11px] font-normal opacity-80">
+                                          {optLines.secondary}
+                                        </p>
+                                      )}
+                                    </div>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        ) : (
+                          <div className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50/60 p-3 text-xs text-emerald-950 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-200 font-malayalam">
+                            <strong className="block text-[11px] uppercase tracking-wider text-emerald-800 dark:text-emerald-300 mb-1">
+                              Model Answer Key
+                            </strong>
+                            {q.correctAnswer}
+                          </div>
+                        )}
+
+                        <div className="font-malayalam mt-2.5 space-y-0.5 text-xs text-slate-600 bg-slate-50 rounded-lg px-3 py-2 border border-slate-100 dark:border-slate-800 dark:bg-slate-800/70 dark:text-slate-100">
+                          <p>
+                            <strong className="text-[#0F172A] dark:text-slate-100">
+                              Explanation:
+                            </strong>{" "}
+                            {expLines.primary}
+                          </p>
+                          {expLines.secondary && (
+                            <p className="text-[11px] text-slate-500 dark:text-slate-300">
+                              {expLines.secondary}
+                            </p>
+                          )}
                         </div>
                       </div>
-
-                      <p className="font-malayalam whitespace-pre-line text-sm font-medium text-[#0F172A] dark:text-slate-100">
-                        {q.question}
-                      </p>
-
-                      {(q.questionType || "mcq") === "mcq" ? (
-                        <div className="mt-3 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-                          {(["A", "B", "C", "D"] as const).map((key) => {
-                            const isCorrect = q.correctAnswer === key;
-                            return (
-                              <div
-                                key={key}
-                                className={`font-malayalam rounded-lg border px-3 py-1.5 text-xs ${
-                                  isCorrect
-                                    ? "border-emerald-300 bg-emerald-50 font-semibold text-emerald-900 dark:border-emerald-500/40 dark:bg-emerald-500/15 dark:text-emerald-200"
-                                    : "border-slate-200 bg-slate-50/70 text-slate-700 dark:border-slate-700 dark:bg-slate-800/70 dark:text-white"
-                                }`}
-                              >
-                                <span className="font-bold mr-1.5">
-                                  ({key})
-                                </span>
-                                {q.options[key]}
-                              </div>
-                            );
-                          })}
-                        </div>
-                      ) : (
-                        <div className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50/60 p-3 text-xs text-emerald-950 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-200 font-malayalam">
-                          <strong className="block text-[11px] uppercase tracking-wider text-emerald-800 dark:text-emerald-300 mb-1">
-                            Model Answer Key
-                          </strong>
-                          {q.correctAnswer}
-                        </div>
-                      )}
-
-                      <p className="font-malayalam mt-2.5 text-xs text-slate-600 bg-slate-50 rounded-lg px-3 py-2 border border-slate-100 dark:border-slate-800 dark:bg-slate-800/70 dark:text-slate-100">
-                        <strong className="text-[#0F172A] dark:text-slate-100">
-                          Explanation:
-                        </strong>{" "}
-                        {q.explanation}
-                      </p>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
             )}
@@ -1971,23 +2168,19 @@ export default function CreatePage() {
         </div>
       </div>
 
-      {/* Offline Scanic Manual Corner Adjustment Modal */}
-      <CornerEditorModal
-        open={editingCornerIndex !== null}
-        pageNumber={(editingCornerIndex ?? 0) + 1}
-        originalFile={
-          editingCornerIndex !== null
-            ? originalSourceFiles[editingCornerIndex] ?? null
-            : null
+      {/* Full-Screen Free-Form Crop & Rotate Modal */}
+      <FreeFormCropModal
+        open={Boolean(cropModalTarget)}
+        file={cropModalTarget?.file ?? null}
+        pageNumber={
+          cropModalTarget?.mode === "edit"
+            ? cropModalTarget.index + 1
+            : sourceFiles.length + 1
         }
-        initialCorners={
-          editingCornerIndex !== null
-            ? detectedCornersList[editingCornerIndex] ?? null
-            : null
+        onCancel={handleCancelCrop}
+        onConfirm={(croppedFile, rotatedOrig) =>
+          void handleCropConfirmed(croppedFile, rotatedOrig)
         }
-        applying={applyingCorners}
-        onCancel={() => setEditingCornerIndex(null)}
-        onApply={(corners) => void handleApplyManualCorners(corners)}
       />
 
       {/* Desktop Live Camera Capture Modal */}

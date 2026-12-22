@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { GoogleGenerativeAI } from "@google/generative-ai";
+import { formatPairedText } from "@/lib/bilingual";
 import { ExamCoursePreset, getExamPresetById } from "@/lib/exam-presets";
 import { fetchInstituteFromFirestore } from "@/lib/firestore-service";
 import {
@@ -30,6 +31,8 @@ interface AttachedFileInput {
 
 interface GeneratePayload {
   mode?: "generate" | "ocr";
+  batchIndex?: number;
+  batchGroupId?: string;
   text?: string;
   language?: ExamLanguage;
   pattern?: ExamPattern;
@@ -163,6 +166,21 @@ function getDefaultMarkForType(
   return preset.positiveMark || 1;
 }
 
+function toStringArray4(raw: unknown): string[] {
+  if (Array.isArray(raw)) {
+    return [0, 1, 2, 3].map((idx) =>
+      typeof raw[idx] === "string" ? raw[idx].trim() : ""
+    );
+  }
+  if (raw && typeof raw === "object") {
+    const rec = raw as Record<string, unknown>;
+    return ["A", "B", "C", "D"].map((k) =>
+      typeof rec[k] === "string" ? (rec[k] as string).trim() : ""
+    );
+  }
+  return ["", "", "", ""];
+}
+
 function sanitizeQuestions(
   rawList: unknown[],
   preset: ExamCoursePreset,
@@ -174,7 +192,19 @@ function sanitizeQuestions(
 
   for (let i = 0; i < rawList.length; i++) {
     const item = rawList[i] as Record<string, unknown> | null;
-    if (!item || typeof item.question !== "string" || !item.question.trim()) {
+    if (!item) continue;
+
+    const qMl =
+      typeof item.question_ml === "string" ? item.question_ml.trim() : "";
+    const qEn =
+      typeof item.question_en === "string" ? item.question_en.trim() : "";
+    const rawQuestion =
+      typeof item.question === "string" ? item.question.trim() : "";
+
+    const combinedQuestion =
+      qMl && qEn ? formatPairedText(qMl, qEn) : rawQuestion || qMl || qEn;
+
+    if (!combinedQuestion) {
       continue;
     }
 
@@ -185,23 +215,36 @@ function sanitizeQuestions(
       ? rawType
       : allowedFormats[i % allowedFormats.length] || "mcq";
 
+    const optsMl = toStringArray4(item.options_ml);
+    const optsEn = toStringArray4(item.options_en);
+    const hasPairedOpts =
+      optsMl.some(Boolean) && optsEn.some(Boolean);
+
     const rawOptions = (item.options ?? {}) as Record<string, unknown>;
     const options =
       questionType === "mcq"
-        ? {
-            A: typeof rawOptions.A === "string" ? rawOptions.A : "",
-            B: typeof rawOptions.B === "string" ? rawOptions.B : "",
-            C: typeof rawOptions.C === "string" ? rawOptions.C : "",
-            D: typeof rawOptions.D === "string" ? rawOptions.D : "",
-          }
+        ? hasPairedOpts
+          ? {
+              A: formatPairedText(optsMl[0], optsEn[0]),
+              B: formatPairedText(optsMl[1], optsEn[1]),
+              C: formatPairedText(optsMl[2], optsEn[2]),
+              D: formatPairedText(optsMl[3], optsEn[3]),
+            }
+          : {
+              A: typeof rawOptions.A === "string" ? rawOptions.A.trim() : "",
+              B: typeof rawOptions.B === "string" ? rawOptions.B.trim() : "",
+              C: typeof rawOptions.C === "string" ? rawOptions.C.trim() : "",
+              D: typeof rawOptions.D === "string" ? rawOptions.D.trim() : "",
+            }
         : { A: "", B: "", C: "", D: "" };
 
-    let correctAnswer =
-      typeof item.correctAnswer === "string"
-        ? item.correctAnswer.trim()
-        : questionType === "mcq"
-        ? "A"
+    const rawAns =
+      typeof item.answer === "string"
+        ? item.answer
+        : typeof item.correctAnswer === "string"
+        ? item.correctAnswer
         : "";
+    let correctAnswer = rawAns.trim() || (questionType === "mcq" ? "A" : "");
 
     if (questionType === "mcq") {
       const upper = correctAnswer.toUpperCase().replace(/[^A-D]/g, "");
@@ -213,19 +256,33 @@ function sanitizeQuestions(
         ? item.marks
         : getDefaultMarkForType(questionType, preset, marksPerType);
 
+    const expMl =
+      typeof item.explanation_ml === "string" ? item.explanation_ml.trim() : "";
+    const expEn =
+      typeof item.explanation_en === "string" ? item.explanation_en.trim() : "";
+    const rawExp =
+      typeof item.explanation === "string" ? item.explanation.trim() : "";
     const explanation =
-      typeof item.explanation === "string" && item.explanation.trim()
-        ? item.explanation.trim()
-        : `Concept extracted for ${preset.name}.`;
+      expMl && expEn
+        ? formatPairedText(expMl, expEn)
+        : rawExp || expMl || expEn || `Concept extracted for ${preset.name}.`;
 
     sanitized.push({
       id: `${prefix}-${i + 1}`,
-      question: item.question.trim(),
+      question: combinedQuestion,
       options,
       correctAnswer,
       explanation,
       questionType,
       marks,
+      ...(qMl && qEn ? { question_ml: qMl, question_en: qEn } : {}),
+      ...(questionType === "mcq" && hasPairedOpts
+        ? { options_ml: optsMl, options_en: optsEn }
+        : {}),
+      ...(qMl && qEn ? { answer: correctAnswer } : {}),
+      ...(expMl && expEn
+        ? { explanation_ml: expMl, explanation_en: expEn }
+        : {}),
     });
   }
 
@@ -246,9 +303,19 @@ function stripStrayIndic(value: string): string {
   return value.replace(STRAY_INDIC_REGEX, "").replace(/\s{2,}/g, " ").trim();
 }
 
-function hasStrayIndicChars(questions: QuestionItem[]): boolean {
-  return questions.some(
-    (q) =>
+function hasStrayIndicChars(
+  questions: QuestionItem[],
+  bilingualMlOnly = false
+): boolean {
+  return questions.some((q) => {
+    if (bilingualMlOnly) {
+      return (
+        containsStrayIndic(q.question_ml || "") ||
+        (q.options_ml || []).some((opt) => containsStrayIndic(opt)) ||
+        containsStrayIndic(q.explanation_ml || "")
+      );
+    }
+    return (
       containsStrayIndic(q.question) ||
       containsStrayIndic(q.options.A) ||
       containsStrayIndic(q.options.B) ||
@@ -256,14 +323,41 @@ function hasStrayIndicChars(questions: QuestionItem[]): boolean {
       containsStrayIndic(q.options.D) ||
       containsStrayIndic(q.correctAnswer) ||
       containsStrayIndic(q.explanation)
-  );
+    );
+  });
 }
 
 function sanitizeStrayIndicFromQuestions(
-  questions: QuestionItem[]
+  questions: QuestionItem[],
+  bilingualMlOnly = false
 ): QuestionItem[] {
   return questions.map((q) => {
     const isMcq = (q.questionType || "mcq") === "mcq";
+    if (bilingualMlOnly && q.question_ml && q.question_en) {
+      const cleanMlQ = stripStrayIndic(q.question_ml) || q.question_ml;
+      const cleanMlOpts = (q.options_ml || []).map((o) => stripStrayIndic(o));
+      const cleanMlExp =
+        stripStrayIndic(q.explanation_ml || "") || "SCERT / PSC വിശദീകരണം.";
+      return {
+        ...q,
+        question_ml: cleanMlQ,
+        question: formatPairedText(cleanMlQ, q.question_en),
+        ...(isMcq && cleanMlOpts.length === 4 && q.options_en?.length === 4
+          ? {
+              options_ml: cleanMlOpts,
+              options: {
+                A: formatPairedText(cleanMlOpts[0], q.options_en[0]),
+                B: formatPairedText(cleanMlOpts[1], q.options_en[1]),
+                C: formatPairedText(cleanMlOpts[2], q.options_en[2]),
+                D: formatPairedText(cleanMlOpts[3], q.options_en[3]),
+              },
+            }
+          : {}),
+        explanation_ml: cleanMlExp,
+        explanation: formatPairedText(cleanMlExp, q.explanation_en || ""),
+      };
+    }
+
     const cleanedAnswer = isMcq
       ? q.correctAnswer
       : stripStrayIndic(q.correctAnswer);
@@ -598,6 +692,16 @@ async function runVisionOcr({
     : new Error("Vision OCR failed.");
 }
 
+function getRetryAfterMs(response: Response, defaultMs = 2200): number {
+  const raw = response.headers.get("retry-after");
+  if (!raw) return defaultMs;
+  const sec = Number(raw);
+  if (!Number.isNaN(sec) && sec > 0) {
+    return Math.min(4500, Math.max(1200, Math.round(sec * 1000)));
+  }
+  return defaultMs;
+}
+
 async function generateWithGroq({
   groqApiKey,
   modelName,
@@ -619,57 +723,116 @@ async function generateWithGroq({
   marksPerType: Partial<Record<QuestionType, number>>;
   batchIndex: number;
 }): Promise<{ questions: QuestionItem[]; modelUsed: string }> {
-  const response = await fetch(GROQ_API_URL, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${groqApiKey}`,
-    },
-    body: JSON.stringify({
-      model: modelName,
-      temperature: 0.3,
-      max_tokens: maxOutputTokens,
-      messages: [
-        {
-          role: "system",
-          content: systemInstruction,
+  let lastError: unknown = new Error(`Groq (${modelName}) failed.`);
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const response = await fetch(GROQ_API_URL, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${groqApiKey}`,
         },
-        {
-          role: "user",
-          content: prompt,
-        },
-      ],
-    }),
-    signal: AbortSignal.timeout(25000),
-  });
+        body: JSON.stringify({
+          model: modelName,
+          temperature: 0.3,
+          max_tokens: maxOutputTokens,
+          messages: [
+            {
+              role: "system",
+              content: systemInstruction,
+            },
+            {
+              role: "user",
+              content: prompt,
+            },
+          ],
+        }),
+        signal: AbortSignal.timeout(25000),
+      });
 
-  if (!response.ok) {
-    const errBody = await response.text().catch(() => "");
-    throw new Error(
-      `Groq (${modelName}) HTTP ${response.status}: ${errBody.slice(0, 240)}`
-    );
+      if (!response.ok) {
+        const errBody = await response.text().catch(() => "");
+        const errMsg = `Groq (${modelName}) HTTP ${response.status}: ${errBody.slice(0, 300)}`;
+        console.error(
+          `[/api/generate] Provider=groq Model=${modelName} Attempt=${attempt + 1} HTTP=${response.status} Body=${errBody.slice(0, 300)}`
+        );
+        const errObj = new Error(errMsg) as Error & { status?: number };
+        errObj.status = response.status;
+        if (attempt === 0 && (response.status === 429 || response.status === 503)) {
+          await sleep(getRetryAfterMs(response));
+          continue;
+        }
+        throw errObj;
+      }
+
+      const json = (await response.json()) as {
+        choices?: Array<{
+          finish_reason?: string | null;
+          message?: { content?: string | null };
+        }>;
+      };
+      const finishReason = json.choices?.[0]?.finish_reason || "unknown";
+      const content = json.choices?.[0]?.message?.content;
+
+      if (!content) {
+        console.error(
+          `[/api/generate] Provider=groq Model=${modelName} Attempt=${attempt + 1} EmptyContent FinishReason=${finishReason}`
+        );
+        throw new Error(`Groq (${modelName}) returned empty content.`);
+      }
+
+      if (finishReason === "length") {
+        console.error(
+          `[/api/generate] Provider=groq Model=${modelName} Attempt=${attempt + 1} TruncatedJSON finish_reason=length maxTokens=${maxOutputTokens} Preview=${content.slice(-160)}`
+        );
+      }
+
+      let rawItems: unknown[];
+      try {
+        rawItems = extractJsonArray(content);
+      } catch (parseErr) {
+        console.error(
+          `[/api/generate] Provider=groq Model=${modelName} Attempt=${attempt + 1} JSONParseError FinishReason=${finishReason} Preview=${content.slice(0, 300)}`,
+          parseErr
+        );
+        throw parseErr;
+      }
+
+      const questions = sanitizeQuestions(
+        rawItems,
+        preset,
+        allowedFormats,
+        marksPerType,
+        `ai-${Date.now()}-b${batchIndex + 1}`
+      );
+      if (questions.length === 0) {
+        console.error(
+          `[/api/generate] Provider=groq Model=${modelName} Attempt=${attempt + 1} ZeroSanitizedQuestions RawCount=${rawItems.length}`
+        );
+        throw new Error(`Groq (${modelName}) returned 0 valid questions.`);
+      }
+      return { questions, modelUsed: modelName };
+    } catch (err) {
+      lastError = err;
+      const isTimeoutOrAbort =
+        err instanceof Error &&
+        (err.name === "TimeoutError" || err.name === "AbortError");
+      if (attempt === 0 && (isTimeoutOrAbort || isTransientOverloadError(err))) {
+        console.error(
+          `[/api/generate] Provider=groq Model=${modelName} Attempt=1 transient error, retrying after backoff:`,
+          err
+        );
+        await sleep(2000);
+        continue;
+      }
+      break;
+    }
   }
 
-  const json = (await response.json()) as {
-    choices?: Array<{ message?: { content?: string | null } }>;
-  };
-  const content = json.choices?.[0]?.message?.content;
-  if (!content) {
-    throw new Error(`Groq (${modelName}) returned empty content.`);
-  }
-
-  const rawItems = extractJsonArray(content);
-  const questions = sanitizeQuestions(
-    rawItems,
-    preset,
-    allowedFormats,
-    marksPerType,
-    `ai-${Date.now()}-b${batchIndex + 1}`
-  );
-  if (questions.length === 0) {
-    throw new Error(`Groq (${modelName}) returned 0 valid questions.`);
-  }
-  return { questions, modelUsed: modelName };
+  throw lastError instanceof Error
+    ? lastError
+    : new Error(`Groq (${modelName}) failed.`);
 }
 
 async function enforceMalayalamPurity({
@@ -693,7 +856,12 @@ async function enforceMalayalamPurity({
   marksPerType: Partial<Record<QuestionType, number>>;
   batchIndex: number;
 }): Promise<QuestionItem[]> {
-  if (language !== "Malayalam" || !hasStrayIndicChars(questions)) {
+  const isBilingualCheck =
+    language === "Bilingual" && preset.categoryId !== "tamil-nadu";
+  if (language !== "Malayalam" && !isBilingualCheck) {
+    return questions;
+  }
+  if (!hasStrayIndicChars(questions, isBilingualCheck)) {
     return questions;
   }
 
@@ -702,18 +870,21 @@ async function enforceMalayalamPurity({
   );
 
   const rewriteSystem = `You are a Malayalam language proofreader. ${MALAYALAM_STRICT_RULE} Return ONLY raw JSON {"questions":[...]} with NO markdown.`;
-  const rewritePrompt = `Rewrite every "question", "options", "correctAnswer", and "explanation" in this JSON strictly in pure Malayalam script (മലയാളം, Unicode U+0D00-U+0D7F) and English technical terms only. Remove ALL Hindi/Devanagari, Tamil, Gujarati, Bengali, Gurmukhi, Oriya, Telugu, and Kannada characters. Keep "questionType", "marks", and MCQ answer letters unchanged.
+  const rewritePrompt = `Rewrite Malayalam text fields strictly in pure Malayalam script (മലയാളം, Unicode U+0D00-U+0D7F) and English technical terms only. Remove ALL Hindi/Devanagari, Tamil, Gujarati, Bengali, Gurmukhi, Oriya, Telugu, and Kannada characters. Keep English fields in English and keep "questionType", "marks", and answer letters unchanged.
 ${JSON.stringify({ questions })}`;
 
   let candidate = questions;
   try {
-    if (groqApiKey && GROQ_MODEL_CHAIN.includes(modelUsed as (typeof GROQ_MODEL_CHAIN)[number])) {
+    if (
+      groqApiKey &&
+      GROQ_MODEL_CHAIN.includes(modelUsed as (typeof GROQ_MODEL_CHAIN)[number])
+    ) {
       const retry = await generateWithGroq({
         groqApiKey,
         modelName: modelUsed,
         systemInstruction: rewriteSystem,
         prompt: rewritePrompt,
-        maxOutputTokens: 2600,
+        maxOutputTokens: 3200,
         preset,
         allowedFormats,
         marksPerType,
@@ -729,7 +900,7 @@ ${JSON.stringify({ questions })}`;
         generationConfig: {
           responseMimeType: "application/json",
           temperature: 0.2,
-          maxOutputTokens: 2600,
+          maxOutputTokens: 3200,
         },
       });
       const res = await model.generateContent([rewritePrompt]);
@@ -749,8 +920,8 @@ ${JSON.stringify({ questions })}`;
     console.error("[/api/generate] Malayalam purity rewrite failed:", rewriteErr);
   }
 
-  return hasStrayIndicChars(candidate)
-    ? sanitizeStrayIndicFromQuestions(candidate)
+  return hasStrayIndicChars(candidate, isBilingualCheck)
+    ? sanitizeStrayIndicFromQuestions(candidate, isBilingualCheck)
     : candidate;
 }
 
@@ -781,15 +952,10 @@ async function generateBatch({
   totalBatches: number;
   attachedFiles: AttachedFileInput[];
 }): Promise<{ questions: QuestionItem[]; modelUsed: string }> {
-
-  const bilingualPair =
-    preset.categoryId === "tamil-nadu"
-      ? "Tamil / English side-by-side"
-      : "Malayalam / English side-by-side";
-
   const usesMalayalam =
     language === "Malayalam" ||
     (language === "Bilingual" && preset.categoryId !== "tamil-nadu");
+  const isBilingualPaired = language === "Bilingual";
 
   const languageGuide =
     language === "Malayalam"
@@ -797,7 +963,7 @@ async function generateBatch({
       : language === "Tamil"
       ? "Write everything in Tamil Unicode."
       : language === "Bilingual"
-      ? `Bilingual (${bilingualPair}); escape JSON quotes.${
+      ? `Malayalam + English (Bilingual): keep pure Malayalam ONLY in *_ml fields and clean English ONLY in *_en fields. Never mix both languages inside the same field.${
           usesMalayalam ? ` ${MALAYALAM_STRICT_RULE}` : ""
         }`
       : "Write everything in clear academic English.";
@@ -821,20 +987,35 @@ async function generateBatch({
     })
     .join(", ");
 
-  const formatRulesGuide = `Formats: ${formatLabels}.${
-    typeof totalMarks === "number" && totalMarks > 0 && totalBatches === 1
-      ? ` Total marks:${totalMarks}.`
-      : ""
-  } For mcq fill options A-D & set correctAnswer "A"|"B"|"C"|"D"; for non-mcq leave A-D "" & put model answer in correctAnswer.`;
+  const formatRulesGuide = isBilingualPaired
+    ? `Formats: ${formatLabels}.${
+        typeof totalMarks === "number" && totalMarks > 0 && totalBatches === 1
+          ? ` Total marks:${totalMarks}.`
+          : ""
+      } For mcq fill options_ml (4 strings) and options_en (4 strings) & set answer "A"|"B"|"C"|"D"; for non-mcq leave options_ml/options_en [] & put model answer in answer.`
+    : `Formats: ${formatLabels}.${
+        typeof totalMarks === "number" && totalMarks > 0 && totalBatches === 1
+          ? ` Total marks:${totalMarks}.`
+          : ""
+      } For mcq fill options A-D & set correctAnswer "A"|"B"|"C"|"D"; for non-mcq leave A-D "" & put model answer in correctAnswer.`;
 
   const compactGuide = preset.aiPromptGuide.slice(0, 220);
   const compactText = text.slice(0, 4000);
+  const defaultFirstMark = getDefaultMarkForType(
+    allowedFormats[0],
+    preset,
+    marksPerType
+  );
+
+  const jsonSchemaTemplate = isBilingualPaired
+    ? `{"questions":[{"question_ml":"...","question_en":"...","options_ml":["...","...","...","..."],"options_en":["...","...","...","..."],"answer":"A","explanation_ml":"...","explanation_en":"...","questionType":"${allowedFormats[0]}","marks":${defaultFirstMark}}]}`
+    : `{"questions":[{"question":"...","options":{"A":"...","B":"...","C":"...","D":"..."},"correctAnswer":"...","explanation":"...","questionType":"${allowedFormats[0]}","marks":${defaultFirstMark}}]}`;
 
   const prompt = `${batchNote} ${languageGuide}
 Preset (${preset.name}): ${compactGuide}
 ${formatRulesGuide}
-Keep "explanation" to 1 short sentence. Raw JSON only:
-{"questions":[{"question":"...","options":{"A":"...","B":"...","C":"...","D":"..."},"correctAnswer":"...","explanation":"...","questionType":"${allowedFormats[0]}","marks":${getDefaultMarkForType(allowedFormats[0], preset, marksPerType)}}]}
+Keep explanations concise (1 short sentence). Raw JSON only:
+${jsonSchemaTemplate}
 Source: ${
     compactText
       ? compactText
@@ -845,13 +1026,13 @@ Source: ${
 
   const tokensPerQuestion =
     language === "Bilingual"
-      ? 240
+      ? 320
       : allowedFormats.includes("essay") || allowedFormats.includes("short")
       ? 210
       : 160;
   const maxOutputTokens = Math.min(
-    2800,
-    Math.max(900, batchCount * tokensPerQuestion + 200)
+    isBilingualPaired ? 4096 : 2800,
+    Math.max(isBilingualPaired ? 1400 : 900, batchCount * tokensPerQuestion + 300)
   );
 
   let lastError: unknown = new Error("All AI providers failed.");
@@ -877,8 +1058,8 @@ Source: ${
       effectivePrompt = `${batchNote} ${languageGuide}
 Preset (${preset.name}): ${compactGuide}
 ${formatRulesGuide}
-Keep "explanation" to 1 short sentence. Raw JSON only:
-{"questions":[{"question":"...","options":{"A":"...","B":"...","C":"...","D":"..."},"correctAnswer":"...","explanation":"...","questionType":"${allowedFormats[0]}","marks":${getDefaultMarkForType(allowedFormats[0], preset, marksPerType)}}]}
+Keep explanations concise (1 short sentence). Raw JSON only:
+${jsonSchemaTemplate}
 Source: ${combinedSource}`;
       groqReadyWithText = true;
     } catch (visionErr) {
@@ -1065,6 +1246,12 @@ export async function POST(request: NextRequest) {
       const json = (await request.json()) as GeneratePayload;
       payload = {
         mode: json.mode === "ocr" ? "ocr" : "generate",
+        batchIndex:
+          typeof json.batchIndex === "number" ? json.batchIndex : undefined,
+        batchGroupId:
+          typeof json.batchGroupId === "string"
+            ? json.batchGroupId.trim()
+            : undefined,
         text: typeof json.text === "string" ? json.text : "",
         language: normalizeLanguage(json.language),
         courseId: resolveCourseId(json.courseId, json.pattern),
@@ -1195,6 +1382,8 @@ export async function POST(request: NextRequest) {
     email: resolvedEmail || payload.email,
     subscription: subscriptionToCheck,
     isOcrOnly: payload.mode === "ocr",
+    batchIndex: payload.batchIndex,
+    batchGroupId: payload.batchGroupId,
   });
   if (!rateLimit.allowed) {
     return NextResponse.json(
@@ -1364,10 +1553,20 @@ export async function POST(request: NextRequest) {
     });
   } catch (err) {
     console.error("[/api/generate] All AI providers failed:", err);
+    if (isTransientOverloadError(err)) {
+      return NextResponse.json(
+        {
+          error: "HIGH_DEMAND",
+          transientOverload: true,
+          message: "High demand right now — please wait 10 seconds and tap Retry.",
+        },
+        { status: 429 }
+      );
+    }
     return NextResponse.json(
       {
         error: "SERVER_BUSY",
-        message: "Server busy — tap to regenerate",
+        message: "Could not finish generating right now — please tap Retry.",
       },
       { status: 503 }
     );
