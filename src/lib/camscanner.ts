@@ -1,10 +1,10 @@
 import type { CornerPoints, ScanicImageSource } from "scanic";
 import { ExamLanguage } from "@/types/schema";
 
-const MAX_SCAN_WIDTH = 1400;
-const SCAN_JPEG_QUALITY = 0.85;
-const VISION_FALLBACK_MAX_DIM = 1024;
-const VISION_FALLBACK_QUALITY = 0.62;
+const MAX_SCAN_DIMENSION = 1800;
+const SCAN_JPEG_QUALITY = 0.9;
+const VISION_MAX_DIM = 1800;
+const VISION_JPEG_QUALITY = 0.9;
 
 export function isImageFile(file: File): boolean {
   return (
@@ -14,9 +14,9 @@ export function isImageFile(file: File): boolean {
 }
 
 /**
- * Applies a gentle grayscale + mild contrast (1.22x) pass on a canvas up to 1400px width.
- * Intentionally avoids harsh binary/black-and-white thresholding so Malayalam curves,
- * ligatures, and chillu letters stay crisp for Tesseract and vision OCR.
+ * Applies a gentle grayscale + mild contrast (1.22x) pass on a canvas up to 1800px max dimension.
+ * Intentionally avoids harsh binary/black-and-white thresholding so dense Malayalam print,
+ * curves, ligatures, and chillu letters stay crisp for Google Cloud Vision OCR.
  */
 export function applyCamScannerFilterToCanvas(
   source: CanvasImageSource,
@@ -31,7 +31,9 @@ export function applyCamScannerFilterToCanvas(
         return;
       }
 
-      const scale = srcWidth > MAX_SCAN_WIDTH ? MAX_SCAN_WIDTH / srcWidth : 1;
+      const maxSide = Math.max(srcWidth, srcHeight);
+      const scale =
+        maxSide > MAX_SCAN_DIMENSION ? MAX_SCAN_DIMENSION / maxSide : 1;
       const targetWidth = Math.max(1, Math.round(srcWidth * scale));
       const targetHeight = Math.max(1, Math.round(srcHeight * scale));
 
@@ -311,9 +313,47 @@ export async function captureVideoToScanicDocument(
   };
 }
 
+function fileToPureBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = String(reader.result || "");
+      resolve(dataUrl.replace(/^data:[^;]+;base64,/i, "").trim());
+    };
+    reader.onerror = () =>
+      reject(new Error(`Failed to read "${file.name}" for OCR.`));
+    reader.readAsDataURL(file);
+  });
+}
+
 /**
- * Produces a lightweight (~100-150KB) pure-base64 JPEG for Qwen/Gemini Vision OCR
- * when using AI Smart Read or when Tesseract output is garbled.
+ * Prepares a crisp pure-base64 JPEG (max 1800px, quality 0.90) for Google Cloud Vision
+ * DOCUMENT_TEXT_DETECTION. Avoids double-compressing already-prepared JPEG scans.
+ */
+export async function prepareCropImageForOcr(file: File): Promise<{
+  data: string;
+  mimeType: "image/jpeg";
+  fileName: string;
+}> {
+  if (
+    file.type === "image/jpeg" &&
+    file.name.endsWith("-scan.jpg") &&
+    file.size <= 3.5 * 1024 * 1024
+  ) {
+    const pureBase64 = await fileToPureBase64(file);
+    return {
+      data: pureBase64,
+      mimeType: "image/jpeg",
+      fileName: file.name,
+    };
+  }
+
+  return compressForVisionFallback(file);
+}
+
+/**
+ * Produces a crisp JPEG (up to 1800px max dimension, quality 0.90) pure-base64 payload
+ * so dense Malayalam print stays sharp for Google Cloud Vision DOCUMENT_TEXT_DETECTION.
  */
 export function compressForVisionFallback(file: File): Promise<{
   data: string;
@@ -330,7 +370,7 @@ export function compressForVisionFallback(file: File): Promise<{
         const srcHeight = img.naturalHeight || img.height;
         const scale = Math.min(
           1,
-          VISION_FALLBACK_MAX_DIM / Math.max(srcWidth || 1, srcHeight || 1)
+          VISION_MAX_DIM / Math.max(srcWidth || 1, srcHeight || 1)
         );
         const w = Math.max(1, Math.round(srcWidth * scale));
         const h = Math.max(1, Math.round(srcHeight * scale));
@@ -346,7 +386,7 @@ export function compressForVisionFallback(file: File): Promise<{
         ctx.fillRect(0, 0, w, h);
         ctx.drawImage(img, 0, 0, w, h);
 
-        const dataUrl = canvas.toDataURL("image/jpeg", VISION_FALLBACK_QUALITY);
+        const dataUrl = canvas.toDataURL("image/jpeg", VISION_JPEG_QUALITY);
         const pureBase64 = dataUrl.replace(/^data:[^;]+;base64,/i, "").trim();
         resolve({
           data: pureBase64,

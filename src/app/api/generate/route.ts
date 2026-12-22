@@ -10,6 +10,7 @@ import {
   stripBase64Prefix,
   TRANSIENT_RETRY_DELAY_MS,
 } from "@/lib/gemini";
+import { assessOcrTextQuality } from "@/lib/ocr-quality";
 import { checkAndConsumeDemoQuota } from "@/lib/rate-limit";
 import { evaluateTrialSubscription } from "@/lib/trial";
 import {
@@ -749,305 +750,110 @@ function extractJsonArray(rawText: string): unknown[] {
   throw new Error("Model output did not contain a questions array.");
 }
 
-const GROQ_API_URL = "https://api.groq.com/openai/v1/chat/completions";
-const GROQ_MODEL_CHAIN = [
-  "openai/gpt-oss-120b",
-  "openai/gpt-oss-20b",
-] as const;
-const GROQ_VISION_MODEL = "qwen/qwen3.8-27b";
+const GOOGLE_CLOUD_VISION_URL =
+  "https://vision.googleapis.com/v1/images:annotate";
+const STAGE1_OCR_TIMEOUT_MS = 15000;
 
 const MALAYALAM_STRICT_RULE =
   "Use ONLY pure Malayalam script (മലയാളം) and English technical terms where needed. Never mix Hindi, Gujarati, or other Indian scripts.";
 
-function buildOcrPrompt(language: ExamLanguage, categoryId?: string): string {
-  const usesMalayalam =
-    language === "Malayalam" ||
-    (language === "Bilingual" && categoryId !== "tamil-nadu");
-  return `Transcribe ONLY the readable textbook/newspaper/study notes text visible in the attached cropped image(s) cleanly in plain text, preserving headings and facts. Do NOT invent text. If no readable text is visible, respond with exactly: NO_READABLE_TEXT${
-    usesMalayalam ? ` ${MALAYALAM_STRICT_RULE}` : ""
-  }`;
-}
-
-async function runVisionOcr({
-  groqApiKey,
-  geminiApiKey,
+/**
+ * Stage 1 Dedicated OCR via Google Cloud Vision API (DOCUMENT_TEXT_DETECTION).
+ * Enforces a hard 15s timeout with zero retries and fails loudly on missing key or HTTP/API errors.
+ */
+async function runGoogleCloudVisionOcr({
+  visionApiKey,
   attachedFiles,
-  language,
-  categoryId,
 }: {
-  groqApiKey?: string;
-  geminiApiKey?: string;
+  visionApiKey: string;
   attachedFiles: AttachedFileInput[];
-  language: ExamLanguage;
-  categoryId?: string;
 }): Promise<{ extractedText: string; modelUsed: string }> {
-  const ocrPrompt = buildOcrPrompt(language, categoryId);
-  let lastError: unknown = new Error("Vision OCR unavailable.");
+  const response = await fetch(
+    `${GOOGLE_CLOUD_VISION_URL}?key=${encodeURIComponent(visionApiKey)}`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        requests: attachedFiles.map((f) => ({
+          image: { content: stripBase64Prefix(f.data) },
+          features: [{ type: "DOCUMENT_TEXT_DETECTION" }],
+          imageContext: { languageHints: ["ml", "en"] },
+        })),
+      }),
+      signal: AbortSignal.timeout(STAGE1_OCR_TIMEOUT_MS),
+    }
+  );
 
-  if (groqApiKey) {
+  const rawBody = await response.text();
+  let parsed: {
+    error?: { code?: number; message?: string; status?: string };
+    responses?: Array<{
+      fullTextAnnotation?: { text?: string };
+      error?: { code?: number; message?: string; status?: string };
+    }>;
+  } = {};
+
+  if (rawBody) {
     try {
-      const response = await fetch(GROQ_API_URL, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${groqApiKey}`,
-        },
-        body: JSON.stringify({
-          model: GROQ_VISION_MODEL,
-          reasoning_effort: "none",
-          reasoning_format: "hidden",
-          temperature: 0.1,
-          max_tokens: 1800,
-          messages: [
-            {
-              role: "user",
-              content: [
-                ...attachedFiles.map((f) => ({
-                  type: "image_url",
-                  image_url: { url: `data:${f.mimeType};base64,${f.data}` },
-                })),
-                { type: "text", text: ocrPrompt },
-              ],
-            },
-          ],
-        }),
-        signal: AbortSignal.timeout(25000),
-      });
-
-      if (!response.ok) {
-        const errBody = await response.text().catch(() => "");
-        const err = new Error(
-          `Groq Vision (${GROQ_VISION_MODEL}) HTTP ${response.status}: ${errBody.slice(0, 240)}`
-        ) as Error & { status?: number };
-        err.status = response.status;
-        throw err;
-      }
-
-      const json = (await response.json()) as {
-        choices?: Array<{ message?: { content?: string | null } }>;
-      };
-      const extractedText = (json.choices?.[0]?.message?.content || "").trim();
-      if (!extractedText || extractedText === "NO_READABLE_TEXT") {
-        const emptyErr = new Error(
-          "No readable text found in selected crop."
-        ) as Error & { status?: number };
-        emptyErr.status = 422;
-        throw emptyErr;
-      }
-      return { extractedText, modelUsed: GROQ_VISION_MODEL };
-    } catch (err) {
-      lastError = err;
-      console.error(
-        `[/api/generate] Groq Vision (${GROQ_VISION_MODEL}) OCR failed:`,
-        err
-      );
+      parsed = JSON.parse(rawBody) as typeof parsed;
+    } catch {
+      parsed = {};
     }
   }
 
-  if (geminiApiKey) {
-    const genAI = new GoogleGenerativeAI(geminiApiKey);
-    const parts: Array<
-      string | { inlineData: { data: string; mimeType: string } }
-    > = [];
-    for (const fileItem of attachedFiles) {
-      if (fileItem.data && fileItem.mimeType) {
-        parts.push({
-          inlineData: { data: fileItem.data, mimeType: fileItem.mimeType },
-        });
-      }
-    }
-    parts.push(ocrPrompt);
+  if (!response.ok) {
+    const apiMsg =
+      parsed.error?.message ||
+      rawBody.slice(0, 240) ||
+      `Google Cloud Vision request failed with HTTP ${response.status}.`;
+    const err = new Error(
+      `Google Cloud Vision OCR error (HTTP ${response.status}): ${apiMsg}`
+    ) as Error & { status?: number };
+    err.status = response.status;
+    throw err;
+  }
 
-    for (const modelName of GEMINI_MODEL_CHAIN) {
-      const model = genAI.getGenerativeModel({
-        model: modelName,
-        generationConfig: { temperature: 0.1, maxOutputTokens: 2048 },
-      });
-      for (let attempt = 0; attempt < 2; attempt++) {
-        try {
-          const result = await model.generateContent(parts);
-          const extractedText = result.response.text().trim();
-          if (!extractedText || extractedText === "NO_READABLE_TEXT") {
-            const emptyErr = new Error(
-              "No readable text found in selected crop."
-            ) as Error & { status?: number };
-            emptyErr.status = 422;
-            throw emptyErr;
-          }
-          return { extractedText, modelUsed: modelName };
-        } catch (err) {
-          lastError = err;
-          console.error(
-            `[/api/generate] Gemini OCR (${modelName}) attempt ${attempt + 1} failed:`,
-            err
-          );
-          if (attempt === 0 && isTransientOverloadError(err)) {
-            await sleep(TRANSIENT_RETRY_DELAY_MS);
-            continue;
-          }
-          break;
-        }
-      }
+  const responses = Array.isArray(parsed.responses) ? parsed.responses : [];
+  const extractedParts: string[] = [];
+
+  for (let i = 0; i < responses.length; i++) {
+    const item = responses[i];
+    if (item?.error) {
+      const code = Number(item.error.code) || 400;
+      const err = new Error(
+        `Google Cloud Vision error (HTTP ${code}): ${
+          item.error.message || item.error.status || "Image annotation failed."
+        }`
+      ) as Error & { status?: number };
+      err.status = code >= 400 && code < 600 ? code : 400;
+      throw err;
+    }
+    const pageText = (item?.fullTextAnnotation?.text || "").trim();
+    if (pageText) {
+      extractedParts.push(pageText);
     }
   }
 
-  throw lastError instanceof Error
-    ? lastError
-    : new Error("Vision OCR failed.");
-}
-
-function getRetryAfterMs(response: Response, defaultMs = 2200): number {
-  const raw = response.headers.get("retry-after");
-  if (!raw) return defaultMs;
-  const sec = Number(raw);
-  if (!Number.isNaN(sec) && sec > 0) {
-    return Math.min(4500, Math.max(1200, Math.round(sec * 1000)));
-  }
-  return defaultMs;
-}
-
-async function generateWithGroq({
-  groqApiKey,
-  modelName,
-  systemInstruction,
-  prompt,
-  maxOutputTokens,
-  preset,
-  allowedFormats,
-  marksPerType,
-  batchIndex,
-  requireSourceFact = false,
-}: {
-  groqApiKey: string;
-  modelName: string;
-  systemInstruction: string;
-  prompt: string;
-  maxOutputTokens: number;
-  preset: ExamCoursePreset;
-  allowedFormats: QuestionType[];
-  marksPerType: Partial<Record<QuestionType, number>>;
-  batchIndex: number;
-  requireSourceFact?: boolean;
-}): Promise<{ questions: QuestionItem[]; modelUsed: string }> {
-  let lastError: unknown = new Error(`Groq (${modelName}) failed.`);
-
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      const response = await fetch(GROQ_API_URL, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${groqApiKey}`,
-        },
-        body: JSON.stringify({
-          model: modelName,
-          temperature: 0.3,
-          max_tokens: maxOutputTokens,
-          messages: [
-            {
-              role: "system",
-              content: systemInstruction,
-            },
-            {
-              role: "user",
-              content: prompt,
-            },
-          ],
-        }),
-        signal: AbortSignal.timeout(25000),
-      });
-
-      if (!response.ok) {
-        const errBody = await response.text().catch(() => "");
-        const errMsg = `Groq (${modelName}) HTTP ${response.status}: ${errBody.slice(0, 300)}`;
-        console.error(
-          `[/api/generate] Provider=groq Model=${modelName} Attempt=${attempt + 1} HTTP=${response.status} Body=${errBody.slice(0, 300)}`
-        );
-        const errObj = new Error(errMsg) as Error & { status?: number };
-        errObj.status = response.status;
-        if (attempt === 0 && (response.status === 429 || response.status === 503)) {
-          await sleep(getRetryAfterMs(response));
-          continue;
-        }
-        throw errObj;
-      }
-
-      const json = (await response.json()) as {
-        choices?: Array<{
-          finish_reason?: string | null;
-          message?: { content?: string | null };
-        }>;
-      };
-      const finishReason = json.choices?.[0]?.finish_reason || "unknown";
-      const content = json.choices?.[0]?.message?.content;
-
-      if (!content) {
-        console.error(
-          `[/api/generate] Provider=groq Model=${modelName} Attempt=${attempt + 1} EmptyContent FinishReason=${finishReason}`
-        );
-        throw new Error(`Groq (${modelName}) returned empty content.`);
-      }
-
-      if (finishReason === "length") {
-        console.error(
-          `[/api/generate] Provider=groq Model=${modelName} Attempt=${attempt + 1} TruncatedJSON finish_reason=length maxTokens=${maxOutputTokens} Preview=${content.slice(-160)}`
-        );
-      }
-
-      let rawItems: unknown[];
-      try {
-        rawItems = extractJsonArray(content);
-      } catch (parseErr) {
-        console.error(
-          `[/api/generate] Provider=groq Model=${modelName} Attempt=${attempt + 1} JSONParseError FinishReason=${finishReason} Preview=${content.slice(0, 300)}`,
-          parseErr
-        );
-        throw parseErr;
-      }
-
-      const questions = sanitizeQuestions(
-        rawItems,
-        preset,
-        allowedFormats,
-        marksPerType,
-        `ai-${Date.now()}-b${batchIndex + 1}`,
-        requireSourceFact
-      );
-      if (questions.length === 0) {
-        console.error(
-          `[/api/generate] Provider=groq Model=${modelName} Attempt=${attempt + 1} ZeroVerifiedQuestions RawCount=${rawItems.length}`
-        );
-        throw new Error(
-          `Groq (${modelName}) returned 0 verified questions (answer key or source_fact check failed).`
-        );
-      }
-      return { questions, modelUsed: modelName };
-    } catch (err) {
-      lastError = err;
-      const isTimeoutOrAbort =
-        err instanceof Error &&
-        (err.name === "TimeoutError" || err.name === "AbortError");
-      if (attempt === 0 && (isTimeoutOrAbort || isTransientOverloadError(err))) {
-        console.error(
-          `[/api/generate] Provider=groq Model=${modelName} Attempt=1 transient error, retrying after backoff:`,
-          err
-        );
-        await sleep(2000);
-        continue;
-      }
-      break;
-    }
+  const extractedText = extractedParts.join("\n\n").trim();
+  if (!extractedText) {
+    const emptyErr = new Error(
+      "No readable text found in selected crop."
+    ) as Error & { status?: number };
+    emptyErr.status = 422;
+    throw emptyErr;
   }
 
-  throw lastError instanceof Error
-    ? lastError
-    : new Error(`Groq (${modelName}) failed.`);
+  return {
+    extractedText,
+    modelUsed: "google-cloud-vision:document_text_detection",
+  };
 }
 
 async function enforceMalayalamPurity({
   questions,
   language,
-  groqApiKey,
   geminiApiKey,
   modelUsed,
   preset,
@@ -1057,8 +863,7 @@ async function enforceMalayalamPurity({
 }: {
   questions: QuestionItem[];
   language: ExamLanguage;
-  groqApiKey?: string;
-  geminiApiKey?: string;
+  geminiApiKey: string;
   modelUsed: string;
   preset: ExamCoursePreset;
   allowedFormats: QuestionType[];
@@ -1078,52 +883,32 @@ async function enforceMalayalamPurity({
     `[/api/generate] Stray non-Malayalam Indic script detected in ${modelUsed}; running corrective rewrite.`
   );
 
-  const rewriteSystem = `You are a Malayalam language proofreader. ${MALAYALAM_STRICT_RULE} Return ONLY raw JSON {"questions":[...]} with NO markdown.`;
-  const rewritePrompt = `Rewrite Malayalam text fields strictly in pure Malayalam script (മലയാളം, Unicode U+0D00-U+0D7F) and English technical terms only. Remove ALL Hindi/Devanagari, Tamil, Gujarati, Bengali, Gurmukhi, Oriya, Telugu, and Kannada characters. Keep English fields in English, keep "source_fact", "questionType", "marks", and "answer_letter" unchanged, and ensure "correct_option_text" still matches the exact text of the winning option.
+  const rewritePrompt = `You are a Malayalam language proofreader. ${MALAYALAM_STRICT_RULE} Return ONLY raw JSON {"questions":[...]} with NO markdown.
+Rewrite Malayalam text fields strictly in pure Malayalam script (മലയാളം, Unicode U+0D00-U+0D7F) and English technical terms only. Remove ALL Hindi/Devanagari, Tamil, Gujarati, Bengali, Gurmukhi, Oriya, Telugu, and Kannada characters. Keep English fields in English, keep "source_fact", "questionType", "marks", and "answer_letter" unchanged, and ensure "correct_option_text" still matches the exact text of the winning option.
 ${JSON.stringify({ questions })}`;
 
   let candidate = questions;
   try {
-    if (
-      groqApiKey &&
-      GROQ_MODEL_CHAIN.includes(modelUsed as (typeof GROQ_MODEL_CHAIN)[number])
-    ) {
-      const retry = await generateWithGroq({
-        groqApiKey,
-        modelName: modelUsed,
-        systemInstruction: rewriteSystem,
-        prompt: rewritePrompt,
+    const genAI = new GoogleGenerativeAI(geminiApiKey);
+    const model = genAI.getGenerativeModel({
+      model: GEMINI_MODEL_CHAIN[0],
+      generationConfig: {
+        responseMimeType: "application/json",
+        temperature: 0.2,
         maxOutputTokens: 3200,
-        preset,
-        allowedFormats,
-        marksPerType,
-        batchIndex,
-      });
-      if (retry.questions.length > 0) {
-        candidate = retry.questions;
-      }
-    } else if (geminiApiKey) {
-      const genAI = new GoogleGenerativeAI(geminiApiKey);
-      const model = genAI.getGenerativeModel({
-        model: GEMINI_MODEL_CHAIN[0],
-        generationConfig: {
-          responseMimeType: "application/json",
-          temperature: 0.2,
-          maxOutputTokens: 3200,
-        },
-      });
-      const res = await model.generateContent([rewritePrompt]);
-      const parsed = extractJsonArray(res.response.text());
-      const cleaned = sanitizeQuestions(
-        parsed,
-        preset,
-        allowedFormats,
-        marksPerType,
-        `ai-ml-${Date.now()}-b${batchIndex + 1}`
-      );
-      if (cleaned.length > 0) {
-        candidate = cleaned;
-      }
+      },
+    });
+    const res = await model.generateContent([rewritePrompt]);
+    const parsed = extractJsonArray(res.response.text());
+    const cleaned = sanitizeQuestions(
+      parsed,
+      preset,
+      allowedFormats,
+      marksPerType,
+      `ai-ml-${Date.now()}-b${batchIndex + 1}`
+    );
+    if (cleaned.length > 0) {
+      candidate = cleaned;
     }
   } catch (rewriteErr) {
     console.error("[/api/generate] Malayalam purity rewrite failed:", rewriteErr);
@@ -1135,7 +920,6 @@ ${JSON.stringify({ questions })}`;
 }
 
 async function generateBatch({
-  groqApiKey,
   geminiApiKey,
   text,
   language,
@@ -1146,10 +930,8 @@ async function generateBatch({
   batchCount,
   batchIndex,
   totalBatches,
-  attachedFiles,
 }: {
-  groqApiKey?: string;
-  geminiApiKey?: string;
+  geminiApiKey: string;
   text: string;
   language: ExamLanguage;
   preset: ExamCoursePreset;
@@ -1159,7 +941,6 @@ async function generateBatch({
   batchCount: number;
   batchIndex: number;
   totalBatches: number;
-  attachedFiles: AttachedFileInput[];
 }): Promise<{ questions: QuestionItem[]; modelUsed: string }> {
   const usesMalayalam =
     language === "Malayalam" ||
@@ -1220,18 +1001,13 @@ async function generateBatch({
     ? `{"questions":[{"question_ml":"...","question_en":"...","options_ml":["...","...","...","..."],"options_en":["...","...","...","..."],"source_fact":"exact quote from Source","correct_option_text":"verbatim winning option text","answer_letter":"A|B|C|D","explanation_ml":"...","explanation_en":"...","questionType":"${allowedFormats[0]}","marks":${defaultFirstMark}}]}`
     : `{"questions":[{"question":"...","options":["...","...","...","..."],"source_fact":"exact quote from Source","correct_option_text":"verbatim winning option text","answer_letter":"A|B|C|D","explanation":"...","questionType":"${allowedFormats[0]}","marks":${defaultFirstMark}}]}`;
 
-  const prompt = `${batchNote} ${languageGuide}
+  const prompt = `${systemInstruction}
+${batchNote} ${languageGuide}
 Preset (${preset.name}): ${compactGuide}
 ${formatRulesGuide}
 Keep explanations concise (1 short sentence). Raw JSON only:
 ${jsonSchemaTemplate}
-Source: ${
-    compactText
-      ? compactText
-      : attachedFiles.length > 1
-      ? `Combine all ${attachedFiles.length} attached pages.`
-      : "Use the attached page."
-  }`;
+Source: ${compactText}`;
 
   const tokensPerQuestion =
     language === "Bilingual"
@@ -1244,160 +1020,67 @@ Source: ${
     Math.max(isBilingualPaired ? 1600 : 1100, batchCount * tokensPerQuestion + 400)
   );
 
-  let lastError: unknown = new Error("All AI providers failed.");
+  let lastError: unknown = new Error("Gemini generation failed.");
+  const genAI = new GoogleGenerativeAI(geminiApiKey);
 
-  // If attached images are present and Groq is configured, run Qwen Vision OCR first
-  // so fast Groq text models (openai/gpt-oss-120b -> openai/gpt-oss-20b) can generate cleanly.
-  let effectivePrompt = prompt;
-  let groqReadyWithText = attachedFiles.length === 0;
+  // Stage 2: Text-only generation using gemini-3.8-flash (primary) -> gemini-3.5-flash-lite (fast backup)
+  for (const modelName of GEMINI_MODEL_CHAIN) {
+    const model = genAI.getGenerativeModel({
+      model: modelName,
+      generationConfig: {
+        responseMimeType: "application/json",
+        temperature: 0.25,
+        maxOutputTokens,
+      },
+    });
 
-  if (groqApiKey && attachedFiles.length > 0 && batchIndex === 0) {
-    try {
-      const ocrRes = await runVisionOcr({
-        groqApiKey,
-        geminiApiKey: undefined,
-        attachedFiles,
-        language,
-        categoryId: preset.categoryId,
-      });
-      const combinedSource = [compactText, ocrRes.extractedText]
-        .filter(Boolean)
-        .join("\n\n")
-        .slice(0, 4500);
-      effectivePrompt = `${batchNote} ${languageGuide}
-Preset (${preset.name}): ${compactGuide}
-${formatRulesGuide}
-Keep explanations concise (1 short sentence). Raw JSON only:
-${jsonSchemaTemplate}
-Source: ${combinedSource}`;
-      groqReadyWithText = true;
-    } catch (visionErr) {
-      lastError = visionErr;
-      // Leave groqReadyWithText = false unless text already exists and Gemini is absent.
-      groqReadyWithText = !geminiApiKey && Boolean(compactText);
-    }
-  } else if (groqApiKey && !geminiApiKey && Boolean(compactText)) {
-    groqReadyWithText = true;
-  }
-
-  const hasStrictSource = Boolean(compactText);
-
-  // 1 & 2. Primary Groq chain (openai/gpt-oss-120b -> openai/gpt-oss-20b)
-  if (groqApiKey && groqReadyWithText) {
-    for (const groqModel of GROQ_MODEL_CHAIN) {
+    for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        const res = await generateWithGroq({
-          groqApiKey,
-          modelName: groqModel,
-          systemInstruction,
-          prompt: effectivePrompt,
-          maxOutputTokens,
+        const result = await model.generateContent(prompt);
+        const responseText = result.response.text();
+        const rawItems = extractJsonArray(responseText);
+        const questions = sanitizeQuestions(
+          rawItems,
           preset,
           allowedFormats,
           marksPerType,
-          batchIndex,
-          requireSourceFact: hasStrictSource,
-        });
-        const purified = await enforceMalayalamPurity({
-          questions: res.questions,
-          language,
-          groqApiKey,
-          geminiApiKey,
-          modelUsed: res.modelUsed,
-          preset,
-          allowedFormats,
-          marksPerType,
-          batchIndex,
-        });
-        return { questions: purified, modelUsed: res.modelUsed };
-      } catch (groqErr) {
-        lastError = groqErr;
-        console.error(
-          `[/api/generate] Groq (${groqModel}) failed:`,
-          groqErr
+          `ai-${Date.now()}-b${batchIndex + 1}`,
+          true
         );
-      }
-    }
-  }
-
-  // 3. Fallback: Gemini handler (gemini-3.8-flash -> gemini-3.5-flash-lite)
-  if (geminiApiKey) {
-    const genAI = new GoogleGenerativeAI(geminiApiKey);
-    const parts: Array<
-      string | { inlineData: { data: string; mimeType: string } }
-    > = [];
-
-    for (const fileItem of attachedFiles) {
-      if (fileItem.data && fileItem.mimeType) {
-        parts.push({
-          inlineData: {
-            data: fileItem.data,
-            mimeType: fileItem.mimeType,
-          },
-        });
-      }
-    }
-    parts.push(prompt);
-
-    for (const modelName of GEMINI_MODEL_CHAIN) {
-      const model = genAI.getGenerativeModel({
-        model: modelName,
-        generationConfig: {
-          responseMimeType: "application/json",
-          temperature: 0.3,
-          maxOutputTokens,
-        },
-      });
-
-      for (let attempt = 0; attempt < 2; attempt++) {
-        try {
-          const result = await model.generateContent(parts);
-          const responseText = result.response.text();
-          const rawItems = extractJsonArray(responseText);
-          const questions = sanitizeQuestions(
-            rawItems,
-            preset,
-            allowedFormats,
-            marksPerType,
-            `ai-${Date.now()}-b${batchIndex + 1}`,
-            hasStrictSource
+        if (questions.length === 0) {
+          throw new Error(
+            `${modelName} returned 0 verified questions (answer key or source_fact check failed).`
           );
-          if (questions.length === 0) {
-            throw new Error(
-              `${modelName} returned 0 verified questions (answer key or source_fact check failed).`
-            );
-          }
-          const purified = await enforceMalayalamPurity({
-            questions,
-            language,
-            groqApiKey,
-            geminiApiKey,
-            modelUsed: modelName,
-            preset,
-            allowedFormats,
-            marksPerType,
-            batchIndex,
-          });
-          return { questions: purified, modelUsed: modelName };
-        } catch (err) {
-          lastError = err;
-          console.error(
-            `[/api/generate] Model ${modelName} attempt ${attempt + 1} failed:`,
-            err
-          );
-          if (attempt === 0 && isTransientOverloadError(err)) {
-            await sleep(TRANSIENT_RETRY_DELAY_MS);
-            continue;
-          }
-          break;
         }
+        const purified = await enforceMalayalamPurity({
+          questions,
+          language,
+          geminiApiKey,
+          modelUsed: modelName,
+          preset,
+          allowedFormats,
+          marksPerType,
+          batchIndex,
+        });
+        return { questions: purified, modelUsed: modelName };
+      } catch (err) {
+        lastError = err;
+        console.error(
+          `[/api/generate] Stage 2 ${modelName} attempt ${attempt + 1} failed:`,
+          err
+        );
+        if (attempt === 0 && isTransientOverloadError(err)) {
+          await sleep(TRANSIENT_RETRY_DELAY_MS);
+          continue;
+        }
+        break;
       }
     }
   }
 
   throw lastError instanceof Error
     ? lastError
-    : new Error("All AI providers failed.");
+    : new Error("All Gemini Stage 2 models failed.");
 }
 
 export async function POST(request: NextRequest) {
@@ -1617,48 +1300,57 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const groqApiKey = process.env.GROQ_API_KEY?.trim();
+  const visionApiKey = process.env.GOOGLE_CLOUD_VISION_API_KEY?.trim();
   const geminiApiKey = process.env.GEMINI_API_KEY?.trim();
 
   if (payload.mode === "ocr") {
     if (attachedFiles.length === 0) {
       return NextResponse.json(
-        { error: "MISSING_IMAGE", message: "Please attach a cropped page image to read." },
+        {
+          error: "MISSING_IMAGE",
+          message: "Please attach a cropped page image to read.",
+        },
         { status: 400 }
       );
     }
-    if (!groqApiKey && !geminiApiKey) {
+    if (!visionApiKey) {
       return NextResponse.json(
         {
-          error: "MISSING_API_KEY",
-          message: "Vision OCR unavailable: neither GROQ_API_KEY nor GEMINI_API_KEY is configured.",
+          error: "MISSING_VISION_API_KEY",
+          message:
+            "OCR failed (HTTP 503): GOOGLE_CLOUD_VISION_API_KEY is not configured on the server.",
         },
         { status: 503 }
       );
     }
     try {
-      const ocrResult = await runVisionOcr({
-        groqApiKey,
-        geminiApiKey,
+      const ocrResult = await runGoogleCloudVisionOcr({
+        visionApiKey,
         attachedFiles,
-        language,
-        categoryId: preset.categoryId,
       });
+      const quality = assessOcrTextQuality(ocrResult.extractedText);
       return NextResponse.json({
         extractedText: ocrResult.extractedText,
         model: ocrResult.modelUsed,
+        quality,
       });
     } catch (err) {
-      console.error("[/api/generate] Vision OCR failed:", err);
+      console.error("[/api/generate] Google Cloud Vision OCR failed:", err);
       const errWithStatus = err as Error & { status?: number };
-      const status =
-        typeof errWithStatus?.status === "number" && errWithStatus.status >= 400
-          ? errWithStatus.status
-          : 502;
-      const reason =
-        err instanceof Error && err.message
-          ? err.message
-          : "Could not read text from the selected crop.";
+      const isTimeout =
+        err instanceof Error &&
+        (err.name === "TimeoutError" || err.name === "AbortError");
+      const status = isTimeout
+        ? 504
+        : typeof errWithStatus?.status === "number" &&
+          errWithStatus.status >= 400
+        ? errWithStatus.status
+        : 502;
+      const reason = isTimeout
+        ? "Google Cloud Vision OCR timed out after 15s."
+        : err instanceof Error && err.message
+        ? err.message
+        : "Google Cloud Vision OCR failed.";
       return NextResponse.json(
         {
           error: status === 422 ? "NO_READABLE_TEXT" : "OCR_FAILED",
@@ -1669,12 +1361,23 @@ export async function POST(request: NextRequest) {
     }
   }
 
-  if (!groqApiKey && !geminiApiKey) {
+  if (!text) {
+    return NextResponse.json(
+      {
+        error: "MISSING_SOURCE_TEXT",
+        message:
+          "Stage 2 requires verified text from Stage 1 OCR or manual syllabus notes.",
+      },
+      { status: 400 }
+    );
+  }
+
+  if (!geminiApiKey) {
     return NextResponse.json(
       {
         error: "MISSING_API_KEY",
         message:
-          "Question generation failed: neither GROQ_API_KEY nor GEMINI_API_KEY is configured on the server.",
+          "Question generation failed (HTTP 503): GEMINI_API_KEY is not configured on the server.",
       },
       { status: 503 }
     );
@@ -1694,7 +1397,6 @@ export async function POST(request: NextRequest) {
       [];
     for (let idx = 0; idx < batchSizes.length; idx++) {
       const batchResult = await generateBatch({
-        groqApiKey,
         geminiApiKey,
         text,
         language,
@@ -1705,7 +1407,6 @@ export async function POST(request: NextRequest) {
         batchCount: batchSizes[idx],
         batchIndex: idx,
         totalBatches: batchSizes.length,
-        attachedFiles,
       });
       batchResults.push(batchResult);
     }
@@ -1713,7 +1414,7 @@ export async function POST(request: NextRequest) {
     const combined = batchResults
       .flatMap((batch) => batch.questions)
       .slice(0, count);
-    const usedModel = batchResults[0]?.modelUsed || GROQ_MODEL_CHAIN[0];
+    const usedModel = batchResults[0]?.modelUsed || GEMINI_MODEL_CHAIN[0];
 
     if (combined.length === 0) {
       throw new Error("AI returned 0 valid questions.");

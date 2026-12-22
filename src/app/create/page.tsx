@@ -34,7 +34,8 @@ import {
   getOptionDisplayLines,
   getQuestionDisplayLines,
 } from "@/lib/bilingual";
-import { compressForVisionFallback, isImageFile } from "@/lib/camscanner";
+import { isImageFile, prepareCropImageForOcr } from "@/lib/camscanner";
+import { assessOcrTextQuality } from "@/lib/ocr-quality";
 import {
   EXAM_CATEGORIES,
   ExamCategoryId,
@@ -421,11 +422,11 @@ export default function CreatePage() {
     }
     setReadingArea(true);
     const controller = new AbortController();
-    const timeoutId = window.setTimeout(() => controller.abort(), 40000);
+    const timeoutId = window.setTimeout(() => controller.abort(), 16000);
 
     try {
       const compactFiles = await Promise.all(
-        imageTargets.map((file) => compressForVisionFallback(file))
+        imageTargets.map((file) => prepareCropImageForOcr(file))
       );
       const res = await fetch("/api/generate", {
         method: "POST",
@@ -440,8 +441,12 @@ export default function CreatePage() {
       });
 
       const rawBody = await res.text();
-      let parsed: { extractedText?: string; message?: string; error?: string } =
-        {};
+      let parsed: {
+        extractedText?: string;
+        quality?: { ok?: boolean; reason?: string };
+        message?: string;
+        error?: string;
+      } = {};
       if (rawBody) {
         try {
           parsed = JSON.parse(rawBody) as typeof parsed;
@@ -463,17 +468,26 @@ export default function CreatePage() {
       }
 
       const cleaned = parsed.extractedText.trim();
-      setRawText((prev) => {
-        if (replaceExisting || !prev.trim()) {
-          return cleaned;
-        }
-        return `${prev.trimEnd()}\n\n${cleaned}`;
-      });
+      const nextCombined =
+        replaceExisting || !rawText.trim()
+          ? cleaned
+          : `${rawText.trimEnd()}\n\n${cleaned}`;
+      setRawText(nextCombined);
+
+      const clientQuality = assessOcrTextQuality(nextCombined);
+      if (!clientQuality.ok || parsed.quality?.ok === false) {
+        setReadHint(
+          clientQuality.reason ||
+            parsed.quality?.reason ||
+            "Scan unclear — crop tighter or retake in bright light"
+        );
+        setTextDrawerOpen(true);
+      }
       return cleaned;
     } catch (err) {
       const message =
         err instanceof Error && err.name === "AbortError"
-          ? "Scan timed out (40s) — tap Read Selected Area to retry."
+          ? "Scan timed out (15s) — crop tighter or check your connection and tap Read Selected Area."
           : err instanceof Error
           ? err.message
           : "Could not read text from the selected crop.";
@@ -885,7 +899,7 @@ export default function CreatePage() {
 
     try {
       if (!effectiveText && scannedImages.length > 0) {
-        setLoadingStatus("Reading selected area cleanly...");
+        setLoadingStatus("1/2 Reading selected area...");
         const extracted = await readCutoutsWithAi(scannedImages, true);
         if (!extracted.trim()) {
           setCanRegenerate(true);
@@ -899,6 +913,18 @@ export default function CreatePage() {
           "No readable text found in selected crop. Please re-crop or edit the text box."
         );
         return;
+      }
+
+      if (inputMode === "image" || scannedImages.length > 0) {
+        const quality = assessOcrTextQuality(effectiveText);
+        if (!quality.ok) {
+          setError(
+            quality.reason ||
+              "Scan unclear — crop tighter or retake in bright light"
+          );
+          setTextDrawerOpen(true);
+          return;
+        }
       }
 
       const BATCH_SIZE = 10;
@@ -921,14 +947,14 @@ export default function CreatePage() {
 
         setLoadingStatus(
           totalBatches > 1
-            ? `Generating ${startQ}–${endQ} of ${count} questions...`
-            : `Generating ${count} questions...`
+            ? `2/2 Generating & verifying ${startQ}–${endQ} of ${count} questions...`
+            : "2/2 Generating & verifying questions..."
         );
 
         currentController = new AbortController();
         currentTimeoutId = window.setTimeout(
           () => currentController?.abort(),
-          45000
+          25000
         );
 
         const requestBody = {
@@ -1141,7 +1167,7 @@ export default function CreatePage() {
       setCanRegenerate(true);
       const message =
         err instanceof Error && err.name === "AbortError"
-          ? "Request timed out (45s). Please tap Retry."
+          ? "Stage 2 timed out (25s). Please tap Retry."
           : err instanceof Error && err.message
           ? err.message
           : "Network error while generating questions. Please tap Retry.";
@@ -1535,7 +1561,7 @@ export default function CreatePage() {
                     {readingArea ? (
                       <>
                         <Loader2 className="h-4 w-4 animate-spin" />
-                        <span>Reading selected area cleanly...</span>
+                        <span>1/2 Reading selected area...</span>
                       </>
                     ) : (
                       <>
@@ -1547,52 +1573,66 @@ export default function CreatePage() {
                 )}
 
                 {readHint && !readingArea && (
-                  <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-500/30 dark:bg-amber-950/50 dark:text-amber-200">
+                  <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800 dark:border-amber-500/30 dark:bg-amber-950/50 dark:text-amber-200">
                     {readHint}
                   </p>
                 )}
 
                 {/* Collapsible "Check / Edit Text" Box */}
-                <div className="rounded-xl border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900">
-                  <button
-                    type="button"
-                    onClick={() => setTextDrawerOpen((prev) => !prev)}
-                    className="flex min-h-[44px] w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left"
-                  >
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs font-semibold text-[#0F172A] dark:text-slate-100">
-                        Check / Edit Text
-                      </span>
-                      {rawText.trim() ? (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">
-                          <CheckCircle2 className="h-3 w-3" />
-                          Text ready
-                        </span>
-                      ) : (
-                        <span className="text-[11px] text-slate-500 dark:text-slate-300">
-                          Optional review box
-                        </span>
+                {(() => {
+                  const hasText = rawText.trim().length > 0;
+                  const quality = hasText
+                    ? assessOcrTextQuality(rawText)
+                    : null;
+                  return (
+                    <div className="rounded-xl border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900">
+                      <button
+                        type="button"
+                        onClick={() => setTextDrawerOpen((prev) => !prev)}
+                        className="flex min-h-[44px] w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left"
+                      >
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-xs font-semibold text-[#0F172A] dark:text-slate-100">
+                            Check / Edit Text
+                          </span>
+                          {hasText && quality?.ok ? (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">
+                              <CheckCircle2 className="h-3 w-3" />
+                              Text ready
+                            </span>
+                          ) : hasText && quality && !quality.ok ? (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900 dark:bg-amber-500/20 dark:text-amber-200">
+                              <AlertCircle className="h-3 w-3 text-amber-600 dark:text-amber-300" />
+                              Scan unclear — crop tighter or retake in bright
+                              light
+                            </span>
+                          ) : (
+                            <span className="text-[11px] text-slate-500 dark:text-slate-300">
+                              Optional review box
+                            </span>
+                          )}
+                        </div>
+                        {textDrawerOpen ? (
+                          <ChevronUp className="h-4 w-4 text-slate-500 dark:text-slate-200 shrink-0" />
+                        ) : (
+                          <ChevronDown className="h-4 w-4 text-slate-500 dark:text-slate-200 shrink-0" />
+                        )}
+                      </button>
+
+                      {textDrawerOpen && (
+                        <div className="border-t border-slate-200 p-3 dark:border-slate-700">
+                          <textarea
+                            rows={5}
+                            value={rawText}
+                            onChange={(e) => setRawText(e.target.value)}
+                            placeholder="Extracted text appears here after you crop and read an area. You can edit or add extra notes before generating..."
+                            className="font-malayalam w-full rounded-lg border border-slate-300 bg-white p-3 text-base sm:text-sm text-[#0F172A] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder:text-slate-400"
+                          />
+                        </div>
                       )}
                     </div>
-                    {textDrawerOpen ? (
-                      <ChevronUp className="h-4 w-4 text-slate-500 dark:text-slate-200" />
-                    ) : (
-                      <ChevronDown className="h-4 w-4 text-slate-500 dark:text-slate-200" />
-                    )}
-                  </button>
-
-                  {textDrawerOpen && (
-                    <div className="border-t border-slate-200 p-3 dark:border-slate-700">
-                      <textarea
-                        rows={5}
-                        value={rawText}
-                        onChange={(e) => setRawText(e.target.value)}
-                        placeholder="Extracted text appears here after you crop and read an area. You can edit or add extra notes before generating..."
-                        className="font-malayalam w-full rounded-lg border border-slate-300 bg-white p-3 text-base sm:text-sm text-[#0F172A] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder:text-slate-400"
-                      />
-                    </div>
-                  )}
-                </div>
+                  );
+                })()}
               </div>
             ) : (
               <div className="space-y-3">
@@ -1992,13 +2032,13 @@ export default function CreatePage() {
                 {readingArea ? (
                   <>
                     <Loader2 className="h-4 w-4 animate-spin" />
-                    <span>Reading selected area cleanly...</span>
+                    <span>1/2 Reading selected area...</span>
                   </>
                 ) : loading ? (
                   <>
                     <Loader2 className="h-4 w-4 animate-spin" />
                     <span>
-                      {loadingStatus || `Generating ${count} Questions...`}
+                      {loadingStatus || "2/2 Generating & verifying questions..."}
                     </span>
                   </>
                 ) : canRegenerate ? (
