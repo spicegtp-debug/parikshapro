@@ -11,12 +11,12 @@ import {
   TRANSIENT_RETRY_DELAY_MS,
 } from "@/lib/gemini";
 import { checkAndConsumeDemoQuota } from "@/lib/rate-limit";
-import { buildFallbackQuestions } from "@/lib/sample-data";
 import { evaluateTrialSubscription } from "@/lib/trial";
 import {
   ExamLanguage,
   ExamPattern,
   InstituteSubscription,
+  OptionKey,
   QuestionItem,
   QuestionType,
 } from "@/types/schema";
@@ -181,12 +181,107 @@ function toStringArray4(raw: unknown): string[] {
   return ["", "", "", ""];
 }
 
+const OPTION_LETTERS: OptionKey[] = ["A", "B", "C", "D"];
+
+function normalizeOptionForMatch(val: string): string {
+  return val
+    .trim()
+    .replace(/^(?:\(?[A-D]\s*[).:-]\s*)/i, "")
+    .replace(/\s+/g, " ")
+    .replace(/[.,;:'"`]+$/g, "")
+    .trim()
+    .toLowerCase();
+}
+
+function findMatchingOptionIndex(
+  candidates: string[],
+  correctOptionText: string
+): number | null {
+  const target = normalizeOptionForMatch(correctOptionText);
+  if (!target) return null;
+
+  const exactMatches: number[] = [];
+  candidates.forEach((opt, idx) => {
+    if (normalizeOptionForMatch(opt) === target) {
+      exactMatches.push(idx);
+    }
+  });
+  if (exactMatches.length === 1) return exactMatches[0];
+  if (exactMatches.length > 1) return null;
+
+  if (target.length >= 2) {
+    const containMatches: number[] = [];
+    candidates.forEach((opt, idx) => {
+      const normOpt = normalizeOptionForMatch(opt);
+      if (!normOpt) return;
+      if (
+        normOpt.includes(target) ||
+        (normOpt.length >= 3 && target.includes(normOpt))
+      ) {
+        containMatches.push(idx);
+      }
+    });
+    if (containMatches.length === 1) return containMatches[0];
+  }
+
+  return null;
+}
+
+function findMatchingBilingualOptionIndex(
+  optsMl: string[],
+  optsEn: string[],
+  correctOptionText: string
+): number | null {
+  const target = normalizeOptionForMatch(correctOptionText);
+  if (!target) return null;
+
+  const exactMatches: number[] = [];
+  for (let idx = 0; idx < 4; idx++) {
+    const mlNorm = normalizeOptionForMatch(optsMl[idx] || "");
+    const enNorm = normalizeOptionForMatch(optsEn[idx] || "");
+    const combinedNorm = normalizeOptionForMatch(
+      `${optsMl[idx] || ""} ${optsEn[idx] || ""}`
+    );
+    if (
+      (mlNorm && mlNorm === target) ||
+      (enNorm && enNorm === target) ||
+      (combinedNorm && combinedNorm === target)
+    ) {
+      exactMatches.push(idx);
+    }
+  }
+  if (exactMatches.length === 1) return exactMatches[0];
+  if (exactMatches.length > 1) return null;
+
+  if (target.length >= 2) {
+    const containMatches: number[] = [];
+    for (let idx = 0; idx < 4; idx++) {
+      const mlNorm = normalizeOptionForMatch(optsMl[idx] || "");
+      const enNorm = normalizeOptionForMatch(optsEn[idx] || "");
+      if (
+        (mlNorm &&
+          (mlNorm.includes(target) ||
+            (mlNorm.length >= 3 && target.includes(mlNorm)))) ||
+        (enNorm &&
+          (enNorm.includes(target) ||
+            (enNorm.length >= 3 && target.includes(enNorm))))
+      ) {
+        containMatches.push(idx);
+      }
+    }
+    if (containMatches.length === 1) return containMatches[0];
+  }
+
+  return null;
+}
+
 function sanitizeQuestions(
   rawList: unknown[],
   preset: ExamCoursePreset,
   allowedFormats: QuestionType[],
   marksPerType: Partial<Record<QuestionType, number>>,
-  prefix: string
+  prefix: string,
+  requireSourceFact = false
 ): QuestionItem[] {
   const sanitized: QuestionItem[] = [];
 
@@ -208,6 +303,15 @@ function sanitizeQuestions(
       continue;
     }
 
+    const sourceFact =
+      typeof item.source_fact === "string" ? item.source_fact.trim() : "";
+    if (requireSourceFact && !sourceFact) {
+      console.warn(
+        `[/api/generate] Rejected Q${i + 1}: missing required source_fact grounding quote.`
+      );
+      continue;
+    }
+
     const rawType = String(item.questionType || "mcq")
       .trim()
       .toLowerCase() as QuestionType;
@@ -218,37 +322,124 @@ function sanitizeQuestions(
     const optsMl = toStringArray4(item.options_ml);
     const optsEn = toStringArray4(item.options_en);
     const hasPairedOpts =
-      optsMl.some(Boolean) && optsEn.some(Boolean);
+      optsMl.every(Boolean) && optsEn.every(Boolean);
+    const singleOpts = toStringArray4(item.options);
 
-    const rawOptions = (item.options ?? {}) as Record<string, unknown>;
-    const options =
-      questionType === "mcq"
-        ? hasPairedOpts
-          ? {
-              A: formatPairedText(optsMl[0], optsEn[0]),
-              B: formatPairedText(optsMl[1], optsEn[1]),
-              C: formatPairedText(optsMl[2], optsEn[2]),
-              D: formatPairedText(optsMl[3], optsEn[3]),
-            }
-          : {
-              A: typeof rawOptions.A === "string" ? rawOptions.A.trim() : "",
-              B: typeof rawOptions.B === "string" ? rawOptions.B.trim() : "",
-              C: typeof rawOptions.C === "string" ? rawOptions.C.trim() : "",
-              D: typeof rawOptions.D === "string" ? rawOptions.D.trim() : "",
-            }
-        : { A: "", B: "", C: "", D: "" };
-
-    const rawAns =
-      typeof item.answer === "string"
-        ? item.answer
-        : typeof item.correctAnswer === "string"
-        ? item.correctAnswer
+    const correctOptionText =
+      typeof item.correct_option_text === "string"
+        ? item.correct_option_text.trim()
         : "";
-    let correctAnswer = rawAns.trim() || (questionType === "mcq" ? "A" : "");
+
+    let options: { A: string; B: string; C: string; D: string };
+    let correctAnswer = "";
+    let verifiedLetter: OptionKey | undefined;
+    let verifiedOptionText = correctOptionText;
 
     if (questionType === "mcq") {
-      const upper = correctAnswer.toUpperCase().replace(/[^A-D]/g, "");
-      correctAnswer = upper.length > 0 ? upper[0] : "A";
+      if (hasPairedOpts) {
+        const distinctCheck = new Set(
+          optsEn.map((o) => normalizeOptionForMatch(o))
+        );
+        if (distinctCheck.size < 2) {
+          console.warn(
+            `[/api/generate] Rejected bilingual MCQ Q${i + 1}: options are not distinct.`
+          );
+          continue;
+        }
+        const matchedIdx = findMatchingBilingualOptionIndex(
+          optsMl,
+          optsEn,
+          correctOptionText
+        );
+        if (matchedIdx === null) {
+          console.warn(
+            `[/api/generate] Rejected bilingual MCQ Q${i + 1}: correct_option_text "${correctOptionText}" did not uniquely match options[0..3].`
+          );
+          continue;
+        }
+        verifiedLetter = OPTION_LETTERS[matchedIdx];
+        const rawLlmLetter = String(
+          item.answer_letter || item.answer || item.correctAnswer || ""
+        )
+          .trim()
+          .toUpperCase();
+        if (rawLlmLetter && rawLlmLetter !== verifiedLetter) {
+          console.warn(
+            `[/api/generate] Re-computed bilingual MCQ Q${i + 1} answer_letter: LLM="${rawLlmLetter}" -> verified="${verifiedLetter}" from "${correctOptionText}"`
+          );
+        }
+        correctAnswer = verifiedLetter;
+        verifiedOptionText =
+          correctOptionText || optsEn[matchedIdx] || optsMl[matchedIdx];
+        options = {
+          A: formatPairedText(optsMl[0], optsEn[0]),
+          B: formatPairedText(optsMl[1], optsEn[1]),
+          C: formatPairedText(optsMl[2], optsEn[2]),
+          D: formatPairedText(optsMl[3], optsEn[3]),
+        };
+      } else {
+        if (!singleOpts.every(Boolean)) {
+          console.warn(
+            `[/api/generate] Rejected MCQ Q${i + 1}: incomplete options[0..3].`
+          );
+          continue;
+        }
+        const distinctCheck = new Set(
+          singleOpts.map((o) => normalizeOptionForMatch(o))
+        );
+        if (distinctCheck.size < 2) {
+          console.warn(
+            `[/api/generate] Rejected MCQ Q${i + 1}: options are not distinct.`
+          );
+          continue;
+        }
+        const matchedIdx = findMatchingOptionIndex(
+          singleOpts,
+          correctOptionText
+        );
+        if (matchedIdx === null) {
+          console.warn(
+            `[/api/generate] Rejected MCQ Q${i + 1}: correct_option_text "${correctOptionText}" did not uniquely match options[0..3].`
+          );
+          continue;
+        }
+        verifiedLetter = OPTION_LETTERS[matchedIdx];
+        const rawLlmLetter = String(
+          item.answer_letter || item.answer || item.correctAnswer || ""
+        )
+          .trim()
+          .toUpperCase();
+        if (rawLlmLetter && rawLlmLetter !== verifiedLetter) {
+          console.warn(
+            `[/api/generate] Re-computed MCQ Q${i + 1} answer_letter: LLM="${rawLlmLetter}" -> verified="${verifiedLetter}" from "${correctOptionText}"`
+          );
+        }
+        correctAnswer = verifiedLetter;
+        verifiedOptionText = singleOpts[matchedIdx];
+        options = {
+          A: singleOpts[0],
+          B: singleOpts[1],
+          C: singleOpts[2],
+          D: singleOpts[3],
+        };
+      }
+    } else {
+      options = { A: "", B: "", C: "", D: "" };
+      const rawAns =
+        correctOptionText ||
+        (typeof item.answer === "string"
+          ? item.answer
+          : typeof item.correctAnswer === "string"
+          ? item.correctAnswer
+          : "");
+      correctAnswer = rawAns.trim();
+      if (!correctAnswer) {
+        console.warn(
+          `[/api/generate] Rejected non-MCQ Q${i + 1}: missing answer.`
+        );
+        continue;
+      }
+      verifiedOptionText = correctAnswer;
     }
 
     const marks =
@@ -265,16 +456,19 @@ function sanitizeQuestions(
     const explanation =
       expMl && expEn
         ? formatPairedText(expMl, expEn)
-        : rawExp || expMl || expEn || `Concept extracted for ${preset.name}.`;
+        : rawExp || expMl || expEn || (sourceFact ? `Ref: ${sourceFact}` : "");
 
     sanitized.push({
-      id: `${prefix}-${i + 1}`,
+      id: `${prefix}-${sanitized.length + 1}`,
       question: combinedQuestion,
       options,
       correctAnswer,
       explanation,
       questionType,
       marks,
+      ...(sourceFact ? { source_fact: sourceFact } : {}),
+      ...(verifiedOptionText ? { correct_option_text: verifiedOptionText } : {}),
+      ...(verifiedLetter ? { answer_letter: verifiedLetter } : {}),
       ...(qMl && qEn ? { question_ml: qMl, question_en: qEn } : {}),
       ...(questionType === "mcq" && hasPairedOpts
         ? { options_ml: optsMl, options_en: optsEn }
@@ -569,7 +763,7 @@ function buildOcrPrompt(language: ExamLanguage, categoryId?: string): string {
   const usesMalayalam =
     language === "Malayalam" ||
     (language === "Bilingual" && categoryId !== "tamil-nadu");
-  return `Transcribe all readable textbook/study notes text from the attached image(s) accurately in clean plain text preserving headings and facts.${
+  return `Transcribe ONLY the readable textbook/newspaper/study notes text visible in the attached cropped image(s) cleanly in plain text, preserving headings and facts. Do NOT invent text. If no readable text is visible, respond with exactly: NO_READABLE_TEXT${
     usesMalayalam ? ` ${MALAYALAM_STRICT_RULE}` : ""
   }`;
 }
@@ -622,17 +816,23 @@ async function runVisionOcr({
 
       if (!response.ok) {
         const errBody = await response.text().catch(() => "");
-        throw new Error(
+        const err = new Error(
           `Groq Vision (${GROQ_VISION_MODEL}) HTTP ${response.status}: ${errBody.slice(0, 240)}`
-        );
+        ) as Error & { status?: number };
+        err.status = response.status;
+        throw err;
       }
 
       const json = (await response.json()) as {
         choices?: Array<{ message?: { content?: string | null } }>;
       };
       const extractedText = (json.choices?.[0]?.message?.content || "").trim();
-      if (!extractedText) {
-        throw new Error(`Groq Vision (${GROQ_VISION_MODEL}) returned empty text.`);
+      if (!extractedText || extractedText === "NO_READABLE_TEXT") {
+        const emptyErr = new Error(
+          "No readable text found in selected crop."
+        ) as Error & { status?: number };
+        emptyErr.status = 422;
+        throw emptyErr;
       }
       return { extractedText, modelUsed: GROQ_VISION_MODEL };
     } catch (err) {
@@ -667,8 +867,12 @@ async function runVisionOcr({
         try {
           const result = await model.generateContent(parts);
           const extractedText = result.response.text().trim();
-          if (!extractedText) {
-            throw new Error(`${modelName} returned empty OCR text.`);
+          if (!extractedText || extractedText === "NO_READABLE_TEXT") {
+            const emptyErr = new Error(
+              "No readable text found in selected crop."
+            ) as Error & { status?: number };
+            emptyErr.status = 422;
+            throw emptyErr;
           }
           return { extractedText, modelUsed: modelName };
         } catch (err) {
@@ -712,6 +916,7 @@ async function generateWithGroq({
   allowedFormats,
   marksPerType,
   batchIndex,
+  requireSourceFact = false,
 }: {
   groqApiKey: string;
   modelName: string;
@@ -722,6 +927,7 @@ async function generateWithGroq({
   allowedFormats: QuestionType[];
   marksPerType: Partial<Record<QuestionType, number>>;
   batchIndex: number;
+  requireSourceFact?: boolean;
 }): Promise<{ questions: QuestionItem[]; modelUsed: string }> {
   let lastError: unknown = new Error(`Groq (${modelName}) failed.`);
 
@@ -804,13 +1010,16 @@ async function generateWithGroq({
         preset,
         allowedFormats,
         marksPerType,
-        `ai-${Date.now()}-b${batchIndex + 1}`
+        `ai-${Date.now()}-b${batchIndex + 1}`,
+        requireSourceFact
       );
       if (questions.length === 0) {
         console.error(
-          `[/api/generate] Provider=groq Model=${modelName} Attempt=${attempt + 1} ZeroSanitizedQuestions RawCount=${rawItems.length}`
+          `[/api/generate] Provider=groq Model=${modelName} Attempt=${attempt + 1} ZeroVerifiedQuestions RawCount=${rawItems.length}`
         );
-        throw new Error(`Groq (${modelName}) returned 0 valid questions.`);
+        throw new Error(
+          `Groq (${modelName}) returned 0 verified questions (answer key or source_fact check failed).`
+        );
       }
       return { questions, modelUsed: modelName };
     } catch (err) {
@@ -870,7 +1079,7 @@ async function enforceMalayalamPurity({
   );
 
   const rewriteSystem = `You are a Malayalam language proofreader. ${MALAYALAM_STRICT_RULE} Return ONLY raw JSON {"questions":[...]} with NO markdown.`;
-  const rewritePrompt = `Rewrite Malayalam text fields strictly in pure Malayalam script (മലയാളം, Unicode U+0D00-U+0D7F) and English technical terms only. Remove ALL Hindi/Devanagari, Tamil, Gujarati, Bengali, Gurmukhi, Oriya, Telugu, and Kannada characters. Keep English fields in English and keep "questionType", "marks", and answer letters unchanged.
+  const rewritePrompt = `Rewrite Malayalam text fields strictly in pure Malayalam script (മലയാളം, Unicode U+0D00-U+0D7F) and English technical terms only. Remove ALL Hindi/Devanagari, Tamil, Gujarati, Bengali, Gurmukhi, Oriya, Telugu, and Kannada characters. Keep English fields in English, keep "source_fact", "questionType", "marks", and "answer_letter" unchanged, and ensure "correct_option_text" still matches the exact text of the winning option.
 ${JSON.stringify({ questions })}`;
 
   let candidate = questions;
@@ -992,12 +1201,12 @@ async function generateBatch({
         typeof totalMarks === "number" && totalMarks > 0 && totalBatches === 1
           ? ` Total marks:${totalMarks}.`
           : ""
-      } For mcq fill options_ml (4 strings) and options_en (4 strings) & set answer "A"|"B"|"C"|"D"; for non-mcq leave options_ml/options_en [] & put model answer in answer.`
+      } STRICT RULES: (1) Generate questions STRICTLY from the provided Source text ONLY — do NOT invent outside GK facts when Source text is provided. (2) For mcq fill 4 distinct options in options_ml[0..3] and options_en[0..3], include exact "source_fact" copied from Source, set "correct_option_text" to the EXACT verbatim winning string from options_en or options_ml, and set "answer_letter" strictly to "A"|"B"|"C"|"D" matching its 0-based index (0=A,1=B,2=C,3=D). (3) For non-mcq leave options_ml/options_en [] & put model answer in "correct_option_text".`
     : `Formats: ${formatLabels}.${
         typeof totalMarks === "number" && totalMarks > 0 && totalBatches === 1
           ? ` Total marks:${totalMarks}.`
           : ""
-      } For mcq fill options A-D & set correctAnswer "A"|"B"|"C"|"D"; for non-mcq leave A-D "" & put model answer in correctAnswer.`;
+      } STRICT RULES: (1) Generate questions STRICTLY from the provided Source text ONLY — do NOT invent outside GK facts when Source text is provided. (2) For mcq fill 4 distinct strings in options[0..3], include exact "source_fact" copied from Source, set "correct_option_text" to the EXACT verbatim winning string from options[0..3], and set "answer_letter" strictly to "A"|"B"|"C"|"D" matching its 0-based index (0=A,1=B,2=C,3=D). (3) For non-mcq leave options [] & put model answer in "correct_option_text".`;
 
   const compactGuide = preset.aiPromptGuide.slice(0, 220);
   const compactText = text.slice(0, 4000);
@@ -1008,8 +1217,8 @@ async function generateBatch({
   );
 
   const jsonSchemaTemplate = isBilingualPaired
-    ? `{"questions":[{"question_ml":"...","question_en":"...","options_ml":["...","...","...","..."],"options_en":["...","...","...","..."],"answer":"A","explanation_ml":"...","explanation_en":"...","questionType":"${allowedFormats[0]}","marks":${defaultFirstMark}}]}`
-    : `{"questions":[{"question":"...","options":{"A":"...","B":"...","C":"...","D":"..."},"correctAnswer":"...","explanation":"...","questionType":"${allowedFormats[0]}","marks":${defaultFirstMark}}]}`;
+    ? `{"questions":[{"question_ml":"...","question_en":"...","options_ml":["...","...","...","..."],"options_en":["...","...","...","..."],"source_fact":"exact quote from Source","correct_option_text":"verbatim winning option text","answer_letter":"A|B|C|D","explanation_ml":"...","explanation_en":"...","questionType":"${allowedFormats[0]}","marks":${defaultFirstMark}}]}`
+    : `{"questions":[{"question":"...","options":["...","...","...","..."],"source_fact":"exact quote from Source","correct_option_text":"verbatim winning option text","answer_letter":"A|B|C|D","explanation":"...","questionType":"${allowedFormats[0]}","marks":${defaultFirstMark}}]}`;
 
   const prompt = `${batchNote} ${languageGuide}
 Preset (${preset.name}): ${compactGuide}
@@ -1026,13 +1235,13 @@ Source: ${
 
   const tokensPerQuestion =
     language === "Bilingual"
-      ? 320
+      ? 380
       : allowedFormats.includes("essay") || allowedFormats.includes("short")
-      ? 210
-      : 160;
+      ? 250
+      : 210;
   const maxOutputTokens = Math.min(
-    isBilingualPaired ? 4096 : 2800,
-    Math.max(isBilingualPaired ? 1400 : 900, batchCount * tokensPerQuestion + 300)
+    isBilingualPaired ? 4500 : 3400,
+    Math.max(isBilingualPaired ? 1600 : 1100, batchCount * tokensPerQuestion + 400)
   );
 
   let lastError: unknown = new Error("All AI providers failed.");
@@ -1071,6 +1280,8 @@ Source: ${combinedSource}`;
     groqReadyWithText = true;
   }
 
+  const hasStrictSource = Boolean(compactText);
+
   // 1 & 2. Primary Groq chain (openai/gpt-oss-120b -> openai/gpt-oss-20b)
   if (groqApiKey && groqReadyWithText) {
     for (const groqModel of GROQ_MODEL_CHAIN) {
@@ -1085,6 +1296,7 @@ Source: ${combinedSource}`;
           allowedFormats,
           marksPerType,
           batchIndex,
+          requireSourceFact: hasStrictSource,
         });
         const purified = await enforceMalayalamPurity({
           questions: res.questions,
@@ -1147,10 +1359,13 @@ Source: ${combinedSource}`;
             preset,
             allowedFormats,
             marksPerType,
-            `ai-${Date.now()}-b${batchIndex + 1}`
+            `ai-${Date.now()}-b${batchIndex + 1}`,
+            hasStrictSource
           );
           if (questions.length === 0) {
-            throw new Error(`${modelName} returned 0 valid questions.`);
+            throw new Error(
+              `${modelName} returned 0 verified questions (answer key or source_fact check failed).`
+            );
           }
           const purified = await enforceMalayalamPurity({
             questions,
@@ -1321,7 +1536,6 @@ export async function POST(request: NextRequest) {
 
   const language = payload.language || "Malayalam";
   const preset = getExamPresetById(payload.courseId);
-  const pattern = preset.categoryLabel;
   const count = payload.count || 5;
   const allowedFormats =
     payload.formats && payload.formats.length > 0
@@ -1409,15 +1623,15 @@ export async function POST(request: NextRequest) {
   if (payload.mode === "ocr") {
     if (attachedFiles.length === 0) {
       return NextResponse.json(
-        { error: "Please attach a scanned page image for AI Smart Read." },
+        { error: "MISSING_IMAGE", message: "Please attach a cropped page image to read." },
         { status: 400 }
       );
     }
     if (!groqApiKey && !geminiApiKey) {
       return NextResponse.json(
         {
-          error: "SERVER_BUSY",
-          message: "AI Smart Read is unavailable without an API key.",
+          error: "MISSING_API_KEY",
+          message: "Vision OCR unavailable: neither GROQ_API_KEY nor GEMINI_API_KEY is configured.",
         },
         { status: 503 }
       );
@@ -1435,58 +1649,35 @@ export async function POST(request: NextRequest) {
         model: ocrResult.modelUsed,
       });
     } catch (err) {
-      console.error("[/api/generate] AI Smart Read OCR failed:", err);
+      console.error("[/api/generate] Vision OCR failed:", err);
+      const errWithStatus = err as Error & { status?: number };
+      const status =
+        typeof errWithStatus?.status === "number" && errWithStatus.status >= 400
+          ? errWithStatus.status
+          : 502;
+      const reason =
+        err instanceof Error && err.message
+          ? err.message
+          : "Could not read text from the selected crop.";
       return NextResponse.json(
         {
-          error: "SERVER_BUSY",
-          message: "Server busy — tap to regenerate",
+          error: status === 422 ? "NO_READABLE_TEXT" : "OCR_FAILED",
+          message: reason,
         },
-        { status: 503 }
+        { status }
       );
     }
   }
 
   if (!groqApiKey && !geminiApiKey) {
-    console.warn(
-      "[/api/generate] Neither GROQ_API_KEY nor GEMINI_API_KEY is configured; returning Demo Mode sample questions."
-    );
-    const fallbackQuestions = buildFallbackQuestions({
-      language,
-      pattern,
-      courseId: preset.id,
-      count,
-      topicText:
-        text ||
-        attachedFiles
-          .map((f) => f.fileName)
-          .filter(Boolean)
-          .join(", "),
-      formats: allowedFormats,
-      marksPerType,
-      totalMarks,
-    });
-    const reconciledFallback = reconcileTotalMarks(
-      fallbackQuestions,
-      totalMarks,
-      preset,
-      marksPerType
-    );
-    const actualFallbackMarks = roundMarks(
-      reconciledFallback.reduce((sum, q) => sum + (q.marks || 1), 0)
-    );
-    return NextResponse.json({
-      questions: reconciledFallback,
-      totalMarks: actualFallbackMarks,
-      preset: {
-        id: preset.id,
-        name: preset.name,
-        categoryLabel: preset.categoryLabel,
-        positiveMark: preset.positiveMark,
-        negativeMark: preset.negativeMark,
+    return NextResponse.json(
+      {
+        error: "MISSING_API_KEY",
+        message:
+          "Question generation failed: neither GROQ_API_KEY nor GEMINI_API_KEY is configured on the server.",
       },
-      usedFallback: true,
-      model: "demo-fallback",
-    });
+      { status: 503 }
+    );
   }
 
   try {
@@ -1553,22 +1744,31 @@ export async function POST(request: NextRequest) {
     });
   } catch (err) {
     console.error("[/api/generate] All AI providers failed:", err);
+    const errWithStatus = err as Error & { status?: number };
+    const reason =
+      err instanceof Error && err.message
+        ? err.message
+        : "AI generation failed.";
     if (isTransientOverloadError(err)) {
       return NextResponse.json(
         {
           error: "HIGH_DEMAND",
           transientOverload: true,
-          message: "High demand right now — please wait 10 seconds and tap Retry.",
+          message: `High demand right now (${reason}) — please wait 10 seconds and tap Retry.`,
         },
         { status: 429 }
       );
     }
+    const status =
+      typeof errWithStatus?.status === "number" && errWithStatus.status >= 400
+        ? errWithStatus.status
+        : 502;
     return NextResponse.json(
       {
-        error: "SERVER_BUSY",
-        message: "Could not finish generating right now — please tap Retry.",
+        error: "GENERATION_FAILED",
+        message: `Generation failed (HTTP ${status}): ${reason}`,
       },
-      { status: 503 }
+      { status }
     );
   }
 }

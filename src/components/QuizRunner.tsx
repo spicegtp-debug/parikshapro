@@ -39,7 +39,12 @@ import {
 } from "@/lib/firestore-service";
 import { DEFAULT_BRANDING, DEFAULT_SAMPLE_PAPER } from "@/lib/sample-data";
 import { buildShareableQuizUrl, buildWhatsAppShareUrl } from "@/lib/share";
-import { getActivePaper, getBranding, resetLeaderboard } from "@/lib/storage";
+import {
+  getActivePaperStrict,
+  getBranding,
+  getSavedPapers,
+  resetLeaderboard,
+} from "@/lib/storage";
 import { UI_STRINGS, useUiLocale } from "@/lib/ui-i18n";
 import {
   InstituteBranding,
@@ -113,8 +118,12 @@ export default function QuizRunner({
         setTotalDurationSeconds(dur);
         setLoadingPaper(false);
       } else {
-        const localPaper = getActivePaper();
+        const localPaper = getActivePaperStrict() || getSavedPapers()[0] || null;
         const localBrand = getBranding();
+        if (!localPaper || localPaper.questions.length === 0) {
+          setNotFound(true);
+          return;
+        }
         setPaper(localPaper);
         setBranding(localBrand);
         const dur = (localBrand.durationMinutes || 15) * 60;
@@ -127,9 +136,14 @@ export default function QuizRunner({
 
     if (!paperId) {
       const onSync = () => {
-        const p = getActivePaper();
+        const p = getActivePaperStrict() || getSavedPapers()[0] || null;
         const b = getBranding();
-        setPaper(p);
+        if (p && p.questions.length > 0) {
+          setPaper(p);
+          setNotFound(false);
+        } else {
+          setNotFound(true);
+        }
         setBranding(b);
       };
       window.addEventListener("parikshapro-branding-updated", onSync);

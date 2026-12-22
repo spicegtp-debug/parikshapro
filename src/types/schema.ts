@@ -31,6 +31,10 @@ export interface QuestionItem {
   explanation: string;
   questionType?: QuestionType;
   marks?: number;
+  // Server-verified grounding & answer-key truth fields
+  source_fact?: string;
+  correct_option_text?: string;
+  answer_letter?: OptionKey;
   // Optional structured paired fields for Malayalam + English (Bilingual)
   question_ml?: string;
   question_en?: string;

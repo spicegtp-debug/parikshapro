@@ -415,6 +415,10 @@ export default function CreatePage() {
 
     setError("");
     setReadHint("");
+    setGeneratedPaper(null);
+    if (replaceExisting) {
+      setRawText("");
+    }
     setReadingArea(true);
     const controller = new AbortController();
     const timeoutId = window.setTimeout(() => controller.abort(), 40000);
@@ -443,16 +447,19 @@ export default function CreatePage() {
           parsed = JSON.parse(rawBody) as typeof parsed;
         } catch {
           throw new Error(
-            "High demand right now — please wait 10 seconds and tap Read Selected Area."
+            `Scan failed (HTTP ${res.status}): unexpected non-JSON server response.`
           );
         }
       }
-      if (!res.ok || !parsed.extractedText?.trim()) {
+      if (!res.ok) {
         throw new Error(
           parsed.message ||
             parsed.error ||
-            "Could not read text clearly from this selection. Try cropping closer to the text."
+            `Scan failed with HTTP ${res.status}.`
         );
+      }
+      if (!parsed.extractedText?.trim()) {
+        throw new Error("No readable text found in selected crop.");
       }
 
       const cleaned = parsed.extractedText.trim();
@@ -466,11 +473,13 @@ export default function CreatePage() {
     } catch (err) {
       const message =
         err instanceof Error && err.name === "AbortError"
-          ? "Reading took too long — tap Read Selected Area to retry."
+          ? "Scan timed out (40s) — tap Read Selected Area to retry."
           : err instanceof Error
           ? err.message
-          : "Could not read selected area right now.";
+          : "Could not read text from the selected crop.";
       setReadHint(message);
+      setError(message);
+      setTextDrawerOpen(true);
       return "";
     } finally {
       window.clearTimeout(timeoutId);
@@ -498,6 +507,8 @@ export default function CreatePage() {
   ) => {
     setError("");
     setReadHint("");
+    setCanRegenerate(false);
+    setRateLimited(false);
     if (!incoming || incoming.length === 0) return;
 
     const list = Array.from(incoming);
@@ -529,6 +540,19 @@ export default function CreatePage() {
       setError(rejectedMessages[0]);
     }
 
+    // Clear stale text, previews, and previous paper when starting a new upload or after finishing a paper
+    if (generatedPaper !== null || sourceFiles.length === 0) {
+      filePreviews.forEach((url) => {
+        if (url) URL.revokeObjectURL(url);
+      });
+      previewUrlsRef.current = [];
+      setSourceFiles([]);
+      setOriginalSourceFiles([]);
+      setFilePreviews([]);
+      setRawText("");
+      setGeneratedPaper(null);
+    }
+
     if (acceptedPdfs.length > 0) {
       appendProcessedFiles(acceptedPdfs, acceptedPdfs);
       setTextDrawerOpen(true);
@@ -554,8 +578,16 @@ export default function CreatePage() {
   ) => {
     if (!cropModalTarget) return;
     const target = cropModalTarget;
+    setGeneratedPaper(null);
+    setError("");
+    setReadHint("");
 
     if (target.mode === "new") {
+      const isFirstCutout =
+        sourceFiles.length === 0 && pendingCropReadRef.current.length === 0;
+      if (isFirstCutout && !target.isExtraCutout) {
+        setRawText("");
+      }
       appendProcessedFiles([croppedEnhancedFile], [originalRotatedFile]);
       pendingCropReadRef.current.push(croppedEnhancedFile);
 
@@ -572,7 +604,7 @@ export default function CreatePage() {
       const batchToRead = [...pendingCropReadRef.current];
       pendingCropReadRef.current = [];
       setCropModalTarget(null);
-      await readCutoutsWithAi(batchToRead, false);
+      await readCutoutsWithAi(batchToRead, isFirstCutout && !target.isExtraCutout);
       return;
     }
 
@@ -635,9 +667,15 @@ export default function CreatePage() {
         (u) => u !== targetUrl
       );
     }
+    const remainingCount = sourceFiles.length - 1;
     setSourceFiles((prev) => prev.filter((_, i) => i !== index));
     setOriginalSourceFiles((prev) => prev.filter((_, i) => i !== index));
     setFilePreviews((prev) => prev.filter((_, i) => i !== index));
+    setGeneratedPaper(null);
+    if (remainingCount <= 0) {
+      setRawText("");
+      setReadHint("");
+    }
   };
 
   const clearAllFiles = () => {
@@ -648,7 +686,11 @@ export default function CreatePage() {
     setSourceFiles([]);
     setOriginalSourceFiles([]);
     setFilePreviews([]);
+    setRawText("");
+    setGeneratedPaper(null);
     setReadHint("");
+    setError("");
+    setCanRegenerate(false);
   };
 
   const openScanner = async () => {
@@ -706,6 +748,20 @@ export default function CreatePage() {
     );
     closeCameraModal();
     if (!blob) return;
+
+    if (generatedPaper !== null || sourceFiles.length === 0) {
+      filePreviews.forEach((url) => {
+        if (url) URL.revokeObjectURL(url);
+      });
+      previewUrlsRef.current = [];
+      setSourceFiles([]);
+      setOriginalSourceFiles([]);
+      setFilePreviews([]);
+      setRawText("");
+      setGeneratedPaper(null);
+    }
+    setError("");
+    setReadHint("");
 
     const capturedFile = new File([blob], `scanned-page-${Date.now()}.jpg`, {
       type: "image/jpeg",
@@ -804,6 +860,7 @@ export default function CreatePage() {
     setError("");
     setCanRegenerate(false);
     setRateLimited(false);
+    setGeneratedPaper(null);
 
     if (readingArea) {
       setError("Please wait a moment while reading your selected area.");
@@ -816,7 +873,7 @@ export default function CreatePage() {
     if (!effectiveText && scannedImages.length === 0) {
       setError(
         inputMode === "image"
-          ? "Please crop/upload a textbook photo or paste study notes inside Check / Edit Text."
+          ? "Please upload or crop a textbook photo first, or type notes inside Check / Edit Text."
           : "Please paste Malayalam or English syllabus text/topics (or click a sample topic above)."
       );
       return;
@@ -827,19 +884,21 @@ export default function CreatePage() {
     let currentTimeoutId: number | null = null;
 
     try {
-      let fallbackFiles: Awaited<ReturnType<typeof compressForVisionFallback>>[] =
-        [];
-
       if (!effectiveText && scannedImages.length > 0) {
         setLoadingStatus("Reading selected area cleanly...");
         const extracted = await readCutoutsWithAi(scannedImages, true);
-        if (extracted.trim()) {
-          effectiveText = extracted.trim();
-        } else {
-          fallbackFiles = await Promise.all(
-            scannedImages.map((file) => compressForVisionFallback(file))
-          );
+        if (!extracted.trim()) {
+          setCanRegenerate(true);
+          return;
         }
+        effectiveText = extracted.trim();
+      }
+
+      if (!effectiveText) {
+        setError(
+          "No readable text found in selected crop. Please re-crop or edit the text box."
+        );
+        return;
       }
 
       const BATCH_SIZE = 10;
@@ -851,7 +910,6 @@ export default function CreatePage() {
 
       const combinedQuestions: QuestionItem[] = [];
       let lastReturnedTotalMarks: number | undefined;
-      let anyUsedFallback = false;
 
       for (let batchIdx = 0; batchIdx < totalBatches; batchIdx++) {
         const batchCount =
@@ -895,9 +953,6 @@ export default function CreatePage() {
             : {}),
           ...(batchGroupId ? { batchIndex: batchIdx, batchGroupId } : {}),
           text: effectiveText,
-          ...(fallbackFiles.length > 0 && batchIdx === 0
-            ? { files: fallbackFiles }
-            : {}),
         };
 
         const res = await fetch("/api/generate", {
@@ -926,13 +981,13 @@ export default function CreatePage() {
           } catch {
             if (res.status === 413) {
               setError(
-                "Upload size exceeded server limit. Please try fewer pages or smaller PDF files."
+                "Upload size exceeded server limit (HTTP 413). Please try fewer pages or smaller files."
               );
               return;
             }
             setCanRegenerate(true);
             setError(
-              "High demand right now — please wait 10 seconds and tap Retry."
+              `Generation failed (HTTP ${res.status}): unexpected non-JSON server response.`
             );
             return;
           }
@@ -941,7 +996,7 @@ export default function CreatePage() {
         if (!res.ok) {
           if (res.status === 413) {
             setError(
-              "Upload size exceeded server limit. Please try fewer pages or smaller PDF files."
+              "Upload size exceeded server limit (HTTP 413). Please try fewer pages or smaller files."
             );
             return;
           }
@@ -957,7 +1012,7 @@ export default function CreatePage() {
               setCanRegenerate(true);
               setError(
                 data.message ||
-                  "High demand right now — please wait 10 seconds and tap Retry."
+                  "Rate limited (HTTP 429) — please wait 10 seconds and tap Retry."
               );
             }
             return;
@@ -969,14 +1024,19 @@ export default function CreatePage() {
             );
             return;
           }
-          if (res.status === 400 && data.error) {
-            setError(data.error);
-            return;
-          }
           setCanRegenerate(true);
           setError(
             data.message ||
-              "High demand right now — please wait 10 seconds and tap Retry."
+              data.error ||
+              `Generation failed with HTTP ${res.status}.`
+          );
+          return;
+        }
+
+        if (data.usedFallback) {
+          setCanRegenerate(true);
+          setError(
+            "AI generation did not return live questions (fallback blocked). Please check your API keys and tap Retry."
           );
           return;
         }
@@ -985,7 +1045,7 @@ export default function CreatePage() {
         if (batchQuestions.length === 0) {
           setCanRegenerate(true);
           setError(
-            "High demand right now — please wait 10 seconds and tap Retry."
+            "AI did not return any verified questions matching the scanned text. Please tap Retry."
           );
           return;
         }
@@ -993,9 +1053,6 @@ export default function CreatePage() {
         combinedQuestions.push(...batchQuestions);
         if (typeof data.totalMarks === "number") {
           lastReturnedTotalMarks = data.totalMarks;
-        }
-        if (data.usedFallback) {
-          anyUsedFallback = true;
         }
       }
 
@@ -1041,8 +1098,12 @@ export default function CreatePage() {
             } more)`
           : "";
 
+      const uniquePaperId = `paper-${Date.now()}-${Math.random()
+        .toString(36)
+        .slice(2, 6)}`;
+
       const newPaper: Paper = {
-        id: `paper-${Date.now()}`,
+        id: uniquePaperId,
         instituteId: activeInstitute.id || getOrCreateInstituteId(),
         title: autoTitle,
         maxMarks: computedMaxMarks,
@@ -1063,19 +1124,28 @@ export default function CreatePage() {
           filesSummary ||
           effectiveText.slice(0, 110) +
             (effectiveText.length > 110 ? "..." : ""),
-        usedFallback: anyUsedFallback,
+        usedFallback: false,
         questions: finalQuestions,
       };
 
-      saveActivePaper(newPaper);
+      const savedLocally = saveActivePaper(newPaper);
+      if (!savedLocally) {
+        setError(
+          "Could not save paper to browser storage (storage quota full). Clear old papers in Question Papers history."
+        );
+      }
       markTrialPaperGenerated(activeInstitute);
       void syncPaperToFirestore(newPaper, getBranding());
       setGeneratedPaper(newPaper);
-    } catch {
+    } catch (err) {
       setCanRegenerate(true);
-      setError(
-        "High demand right now — please wait 10 seconds and tap Retry."
-      );
+      const message =
+        err instanceof Error && err.name === "AbortError"
+          ? "Request timed out (45s). Please tap Retry."
+          : err instanceof Error && err.message
+          ? err.message
+          : "Network error while generating questions. Please tap Retry.";
+      setError(message);
     } finally {
       if (currentTimeoutId !== null) {
         window.clearTimeout(currentTimeoutId);
@@ -2040,7 +2110,9 @@ export default function CreatePage() {
 
                     <div className="flex flex-wrap gap-2">
                       <Link
-                        href="/paper"
+                        href={`/paper?paperId=${encodeURIComponent(
+                          generatedPaper.id
+                        )}`}
                         className="inline-flex items-center gap-1.5 rounded-md bg-[#0F172A] px-3.5 py-2 text-xs font-medium text-white hover:bg-slate-800 dark:bg-[#2563EB] dark:hover:bg-blue-600"
                       >
                         <FileText className="h-3.5 w-3.5" />

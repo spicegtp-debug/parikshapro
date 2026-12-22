@@ -268,7 +268,9 @@ function ScanOmrContent() {
       });
       const data = await res.json();
       if (!res.ok) {
-        throw new Error(data.error || "Failed to analyze OMR image.");
+        throw new Error(
+          data.message || data.error || `OMR scan failed (HTTP ${res.status}).`
+        );
       }
 
       setGradedRows((data.results || []) as GradedRow[]);

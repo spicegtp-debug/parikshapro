@@ -147,7 +147,7 @@ export default function HomePage() {
       void syncPaperToFirestore(paper, getBranding());
       router.push(`/quiz/${encodeURIComponent(paper.id)}`);
     } else {
-      router.push("/paper");
+      router.push(`/paper?paperId=${encodeURIComponent(paper.id)}`);
     }
   };
 

@@ -200,32 +200,38 @@ function hydratePaper(raw: Partial<Paper>): Paper {
     raw.negativeMark ??
     (raw.pattern === "Kerala PSC" ? 0.33 : 0);
   return {
-    ...DEFAULT_SAMPLE_PAPER,
-    ...raw,
+    id: raw.id || `paper-${Date.now()}`,
     instituteId: raw.instituteId || DEFAULT_INSTITUTE_ID,
+    title: raw.title || "Untitled Exam Paper",
+    language: raw.language || "Malayalam",
+    pattern: raw.pattern || "Kerala PSC",
+    createdAt: raw.createdAt || new Date().toISOString(),
+    ...raw,
     isPublished: raw.isPublished ?? true,
     markingScheme: { positiveMark: pos, negativeMark: neg },
     positiveMark: pos,
     negativeMark: neg,
-    questions: Array.isArray(raw.questions)
-      ? raw.questions
-      : DEFAULT_SAMPLE_PAPER.questions,
+    questions: Array.isArray(raw.questions) ? raw.questions : [],
   };
 }
 
-export function getActivePaper(): Paper {
-  if (!isBrowser()) return DEFAULT_SAMPLE_PAPER;
+export function getActivePaperStrict(): Paper | null {
+  if (!isBrowser()) return null;
   try {
     const raw = window.localStorage.getItem(PAPER_KEY);
-    if (!raw) return DEFAULT_SAMPLE_PAPER;
+    if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<Paper>;
     if (!parsed?.questions || parsed.questions.length === 0) {
-      return DEFAULT_SAMPLE_PAPER;
+      return null;
     }
     return hydratePaper(parsed);
   } catch {
-    return DEFAULT_SAMPLE_PAPER;
+    return null;
   }
+}
+
+export function getActivePaper(): Paper {
+  return getActivePaperStrict() ?? DEFAULT_SAMPLE_PAPER;
 }
 
 export function getSavedPapers(): Paper[] {
@@ -235,11 +241,11 @@ export function getSavedPapers(): Paper[] {
     if (raw === null) return [DEFAULT_SAMPLE_PAPER];
     const parsed = JSON.parse(raw) as Partial<Paper>[];
     if (!Array.isArray(parsed)) {
-      return [DEFAULT_SAMPLE_PAPER];
+      return [];
     }
-    return parsed.map(hydratePaper);
+    return parsed.map(hydratePaper).filter((p) => p.questions.length > 0);
   } catch {
-    return [DEFAULT_SAMPLE_PAPER];
+    return [];
   }
 }
 
@@ -250,11 +256,23 @@ export function findSavedPaperById(paperId: string): Paper | null {
 
 function writeSavedPapers(papers: Paper[]): void {
   if (!isBrowser()) return;
-  try {
-    window.localStorage.setItem(SAVED_PAPERS_KEY, JSON.stringify(papers));
-    window.dispatchEvent(new CustomEvent("parikshapro-papers-updated"));
-  } catch {
-    // Ignore storage quota errors
+  let candidate = papers.slice(0, 40);
+  while (candidate.length >= 0) {
+    try {
+      window.localStorage.setItem(SAVED_PAPERS_KEY, JSON.stringify(candidate));
+      window.dispatchEvent(new CustomEvent("parikshapro-papers-updated"));
+      return;
+    } catch {
+      if (candidate.length <= 1) {
+        if (candidate.length === 1) {
+          candidate = [];
+          continue;
+        }
+        return;
+      }
+      // Free localStorage quota by trimming oldest saved papers while keeping the newest ones
+      candidate = candidate.slice(0, Math.max(1, candidate.length - 3));
+    }
   }
 }
 
@@ -293,8 +311,8 @@ export function deleteSavedPaper(id: string): Paper[] {
   const nextList = existing.filter((p) => p.id !== id);
   writeSavedPapers(nextList);
 
-  const active = getActivePaper();
-  if (active.id === id) {
+  const active = getActivePaperStrict();
+  if (active?.id === id) {
     if (nextList.length > 0) {
       saveActivePaper(nextList[0], false);
     } else if (isBrowser()) {
@@ -324,24 +342,34 @@ export function updateSavedPaper(
   const nextList = existing.map((p) => (p.id === id ? updated : p));
   writeSavedPapers(nextList);
 
-  const active = getActivePaper();
-  if (active.id === id) {
+  const active = getActivePaperStrict();
+  if (active?.id === id) {
     saveActivePaper(updated, false);
   }
   return updated;
 }
 
-export function saveActivePaper(paper: Paper, syncHistory = true): void {
-  if (!isBrowser()) return;
+export function saveActivePaper(paper: Paper, syncHistory = true): boolean {
+  if (!isBrowser()) return false;
+  const normalized = hydratePaper(paper);
+  if (syncHistory) {
+    savePaperToHistory(normalized);
+  }
   try {
-    const normalized = hydratePaper(paper);
     window.localStorage.setItem(PAPER_KEY, JSON.stringify(normalized));
-    if (syncHistory) {
-      savePaperToHistory(normalized);
-    }
     window.dispatchEvent(new CustomEvent("parikshapro-paper-updated"));
+    return true;
   } catch {
-    // Ignore storage quota errors
+    // Reclaim quota from older history entries and retry saving the active paper
+    try {
+      const current = getSavedPapers();
+      writeSavedPapers(current.slice(0, 3));
+      window.localStorage.setItem(PAPER_KEY, JSON.stringify(normalized));
+      window.dispatchEvent(new CustomEvent("parikshapro-paper-updated"));
+      return true;
+    } catch {
+      return false;
+    }
   }
 }
 

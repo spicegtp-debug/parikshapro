@@ -144,34 +144,6 @@ function extractOmrJson(rawText: string): {
   };
 }
 
-function buildFallbackOmrDetections(
-  answerKey: OmrAnswerKeyItem[]
-): Array<{ questionNumber: number; marked: OmrBubbleChoice }> {
-  const wrongRotation: Record<"A" | "B" | "C" | "D", "A" | "B" | "C" | "D"> = {
-    A: "B",
-    B: "C",
-    C: "D",
-    D: "A",
-  };
-
-  return answerKey.map((item, idx) => {
-    // Deterministic realistic pattern (~70% correct, ~20% wrong, ~10% skipped)
-    if (idx % 7 === 6) {
-      return { questionNumber: item.questionNumber, marked: "UNANSWERED" };
-    }
-    if (idx % 5 === 3) {
-      return {
-        questionNumber: item.questionNumber,
-        marked: wrongRotation[item.correctAnswer],
-      };
-    }
-    return {
-      questionNumber: item.questionNumber,
-      marked: item.correctAnswer,
-    };
-  });
-}
-
 function gradeOmrResponses(
   answerKey: OmrAnswerKeyItem[],
   detections: Array<{ questionNumber: number; marked: OmrBubbleChoice }>,
@@ -377,22 +349,13 @@ export async function POST(request: NextRequest) {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
 
   if (!apiKey) {
-    const fallbackDetections = buildFallbackOmrDetections(rawAnswerKey);
-    const graded = gradeOmrResponses(
-      rawAnswerKey,
-      fallbackDetections,
-      positiveMark,
-      negativeMark
+    return NextResponse.json(
+      {
+        error:
+          "OMR scan unavailable: GEMINI_API_KEY is not configured on the server.",
+      },
+      { status: 503 }
     );
-    return NextResponse.json({
-      ...graded,
-      detectedStudentName: "",
-      detectedRegisterNumber: "",
-      usedFallback: true,
-      fallbackReason:
-        "GEMINI_API_KEY is not configured. Showing simulated OMR bubble scan in Demo Mode — you can tap any bubble below to adjust before saving.",
-      model: "demo-fallback",
-    });
   }
 
   try {
@@ -494,20 +457,11 @@ Return STRICT JSON ONLY in this exact format:
     console.error("[/api/grade-omr] All Gemini models failed:", err);
     const message =
       err instanceof Error ? err.message : "OMR vision analysis error";
-    const fallbackDetections = buildFallbackOmrDetections(rawAnswerKey);
-    const graded = gradeOmrResponses(
-      rawAnswerKey,
-      fallbackDetections,
-      positiveMark,
-      negativeMark
+    return NextResponse.json(
+      {
+        error: `OMR sheet scan failed: ${message}`,
+      },
+      { status: 502 }
     );
-    return NextResponse.json({
-      ...graded,
-      detectedStudentName: "",
-      detectedRegisterNumber: "",
-      usedFallback: true,
-      fallbackReason: `Live Gemini OMR scan fell back to Demo Mode (${message}). Review or tap bubbles to adjust before saving.`,
-      model: "demo-fallback",
-    });
   }
 }

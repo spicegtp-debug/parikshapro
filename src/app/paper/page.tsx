@@ -1,9 +1,10 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
+  AlertCircle,
   Building2,
   Check,
   Columns2,
@@ -14,6 +15,7 @@ import {
   FolderOpen,
   GraduationCap,
   Grid2x2Check,
+  Loader2,
   MessageCircle,
   Plus,
   Printer,
@@ -52,7 +54,8 @@ import {
 import { DEFAULT_BRANDING, DEFAULT_SAMPLE_PAPER } from "@/lib/sample-data";
 import {
   duplicateSavedPaper,
-  getActivePaper,
+  findSavedPaperById,
+  getActivePaperStrict,
   getBranding,
   getSavedPapers,
   saveActivePaper,
@@ -60,6 +63,7 @@ import {
 } from "@/lib/storage";
 import {
   deletePaperFromFirestoreAndLocal,
+  fetchPaperFromFirestore,
   syncPaperToFirestore,
 } from "@/lib/firestore-service";
 import {
@@ -69,12 +73,17 @@ import {
   QuestionType,
 } from "@/types/pariksha";
 
-export default function PaperPage() {
+function PaperPageContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const requestedPaperId = searchParams.get("paperId")?.trim() || "";
+  const requestedView = searchParams.get("view")?.trim() || "";
+
   const [paper, setPaper] = useState<ExamPaper>(DEFAULT_SAMPLE_PAPER);
-  const [savedPapers, setSavedPapers] = useState<ExamPaper[]>([
-    DEFAULT_SAMPLE_PAPER,
-  ]);
+  const [loadingPaper, setLoadingPaper] = useState(true);
+  const [notFoundPaperId, setNotFoundPaperId] = useState<string | null>(null);
+  const [noSavedPapers, setNoSavedPapers] = useState(false);
+  const [savedPapers, setSavedPapers] = useState<ExamPaper[]>([]);
   const [branding, setBranding] = useState<InstituteBranding>(DEFAULT_BRANDING);
   const [mode, setMode] = useState<"student" | "teacher" | "omr">("student");
   const [columns, setColumns] = useState<1 | 2>(1);
@@ -97,32 +106,81 @@ export default function PaperPage() {
   };
 
   useEffect(() => {
-    const loadAll = () => {
-      setPaper(getActivePaper());
-      setSavedPapers(getSavedPapers());
+    let cancelled = false;
+
+    const resolvePaper = async () => {
+      const papers = getSavedPapers();
+      setSavedPapers(papers);
       setBranding(getBranding());
-    };
-    const raf = requestAnimationFrame(() => {
-      loadAll();
-      try {
-        const params = new URLSearchParams(window.location.search);
-        if (params.get("view") === "omr") {
-          setMode("omr");
-        }
-      } catch {
-        // Ignore URL search parsing errors
+      if (requestedView === "omr") {
+        setMode("omr");
       }
-    });
-    window.addEventListener("parikshapro-branding-updated", loadAll);
-    window.addEventListener("parikshapro-paper-updated", loadAll);
-    window.addEventListener("parikshapro-papers-updated", loadAll);
-    return () => {
-      cancelAnimationFrame(raf);
-      window.removeEventListener("parikshapro-branding-updated", loadAll);
-      window.removeEventListener("parikshapro-paper-updated", loadAll);
-      window.removeEventListener("parikshapro-papers-updated", loadAll);
+
+      if (requestedPaperId) {
+        const activeStrict = getActivePaperStrict();
+        const localMatch =
+          (activeStrict?.id === requestedPaperId ? activeStrict : null) ||
+          findSavedPaperById(requestedPaperId);
+        if (localMatch && localMatch.questions.length > 0) {
+          saveActivePaper(localMatch, false);
+          if (!cancelled) {
+            setPaper(localMatch);
+            setNotFoundPaperId(null);
+            setNoSavedPapers(false);
+            setLoadingPaper(false);
+          }
+          return;
+        }
+
+        const cloudRes = await fetchPaperFromFirestore(requestedPaperId);
+        if (cancelled) return;
+        if (cloudRes?.paper && cloudRes.paper.questions.length > 0) {
+          saveActivePaper(cloudRes.paper, false);
+          setPaper(cloudRes.paper);
+          setBranding(cloudRes.institute);
+          setNotFoundPaperId(null);
+          setNoSavedPapers(false);
+          setLoadingPaper(false);
+          return;
+        }
+
+        setNotFoundPaperId(requestedPaperId);
+        setNoSavedPapers(false);
+        setLoadingPaper(false);
+        return;
+      }
+
+      const activeStrict = getActivePaperStrict();
+      const chosen = activeStrict || papers[0] || null;
+      if (chosen && chosen.questions.length > 0) {
+        setPaper(chosen);
+        setNotFoundPaperId(null);
+        setNoSavedPapers(false);
+      } else {
+        setNotFoundPaperId(null);
+        setNoSavedPapers(true);
+      }
+      setLoadingPaper(false);
     };
-  }, []);
+
+    const raf = requestAnimationFrame(() => {
+      void resolvePaper();
+    });
+
+    const onSync = () => {
+      void resolvePaper();
+    };
+    window.addEventListener("parikshapro-branding-updated", onSync);
+    window.addEventListener("parikshapro-paper-updated", onSync);
+    window.addEventListener("parikshapro-papers-updated", onSync);
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(raf);
+      window.removeEventListener("parikshapro-branding-updated", onSync);
+      window.removeEventListener("parikshapro-paper-updated", onSync);
+      window.removeEventListener("parikshapro-papers-updated", onSync);
+    };
+  }, [requestedPaperId, requestedView]);
 
   const totalMarksCalculated = paper.questions.reduce(
     (sum, q) => sum + (q.marks || 1),
@@ -226,9 +284,12 @@ export default function PaperPage() {
 
   const loadSamplePaper = () => {
     setPaper(DEFAULT_SAMPLE_PAPER);
+    setNotFoundPaperId(null);
+    setNoSavedPapers(false);
     saveActivePaper(DEFAULT_SAMPLE_PAPER);
     void syncPaperToFirestore(DEFAULT_SAMPLE_PAPER, branding);
     cancelEdit();
+    router.replace(`/paper?paperId=${encodeURIComponent(DEFAULT_SAMPLE_PAPER.id)}`);
   };
 
   const handlePrint = () => {
@@ -254,18 +315,24 @@ export default function PaperPage() {
   const handleOpenSavedPaper = (target: ExamPaper) => {
     saveActivePaper(target, false);
     setPaper(target);
+    setNotFoundPaperId(null);
+    setNoSavedPapers(false);
     cancelEdit();
     setHistoryOpen(false);
+    router.replace(`/paper?paperId=${encodeURIComponent(target.id)}`);
   };
 
   const handleDuplicatePaper = (id: string) => {
     const copied = duplicateSavedPaper(id);
     if (copied) {
       setPaper(copied);
+      setNotFoundPaperId(null);
+      setNoSavedPapers(false);
       setSavedPapers(getSavedPapers());
       void syncPaperToFirestore(copied, branding);
       cancelEdit();
       showToast("Paper duplicated");
+      router.replace(`/paper?paperId=${encodeURIComponent(copied.id)}`);
     }
   };
 
@@ -306,7 +373,17 @@ export default function PaperPage() {
         deleteTarget.id
       );
       setSavedPapers(remaining);
-      setPaper(remaining.length > 0 ? getActivePaper() : DEFAULT_SAMPLE_PAPER);
+      const nextActive = getActivePaperStrict() || remaining[0] || null;
+      if (nextActive) {
+        setPaper(nextActive);
+        setNotFoundPaperId(null);
+        setNoSavedPapers(false);
+        router.replace(`/paper?paperId=${encodeURIComponent(nextActive.id)}`);
+      } else {
+        setNoSavedPapers(true);
+        setNotFoundPaperId(null);
+        router.replace("/paper");
+      }
       cancelEdit();
       setDeleteTarget(null);
       showToast("Paper deleted");
@@ -320,6 +397,58 @@ export default function PaperPage() {
   const mcqQuestions = paper.questions.filter(
     (q) => (q.questionType || "mcq") === "mcq"
   );
+
+  if (loadingPaper) {
+    return (
+      <AppShell pageTitle="Question Papers">
+        <div className="mx-auto flex min-h-[55vh] max-w-4xl flex-col items-center justify-center px-4 py-12 text-center">
+          <Loader2 className="mb-3 h-7 w-7 animate-spin text-[#0F172A] dark:text-sky-300" />
+          <p className="text-sm font-medium text-[#0F172A] dark:text-white">
+            Loading Question Paper...
+          </p>
+        </div>
+      </AppShell>
+    );
+  }
+
+  if (notFoundPaperId || noSavedPapers) {
+    return (
+      <AppShell pageTitle="Question Papers">
+        <div className="mx-auto max-w-lg px-4 py-16 text-center">
+          <div className="rounded-lg border border-[#E2E8F0] bg-white p-8 dark:border-slate-800 dark:bg-slate-900">
+            <AlertCircle className="mx-auto mb-3 h-8 w-8 text-amber-500" />
+            <h1 className="text-base font-semibold text-[#0F172A] dark:text-white">
+              {notFoundPaperId
+                ? "Requested Question Paper Not Found"
+                : "No Active Question Paper"}
+            </h1>
+            <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-100">
+              {notFoundPaperId
+                ? `Could not locate saved paper "${notFoundPaperId}" in browser storage or Firestore.`
+                : "Create a new paper from your textbook scan or explicitly load the Kerala PSC sample."}
+            </p>
+            <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+              <Link
+                href="/create"
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-md bg-[#0F172A] px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-[#2563EB] dark:hover:bg-blue-600"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Create New Paper
+              </Link>
+              <button
+                type="button"
+                onClick={loadSamplePaper}
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-md border border-[#E2E8F0] bg-white px-4 py-2 text-xs font-medium text-[#0F172A] hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:hover:bg-slate-700"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                Load Sample Paper
+              </button>
+            </div>
+          </div>
+        </div>
+      </AppShell>
+    );
+  }
 
   return (
     <AppShell pageTitle="Question Papers">
@@ -1361,5 +1490,22 @@ export default function PaperPage() {
 
       <PaperToast message={toastMsg} />
     </AppShell>
+  );
+}
+
+export default function PaperPage() {
+  return (
+    <Suspense
+      fallback={
+        <AppShell pageTitle="Question Papers">
+          <div className="mx-auto flex min-h-[55vh] max-w-4xl items-center justify-center px-4 py-12 text-sm text-slate-500 dark:text-slate-100">
+            <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+            Loading Question Paper...
+          </div>
+        </AppShell>
+      }
+    >
+      <PaperPageContent />
+    </Suspense>
   );
 }
