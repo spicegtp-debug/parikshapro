@@ -1,4 +1,4 @@
-import { OptionKey, QuestionItem } from "@/types/schema";
+import { OptionKey, PublicQuizQuestion, QuestionItem } from "@/types/schema";
 
 const OPTION_KEYS: OptionKey[] = ["A", "B", "C", "D"];
 
@@ -16,7 +16,9 @@ export function hasStructuredBilingualFields(q: QuestionItem): boolean {
   return Boolean(q.question_ml?.trim() && q.question_en?.trim());
 }
 
-export function getQuestionDisplayLines(q: QuestionItem): PairedDisplayLines {
+export function getQuestionDisplayLines(
+  q: QuestionItem | PublicQuizQuestion
+): PairedDisplayLines {
   if (q.question_ml?.trim() && q.question_en?.trim()) {
     return {
       primary: q.question_ml.trim(),
@@ -30,7 +32,7 @@ export function getQuestionDisplayLines(q: QuestionItem): PairedDisplayLines {
 }
 
 export function getOptionDisplayLines(
-  q: QuestionItem,
+  q: QuestionItem | PublicQuizQuestion,
   optKey: OptionKey
 ): PairedDisplayLines {
   const idx = OPTION_KEYS.indexOf(optKey);

@@ -1,10 +1,12 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import {
   AlertCircle,
   Building2,
+  Camera,
   Check,
   CheckCircle2,
   ChevronLeft,
@@ -15,32 +17,34 @@ import {
   GraduationCap,
   Hash,
   Loader2,
+  Lock,
   MessageCircle,
   Phone,
   Play,
   RotateCcw,
   Send,
+  ShieldCheck,
   Trophy,
   User,
   XCircle,
 } from "lucide-react";
+import ExamIntegrityGuard from "@/components/ExamIntegrityGuard";
 import MathText from "@/components/MathText";
 import {
   getExplanationDisplayLines,
   getOptionDisplayLines,
   getQuestionDisplayLines,
 } from "@/lib/bilingual";
+import { normalizeIntegrityConfig } from "@/lib/exam-integrity";
 import { toInstituteTitleCase } from "@/lib/format";
 import {
-  checkDuplicateRegisterNumber,
-  fetchPaperFromFirestore,
-  maskPhoneNumber,
-  submitQuizToFirestore,
+  subscribeToAttemptSessionLock,
   subscribeToPaperSubmissions,
 } from "@/lib/firestore-service";
-import { DEFAULT_BRANDING, DEFAULT_SAMPLE_PAPER } from "@/lib/sample-data";
+import { DEFAULT_BRANDING } from "@/lib/sample-data";
 import { buildShareableQuizUrl, buildWhatsAppShareUrl } from "@/lib/share";
 import {
+  addLeaderboardEntry,
   getActivePaperStrict,
   getBranding,
   getSavedPapers,
@@ -48,12 +52,52 @@ import {
 } from "@/lib/storage";
 import { UI_STRINGS, useUiLocale } from "@/lib/ui-i18n";
 import {
+  ExamIntegrityConfig,
   InstituteBranding,
+  IntegrityViolationEvent,
+  IntegrityViolationType,
   Paper,
+  PublicQuizQuestion,
+  QuestionTelemetryItem,
   Submission,
 } from "@/types/schema";
 
+const LazyFaceProctor = dynamic(
+  () => import("@/components/LocalFaceProctor"),
+  { ssr: false }
+);
+
 type QuizStage = "intro" | "running" | "result";
+
+interface PublicExamMeta {
+  paperId: string;
+  instituteId: string;
+  title: string;
+  examTitle: string;
+  durationMinutes: number;
+  maxMarks: number;
+  language: Paper["language"];
+  pattern: string;
+  courseName?: string;
+  isPublished: boolean;
+  positiveMark: number;
+  negativeMark: number;
+  questionCount: number;
+  integrityConfig: ExamIntegrityConfig;
+  branding: InstituteBranding;
+}
+
+interface GradedSolutionItem {
+  id: string;
+  chosenDisplayOption?: string;
+  correctDisplayOption: string;
+  isCorrect: boolean;
+  marks: number;
+  explanation: string;
+  explanation_ml?: string;
+  explanation_en?: string;
+  solution_steps?: string[];
+}
 
 function formatTimer(seconds: number): string {
   const mins = Math.floor(seconds / 60);
@@ -70,9 +114,9 @@ export default function QuizRunner({
   paperId,
   standaloneStudentView = false,
 }: QuizRunnerProps) {
-  const [paper, setPaper] = useState<Paper>(DEFAULT_SAMPLE_PAPER);
+  const [meta, setMeta] = useState<PublicExamMeta | null>(null);
   const [branding, setBranding] = useState<InstituteBranding>(DEFAULT_BRANDING);
-  const [loadingPaper, setLoadingPaper] = useState<boolean>(Boolean(paperId));
+  const [loadingPaper, setLoadingPaper] = useState<boolean>(true);
   const [notFound, setNotFound] = useState<boolean>(false);
 
   const [leaderboard, setLeaderboard] = useState<Submission[]>([]);
@@ -85,11 +129,46 @@ export default function QuizRunner({
   const [formError, setFormError] = useState("");
   const [checkingStart, setCheckingStart] = useState(false);
 
+  // Camera privacy consent dialog state (only in proctored + aiCameraProctor)
+  const [consentModalOpen, setConsentModalOpen] = useState(false);
+  const [cameraConsentAccepted, setCameraConsentAccepted] = useState(false);
+
+  // Active exam state (PublicQuizQuestion[] ONLY — ZERO answer keys in client state)
+  const [activeQuestions, setActiveQuestions] = useState<PublicQuizQuestion[]>(
+    []
+  );
+  const [activeConfig, setActiveConfig] = useState<ExamIntegrityConfig>(() =>
+    normalizeIntegrityConfig()
+  );
+  const [attemptId, setAttemptId] = useState("");
+  const [sessionToken, setSessionToken] = useState("");
+  const [startedAtMs, setStartedAtMs] = useState<number>(0);
+
   const [currentIdx, setCurrentIdx] = useState(0);
   const [answers, setAnswers] = useState<Record<string, string>>({});
+  const [lockedQuestionIds, setLockedQuestionIds] = useState<string[]>([]);
   const [secondsLeft, setSecondsLeft] = useState(15 * 60);
+  const [perQSecondsLeft, setPerQSecondsLeft] = useState<number | null>(null);
   const [totalDurationSeconds, setTotalDurationSeconds] = useState(15 * 60);
+
+  // Integrity telemetry & violations
+  const [violations, setViolations] = useState<IntegrityViolationEvent[]>([]);
+  const [multiSessionConflict, setMultiSessionConflict] = useState(false);
+  const [aiCameraStatus, setAiCameraStatus] = useState<{
+    active: boolean;
+    reason?: string;
+  }>({ active: false });
+
+  const telemetryRef = useRef<Map<string, QuestionTelemetryItem>>(new Map());
+  const activeQStartMsRef = useRef<number>(0);
+  const focusLostAtMsRef = useRef<number | null>(null);
+  const autoSubmittedRef = useRef<boolean>(false);
+
+  // Final result state (returned strictly by /api/quiz/submit)
   const [latestEntry, setLatestEntry] = useState<Submission | null>(null);
+  const [gradedSolutions, setGradedSolutions] = useState<GradedSolutionItem[]>(
+    []
+  );
   const [submitting, setSubmitting] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
 
@@ -99,54 +178,69 @@ export default function QuizRunner({
   useEffect(() => {
     let active = true;
 
-    async function loadPaperAndBrand() {
-      if (paperId) {
-        setLoadingPaper(true);
-        setNotFound(false);
-        const res = await fetchPaperFromFirestore(paperId);
-        if (!active) return;
-        if (!res) {
-          setNotFound(true);
-          setLoadingPaper(false);
+    async function loadPublicMeta() {
+      setLoadingPaper(true);
+      setNotFound(false);
+
+      let targetId = paperId || "";
+      if (!targetId) {
+        const localPaper =
+          getActivePaperStrict() || getSavedPapers()[0] || null;
+        if (!localPaper || localPaper.questions.length === 0) {
+          if (active) {
+            setNotFound(true);
+            setLoadingPaper(false);
+          }
           return;
         }
-        setPaper(res.paper);
-        setBranding(res.institute);
-        const dur =
-          (res.paper.durationMinutes || res.institute.durationMinutes || 15) *
-          60;
+        targetId = localPaper.id;
+        // Register local-only paper on server memory without exposing answers to student state
+        await fetch("/api/quiz/register-local", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ paper: localPaper }),
+        }).catch(() => {});
+      }
+
+      try {
+        const res = await fetch(
+          `/api/quiz/start?paperId=${encodeURIComponent(targetId)}`,
+          { cache: "no-store" }
+        );
+        if (!res.ok) {
+          if (active) {
+            setNotFound(true);
+            setLoadingPaper(false);
+          }
+          return;
+        }
+        const loadedMeta = (await res.json()) as PublicExamMeta;
+        if (!active) return;
+
+        const localBrand = getBranding();
+        const resolvedBrand =
+          !paperId && localBrand.instituteName
+            ? localBrand
+            : loadedMeta.branding;
+        setMeta(loadedMeta);
+        setBranding(resolvedBrand);
+        setActiveConfig(normalizeIntegrityConfig(loadedMeta.integrityConfig));
+        const dur = (loadedMeta.durationMinutes || 15) * 60;
         setSecondsLeft(dur);
         setTotalDurationSeconds(dur);
         setLoadingPaper(false);
-      } else {
-        const localPaper = getActivePaperStrict() || getSavedPapers()[0] || null;
-        const localBrand = getBranding();
-        if (!localPaper || localPaper.questions.length === 0) {
+      } catch {
+        if (active) {
           setNotFound(true);
-          return;
+          setLoadingPaper(false);
         }
-        setPaper(localPaper);
-        setBranding(localBrand);
-        const dur = (localBrand.durationMinutes || 15) * 60;
-        setSecondsLeft(dur);
-        setTotalDurationSeconds(dur);
       }
     }
 
-    void loadPaperAndBrand();
+    void loadPublicMeta();
 
     if (!paperId) {
-      const onSync = () => {
-        const p = getActivePaperStrict() || getSavedPapers()[0] || null;
-        const b = getBranding();
-        if (p && p.questions.length > 0) {
-          setPaper(p);
-          setNotFound(false);
-        } else {
-          setNotFound(true);
-        }
-        setBranding(b);
-      };
+      const onSync = () => void loadPublicMeta();
       window.addEventListener("parikshapro-branding-updated", onSync);
       window.addEventListener("parikshapro-paper-updated", onSync);
       return () => {
@@ -155,139 +249,330 @@ export default function QuizRunner({
         window.removeEventListener("parikshapro-paper-updated", onSync);
       };
     }
-
     return () => {
       active = false;
     };
   }, [paperId]);
 
   useEffect(() => {
-    if (!paper?.id || notFound) return;
+    if (!meta?.paperId || notFound) return;
     const unsubscribe = subscribeToPaperSubmissions(
-      paper.id,
+      meta.paperId,
       (entries, source) => {
         setLeaderboard(entries);
         setSyncSource(source);
       }
     );
     return () => unsubscribe();
-  }, [paper?.id, notFound]);
+  }, [meta?.paperId, notFound]);
 
-  const quizQuestions = useMemo(
-    () => paper.questions.filter((q) => (q.questionType || "mcq") === "mcq"),
-    [paper.questions]
-  );
-
-  const positiveMark =
-    paper.markingScheme?.positiveMark ?? paper.positiveMark ?? 1;
-  const negativeMark =
-    paper.markingScheme?.negativeMark ??
-    paper.negativeMark ??
-    (paper.pattern === "Kerala PSC" ? 0.33 : 0);
-  const markingBadge =
-    negativeMark > 0
-      ? `+${positiveMark} / -${negativeMark}`
-      : `+${positiveMark} / 0`;
-
-  const finalizeQuiz = useCallback(async () => {
-    if (submitting) return;
-    setSubmitting(true);
-
-    let correctCount = 0;
-    let wrongCount = 0;
-    let skippedCount = 0;
-    let totalMaxScore = 0;
-    let earnedScore = 0;
-
-    for (const q of quizQuestions) {
-      const marks = q.marks || positiveMark;
-      totalMaxScore += marks;
-      const chosen = answers[q.id];
-      if (!chosen) {
-        skippedCount++;
-      } else if (chosen === q.correctAnswer) {
-        correctCount++;
-        earnedScore += marks;
-      } else {
-        wrongCount++;
-        earnedScore -= negativeMark;
-      }
-    }
-
-    const finalScore = Number(earnedScore.toFixed(2));
-    const maxScore = Number(totalMaxScore.toFixed(2));
-    const timeTaken = Math.max(1, totalDurationSeconds - secondsLeft);
-    const cleanPhone = phone.trim();
-    const cleanReg = registerNumber.trim().toUpperCase();
-
-    const entry: Submission = {
-      id: `attempt-${Date.now()}`,
-      paperId: paper.id,
-      instituteId: paper.instituteId,
-      registerNumber: cleanReg,
-      name: studentName.trim() || "Guest Candidate",
-      phone: cleanPhone,
-      maskedPhone: cleanPhone ? maskPhoneNumber(cleanPhone) : "—",
-      score: finalScore,
-      maxScore,
-      correctCount,
-      wrongCount,
-      skippedCount,
-      timeTakenSeconds: timeTaken,
-      submittedAt: new Date().toISOString(),
-      pattern: paper.courseName || paper.pattern,
-    };
-
-    const { duplicateError, submissionId } = await submitQuizToFirestore(
-      paper.id,
-      entry
-    );
-
-    if (duplicateError) {
-      setFormError(duplicateError);
-      setStage("intro");
-      setSubmitting(false);
+  // Single-device session lock subscription during active exam
+  useEffect(() => {
+    if (stage !== "running" || !meta?.paperId || !registerNumber || !sessionToken) {
       return;
     }
+    return subscribeToAttemptSessionLock(
+      meta.paperId,
+      registerNumber,
+      sessionToken,
+      () => {
+        setMultiSessionConflict(true);
+        setViolations((prev) => {
+          if (prev.some((v) => v.type === "MULTI_SESSION_CONFLICT")) return prev;
+          return [
+            ...prev,
+            {
+              type: "MULTI_SESSION_CONFLICT",
+              timestampIso: new Date().toISOString(),
+              elapsedSeconds: Math.max(
+                0,
+                Math.round((Date.now() - startedAtMs) / 1000)
+              ),
+              detail: "Exam session opened on another device or tab.",
+            },
+          ];
+        });
+      }
+    );
+  }, [meta?.paperId, registerNumber, sessionToken, stage, startedAtMs]);
 
-    setLatestEntry({ ...entry, id: submissionId });
-    setStage("result");
-    setSubmitting(false);
-  }, [
-    answers,
-    negativeMark,
-    paper.courseName,
-    paper.id,
-    paper.instituteId,
-    paper.pattern,
-    phone,
-    positiveMark,
-    quizQuestions,
-    registerNumber,
-    secondsLeft,
-    studentName,
-    submitting,
-    totalDurationSeconds,
-  ]);
+  const flushQuestionTime = useCallback((qId: string | undefined) => {
+    if (!qId || !activeQStartMsRef.current) return;
+    const now = Date.now();
+    const delta = Math.max(0, now - activeQStartMsRef.current);
+    const existing = telemetryRef.current.get(qId) || {
+      questionId: qId,
+      timeSpentMs: 0,
+      answerChanges: 0,
+      focusLossesDuringQuestion: 0,
+      answeredDuringFocusLossMs: 0,
+    };
+    telemetryRef.current.set(qId, {
+      ...existing,
+      timeSpentMs: existing.timeSpentMs + delta,
+    });
+    activeQStartMsRef.current = now;
+  }, []);
 
+  const navigateToQuestion = useCallback(
+    (nextIdx: number) => {
+      if (nextIdx < 0 || nextIdx >= activeQuestions.length) return;
+      if (activeConfig.noBacktrack && nextIdx < currentIdx) return;
+      const currQ = activeQuestions[currentIdx];
+      if (currQ && activeConfig.noBacktrack && nextIdx > currentIdx) {
+        setLockedQuestionIds((prev) =>
+          prev.includes(currQ.id) ? prev : [...prev, currQ.id]
+        );
+      }
+      flushQuestionTime(currQ?.id);
+      activeQStartMsRef.current = Date.now();
+      setCurrentIdx(nextIdx);
+      if (activeConfig.perQuestionTimerSeconds) {
+        setPerQSecondsLeft(activeConfig.perQuestionTimerSeconds);
+      }
+    },
+    [
+      activeConfig.noBacktrack,
+      activeConfig.perQuestionTimerSeconds,
+      activeQuestions,
+      currentIdx,
+      flushQuestionTime,
+    ]
+  );
+
+  const finalizeQuiz = useCallback(
+    async (triggeredByViolation = false) => {
+      if (submitting || !meta?.paperId) return;
+      setSubmitting(true);
+
+      const currQ = activeQuestions[currentIdx];
+      flushQuestionTime(currQ?.id);
+
+      const telemetry = activeQuestions.map(
+        (q) =>
+          telemetryRef.current.get(q.id) || {
+            questionId: q.id,
+            timeSpentMs: 0,
+            answerChanges: 0,
+          }
+      );
+
+      if (typeof document !== "undefined" && document.fullscreenElement) {
+        await document.exitFullscreen().catch(() => {});
+      }
+
+      try {
+        const res = await fetch("/api/quiz/submit", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            paperId: meta.paperId,
+            attemptId,
+            sessionToken,
+            studentName: studentName.trim() || "Guest Candidate",
+            registerNumber: registerNumber.trim().toUpperCase(),
+            phone: phone.trim(),
+            answers,
+            questionTelemetry: telemetry,
+            violations,
+            autoSubmittedByViolation: triggeredByViolation,
+            aiCameraActive: aiCameraStatus.active,
+            cameraUnavailableReason: aiCameraStatus.reason,
+            clientTimeTakenSeconds: Math.max(
+              1,
+              totalDurationSeconds - secondsLeft
+            ),
+          }),
+        });
+
+        const raw = await res.text();
+        let data: {
+          submission?: Submission;
+          detailedSolutions?: GradedSolutionItem[];
+          message?: string;
+          error?: string;
+        } = {};
+        if (raw) {
+          try {
+            data = JSON.parse(raw) as typeof data;
+          } catch {
+            data = {};
+          }
+        }
+
+        if (!res.ok || !data.submission) {
+          setFormError(
+            data.message || `Failed to submit exam (HTTP ${res.status}).`
+          );
+          setStage("intro");
+          setSubmitting(false);
+          return;
+        }
+
+        addLeaderboardEntry(data.submission, meta.paperId);
+        setLatestEntry(data.submission);
+        setGradedSolutions(data.detailedSolutions || []);
+        setStage("result");
+      } catch {
+        setFormError("Network error while submitting exam. Please try again.");
+        setStage("intro");
+      } finally {
+        setSubmitting(false);
+      }
+    },
+    [
+      activeQuestions,
+      aiCameraStatus.active,
+      aiCameraStatus.reason,
+      answers,
+      attemptId,
+      currentIdx,
+      flushQuestionTime,
+      meta,
+      phone,
+      registerNumber,
+      secondsLeft,
+      sessionToken,
+      studentName,
+      submitting,
+      totalDurationSeconds,
+      violations,
+    ]
+  );
+
+  // Global server-aligned countdown timer
   useEffect(() => {
-    if (stage !== "running") return;
-    const timer = setInterval(() => {
+    if (stage !== "running" || multiSessionConflict) return;
+    const timer = window.setInterval(() => {
       setSecondsLeft((prev) => {
         if (prev <= 1) {
-          clearInterval(timer);
+          window.clearInterval(timer);
           setTimeout(() => {
-            void finalizeQuiz();
+            void finalizeQuiz(false);
           }, 0);
           return 0;
         }
         return prev - 1;
       });
     }, 1000);
-    return () => clearInterval(timer);
-  }, [stage, finalizeQuiz]);
+    return () => window.clearInterval(timer);
+  }, [stage, multiSessionConflict, finalizeQuiz]);
 
-  const handleStart = async (e: React.FormEvent) => {
+  // Optional Per-Question Countdown Timer (auto-locks and moves to next question)
+  useEffect(() => {
+    if (
+      stage !== "running" ||
+      multiSessionConflict ||
+      !activeConfig.perQuestionTimerSeconds
+    ) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setPerQSecondsLeft((prev) => {
+        if (prev === null) return null;
+        if (prev <= 1) {
+          const currQ = activeQuestions[currentIdx];
+          if (currQ) {
+            setLockedQuestionIds((ids) =>
+              ids.includes(currQ.id) ? ids : [...ids, currQ.id]
+            );
+          }
+          if (currentIdx < activeQuestions.length - 1) {
+            setTimeout(() => navigateToQuestion(currentIdx + 1), 0);
+          } else {
+            setTimeout(() => void finalizeQuiz(false), 0);
+          }
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [
+    activeConfig.perQuestionTimerSeconds,
+    activeQuestions,
+    currentIdx,
+    finalizeQuiz,
+    multiSessionConflict,
+    navigateToQuestion,
+    stage,
+  ]);
+
+  const beginServerAttempt = async (allowCamera: boolean) => {
+    if (!meta?.paperId) return;
+    setCheckingStart(true);
+    setFormError("");
+    setCameraConsentAccepted(allowCamera);
+
+    try {
+      const res = await fetch("/api/quiz/start", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          paperId: meta.paperId,
+          studentName: studentName.trim(),
+          registerNumber: registerNumber.trim(),
+        }),
+      });
+
+      const raw = await res.text();
+      let data: {
+        attemptId?: string;
+        sessionToken?: string;
+        durationSeconds?: number;
+        integrityConfig?: ExamIntegrityConfig;
+        publicQuestions?: PublicQuizQuestion[];
+        message?: string;
+      } = {};
+      if (raw) {
+        try {
+          data = JSON.parse(raw) as typeof data;
+        } catch {
+          data = {};
+        }
+      }
+
+      if (!res.ok || !data.publicQuestions || data.publicQuestions.length === 0) {
+        setFormError(
+          data.message || `Unable to start exam (HTTP ${res.status}).`
+        );
+        setCheckingStart(false);
+        return;
+      }
+
+      const resolvedConfig = normalizeIntegrityConfig(data.integrityConfig);
+      if (resolvedConfig.fullscreenRequired && document.documentElement.requestFullscreen) {
+        await document.documentElement.requestFullscreen().catch(() => {});
+      }
+
+      setActiveQuestions(data.publicQuestions);
+      setActiveConfig(resolvedConfig);
+      setAttemptId(data.attemptId || "");
+      setSessionToken(data.sessionToken || "");
+      const dur = data.durationSeconds || (meta.durationMinutes || 15) * 60;
+      setTotalDurationSeconds(dur);
+      setSecondsLeft(dur);
+      setPerQSecondsLeft(resolvedConfig.perQuestionTimerSeconds ?? null);
+
+      const now = Date.now();
+      setStartedAtMs(now);
+      activeQStartMsRef.current = now;
+      telemetryRef.current = new Map();
+      autoSubmittedRef.current = false;
+      setAnswers({});
+      setLockedQuestionIds([]);
+      setViolations([]);
+      setMultiSessionConflict(false);
+      setCurrentIdx(0);
+      setStage("running");
+    } catch {
+      setFormError("Network error while initializing exam session.");
+    } finally {
+      setCheckingStart(false);
+    }
+  };
+
+  const handleStartSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError("");
     if (!studentName.trim()) {
@@ -298,43 +583,98 @@ export default function QuizRunner({
       setFormError("Please enter your Register Number to begin the exam.");
       return;
     }
-    if (phone.trim()) {
-      const cleanPhone = phone.replace(/\D/g, "");
-      if (cleanPhone.length < 8) {
-        setFormError(
-          "If entering a phone number, please provide at least 8 digits."
-        );
-        return;
+    if (phone.trim() && phone.replace(/\D/g, "").length < 8) {
+      setFormError(
+        "If entering a phone number, please provide at least 8 digits."
+      );
+      return;
+    }
+
+    const cfg = normalizeIntegrityConfig(meta?.integrityConfig);
+    if (cfg.mode === "proctored" && cfg.aiCameraProctor) {
+      setConsentModalOpen(true);
+      return;
+    }
+
+    await beginServerAttempt(false);
+  };
+
+  const handleRecordViolation = useCallback(
+    (ev: IntegrityViolationEvent) => {
+      setViolations((prev) => [...prev, ev]);
+      const currQ = activeQuestions[currentIdx];
+      if (currQ && (ev.type === "TAB_SWITCH" || ev.type === "WINDOW_BLUR")) {
+        const existing = telemetryRef.current.get(currQ.id) || {
+          questionId: currQ.id,
+          timeSpentMs: 0,
+          answerChanges: 0,
+          focusLossesDuringQuestion: 0,
+          answeredDuringFocusLossMs: 0,
+        };
+        telemetryRef.current.set(currQ.id, {
+          ...existing,
+          focusLossesDuringQuestion:
+            (existing.focusLossesDuringQuestion ?? 0) + 1,
+        });
       }
-    }
-    if (quizQuestions.length === 0) {
-      setFormError(
-        "This paper has no MCQ questions. Please add MCQs before starting."
-      );
-      return;
-    }
+    },
+    [activeQuestions, currentIdx]
+  );
 
-    setCheckingStart(true);
-    const isDuplicate = await checkDuplicateRegisterNumber(
-      paper.id,
-      registerNumber
-    );
-    setCheckingStart(false);
+  const handleProctorCameraViolation = useCallback(
+    (type: IntegrityViolationType, detail: string) => {
+      handleRecordViolation({
+        type,
+        timestampIso: new Date().toISOString(),
+        elapsedSeconds: Math.max(0, Math.round((Date.now() - startedAtMs) / 1000)),
+        detail,
+      });
+    },
+    [handleRecordViolation, startedAtMs]
+  );
 
-    if (isDuplicate) {
-      setFormError(
-        `Register Number "${registerNumber.trim().toUpperCase()}" has already submitted this exam. Duplicate attempts are not allowed.`
-      );
-      return;
-    }
+  const handleFocusStateChange = useCallback(
+    (focused: boolean) => {
+      const currQ = activeQuestions[currentIdx];
+      if (!focused) {
+        focusLostAtMsRef.current = Date.now();
+      } else if (focusLostAtMsRef.current && currQ) {
+        const lostMs = Date.now() - focusLostAtMsRef.current;
+        focusLostAtMsRef.current = null;
+        const existing = telemetryRef.current.get(currQ.id) || {
+          questionId: currQ.id,
+          timeSpentMs: 0,
+          answerChanges: 0,
+          focusLossesDuringQuestion: 0,
+          answeredDuringFocusLossMs: 0,
+        };
+        telemetryRef.current.set(currQ.id, {
+          ...existing,
+          answeredDuringFocusLossMs:
+            (existing.answeredDuringFocusLossMs ?? 0) + lostMs,
+        });
+      }
+    },
+    [activeQuestions, currentIdx]
+  );
 
-    const durationSecs =
-      (paper.durationMinutes || branding.durationMinutes || 15) * 60;
-    setTotalDurationSeconds(durationSecs);
-    setSecondsLeft(durationSecs);
-    setAnswers({});
-    setCurrentIdx(0);
-    setStage("running");
+  const handleSelectOption = (qId: string, optKey: string) => {
+    if (lockedQuestionIds.includes(qId)) return;
+    setAnswers((prev) => {
+      const previousChoice = prev[qId];
+      if (previousChoice && previousChoice !== optKey) {
+        const existing = telemetryRef.current.get(qId) || {
+          questionId: qId,
+          timeSpentMs: 0,
+          answerChanges: 0,
+        };
+        telemetryRef.current.set(qId, {
+          ...existing,
+          answerChanges: existing.answerChanges + 1,
+        });
+      }
+      return { ...prev, [qId]: optKey };
+    });
   };
 
   const handleRetake = () => {
@@ -342,11 +682,36 @@ export default function QuizRunner({
     setAnswers({});
     setCurrentIdx(0);
     setLatestEntry(null);
+    setGradedSolutions([]);
     setFormError("");
+    setViolations([]);
   };
 
+  const sharePaperStub = useMemo<Paper | null>(() => {
+    if (!meta) return null;
+    return {
+      id: meta.paperId,
+      instituteId: meta.instituteId,
+      title: meta.title,
+      examTitle: meta.examTitle,
+      durationMinutes: meta.durationMinutes,
+      maxMarks: meta.maxMarks,
+      language: meta.language,
+      pattern: meta.pattern,
+      courseName: meta.courseName,
+      isPublished: meta.isPublished,
+      markingScheme: {
+        positiveMark: meta.positiveMark,
+        negativeMark: meta.negativeMark,
+      },
+      createdAt: new Date().toISOString(),
+      questions: [],
+    };
+  }, [meta]);
+
   const handleCopyUrl = async () => {
-    const url = buildShareableQuizUrl(paper, branding);
+    if (!sharePaperStub) return;
+    const url = buildShareableQuizUrl(sharePaperStub, branding);
     await navigator.clipboard.writeText(url).catch(() => {});
     setCopiedUrl(true);
     setTimeout(() => setCopiedUrl(false), 2200);
@@ -363,18 +728,18 @@ export default function QuizRunner({
     );
   }
 
-  if (notFound || (standaloneStudentView && paper.isPublished === false)) {
+  if (notFound || !meta || (standaloneStudentView && meta.isPublished === false)) {
     return (
       <div className="mx-auto max-w-lg px-4 py-16 text-center">
         <div className="rounded-lg border border-[#E2E8F0] bg-white p-8 dark:border-slate-800 dark:bg-slate-900">
           <AlertCircle className="mx-auto h-8 w-8 text-slate-400 mb-3 dark:text-slate-100" />
           <h1 className="text-base font-semibold text-[#0F172A] dark:text-white">
-            {paper.isPublished === false && !notFound
+            {meta?.isPublished === false && !notFound
               ? "Mock Test Archived"
               : "Mock Test Not Found"}
           </h1>
           <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-100">
-            {paper.isPublished === false && !notFound
+            {meta?.isPublished === false && !notFound
               ? "This mock test has been archived by the institute and is currently unavailable."
               : "This quiz link may not be synced to Firestore yet or the paper ID is invalid."}
           </p>
@@ -389,12 +754,26 @@ export default function QuizRunner({
     );
   }
 
-  const currentQuestion = quizQuestions[currentIdx];
-  const whatsAppUrl = buildWhatsAppShareUrl(paper, branding);
+  const currentQuestion = activeQuestions[currentIdx];
+  const whatsAppUrl = sharePaperStub
+    ? buildWhatsAppShareUrl(sharePaperStub, branding)
+    : "#";
   const formattedInstituteName = toInstituteTitleCase(branding.instituteName);
-  const shareUrlPath = `/quiz/${paper.id}`;
-  const durationMins =
-    paper.durationMinutes || branding.durationMinutes || 15;
+  const shareUrlPath = `/quiz/${meta.paperId}`;
+  const durationMins = meta.durationMinutes || branding.durationMinutes || 15;
+  const positiveMark = meta.positiveMark ?? 1;
+  const negativeMark = meta.negativeMark ?? 0;
+  const markingBadge =
+    negativeMark > 0
+      ? `+${positiveMark} / -${negativeMark}`
+      : `+${positiveMark} / 0`;
+
+  const modeLabel =
+    activeConfig.mode === "proctored"
+      ? "Proctored Exam"
+      : activeConfig.mode === "strict_mock"
+      ? "Strict Mock"
+      : "Practice Mode";
 
   return (
     <div className="mx-auto w-full max-w-4xl px-4 py-6 sm:px-6">
@@ -429,9 +808,21 @@ export default function QuizRunner({
                 <span className="text-[11px] font-medium text-slate-500 dark:text-slate-100">
                   • {t.onlineMockTest}
                 </span>
+                <span
+                  className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                    activeConfig.mode === "proctored"
+                      ? "bg-red-50 text-red-700 border border-red-200 dark:bg-red-950/60 dark:text-red-200 dark:border-red-800"
+                      : activeConfig.mode === "strict_mock"
+                      ? "bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-950/60 dark:text-amber-200 dark:border-amber-800"
+                      : "bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-200 dark:border-emerald-800"
+                  }`}
+                >
+                  <ShieldCheck className="h-3 w-3" />
+                  {modeLabel}
+                </span>
               </div>
               <p className="text-xs text-slate-600 mt-0.5 dark:text-slate-100">
-                {paper.examTitle || branding.examTitle || paper.title}
+                {meta.examTitle || branding.examTitle || meta.title}
               </p>
             </div>
           </div>
@@ -534,10 +925,10 @@ export default function QuizRunner({
               </span>
               <span>•</span>
               <Link
-                href={`/results/${encodeURIComponent(paper.id)}`}
+                href={`/results/${encodeURIComponent(meta.paperId)}`}
                 className="font-medium text-[#0F172A] hover:underline dark:text-white"
               >
-                View Live Results →
+                View Live Results &amp; Audit →
               </Link>
             </div>
             <span>
@@ -553,7 +944,7 @@ export default function QuizRunner({
       {stage === "intro" && (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
           <form
-            onSubmit={(e) => void handleStart(e)}
+            onSubmit={(e) => void handleStartSubmit(e)}
             className="space-y-5 rounded-lg border border-[#E2E8F0] bg-white p-6 lg:col-span-7 dark:border-slate-800 dark:bg-slate-900"
           >
             <div>
@@ -571,7 +962,7 @@ export default function QuizRunner({
                   {t.questions}
                 </p>
                 <p className="text-lg font-semibold text-[#0F172A] dark:text-white">
-                  {quizQuestions.length}
+                  {meta.questionCount}
                 </p>
               </div>
               <div className="rounded-md border border-[#E2E8F0] bg-[#F8FAFC] p-3 dark:border-slate-700 dark:bg-slate-800">
@@ -591,6 +982,38 @@ export default function QuizRunner({
                 </p>
               </div>
             </div>
+
+            {activeConfig.mode !== "practice" && (
+              <div className="rounded-lg border border-amber-200 bg-amber-50/70 p-3 text-[11px] text-amber-950 dark:border-amber-800/60 dark:bg-amber-950/40 dark:text-amber-100">
+                <strong className="block mb-1">
+                  Exam Integrity Rules ({modeLabel}):
+                </strong>
+                <ul className="list-disc pl-4 space-y-0.5">
+                  {activeConfig.fullscreenRequired && (
+                    <li>Stay in fullscreen mode throughout the exam.</li>
+                  )}
+                  <li>
+                    Tab switching, split-screen, or copy/paste triggers strikes
+                    (auto-submits at {activeConfig.maxViolations} violations).
+                  </li>
+                  {activeConfig.perQuestionTimerSeconds && (
+                    <li>
+                      Per-question limit: {activeConfig.perQuestionTimerSeconds}s
+                      {activeConfig.noBacktrack
+                        ? " (No backtrack once answered/timed out)"
+                        : ""}
+                      .
+                    </li>
+                  )}
+                  {activeConfig.aiCameraProctor && (
+                    <li>
+                      On-device camera check enabled (100% local, zero video
+                      recorded or uploaded).
+                    </li>
+                  )}
+                </ul>
+              </div>
+            )}
 
             <div className="space-y-4">
               <div>
@@ -677,7 +1100,7 @@ export default function QuizRunner({
               {syncSource === "local" && (
                 <button
                   type="button"
-                  onClick={() => setLeaderboard(resetLeaderboard(paper.id))}
+                  onClick={() => setLeaderboard(resetLeaderboard(meta.paperId))}
                   className="text-[11px] font-medium text-slate-400 hover:text-slate-600 dark:text-slate-100 dark:hover:text-white"
                 >
                   {t.reset}
@@ -732,190 +1155,247 @@ export default function QuizRunner({
         </div>
       )}
 
-      {/* STAGE 2: ACTIVE EXAM */}
+      {/* STAGE 2: ACTIVE EXAM (Protected by ExamIntegrityGuard + Optional LocalFaceProctor) */}
       {stage === "running" && currentQuestion && (
-        <div className="space-y-4">
-          {/* Question Number Palette */}
-          <div className="rounded-lg border border-[#E2E8F0] bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900">
-            <div className="flex items-center justify-between text-xs text-slate-500 mb-2 dark:text-slate-100">
-              <span>
-                {t.questionOf}{" "}
-                <strong className="text-[#0F172A] dark:text-white">{currentIdx + 1}</strong>{" "}
-                {t.of} {quizQuestions.length}
-              </span>
-              <span>
-                {t.answered}:{" "}
-                <strong className="text-[#2563EB] dark:text-sky-300">
-                  {Object.keys(answers).length}
-                </strong>
-              </span>
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              {quizQuestions.map((q, idx) => {
-                const isAnswered = Boolean(answers[q.id]);
-                const isCurrent = idx === currentIdx;
-                return (
-                  <button
-                    key={q.id}
-                    type="button"
-                    onClick={() => setCurrentIdx(idx)}
-                    className={`h-8 w-8 rounded-md text-xs font-semibold transition ${
-                      isCurrent
-                        ? "bg-[#0F172A] text-white dark:bg-white dark:text-[#0F172A]"
-                        : isAnswered
-                        ? "bg-[#2563EB] text-white"
-                        : "bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
-                    }`}
-                  >
-                    {idx + 1}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Active Question Card */}
-          <div className="rounded-lg border border-[#E2E8F0] bg-white p-5 sm:p-6 dark:border-slate-800 dark:bg-slate-900">
-            <div className="flex items-center justify-between mb-3">
-              <span className="rounded bg-[#F8FAFC] border border-[#E2E8F0] px-2.5 py-0.5 text-xs font-semibold text-[#0F172A] dark:border-slate-700 dark:bg-slate-800 dark:text-white">
-                Q{currentIdx + 1}
-              </span>
-              <span className="text-xs font-medium text-slate-500 dark:text-slate-100">
-                {negativeMark > 0
-                  ? `+${currentQuestion.marks || positiveMark} / -${negativeMark}`
-                  : `+${currentQuestion.marks || positiveMark}`}
-              </span>
-            </div>
-
-            {(() => {
-              const qLines = getQuestionDisplayLines(currentQuestion);
-              return (
-                <div className="space-y-1.5">
-                  <div className="font-malayalam text-base font-medium text-[#0F172A] sm:text-[17px] dark:text-white">
-                    <MathText text={qLines.primary} />
-                  </div>
-                  {qLines.secondary && (
-                    <div className="text-sm text-slate-600 dark:text-slate-100">
-                      <MathText text={qLines.secondary} />
-                    </div>
-                  )}
-                </div>
-              );
-            })()}
-
-            {currentQuestion.diagram_data_url && (
-              <div className="my-3 flex justify-center rounded-lg border border-[#E2E8F0] bg-white p-2 dark:border-slate-700">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={currentQuestion.diagram_data_url}
-                  alt={`Question ${currentIdx + 1} diagram`}
-                  className="max-h-56 w-auto rounded object-contain bg-white"
-                />
-              </div>
+        <ExamIntegrityGuard
+          active={stage === "running"}
+          config={activeConfig}
+          studentName={studentName}
+          registerNumber={registerNumber.trim().toUpperCase()}
+          phone={phone}
+          startedAtMs={startedAtMs}
+          multiSessionConflict={multiSessionConflict}
+          violations={violations}
+          onRecordViolation={handleRecordViolation}
+          onFocusStateChange={handleFocusStateChange}
+          onAutoSubmit={() => void finalizeQuiz(true)}
+        >
+          {activeConfig.mode === "proctored" &&
+            activeConfig.aiCameraProctor &&
+            cameraConsentAccepted && (
+              <LazyFaceProctor
+                enabled={true}
+                requireCamera={Boolean(activeConfig.requireCamera)}
+                onViolation={handleProctorCameraViolation}
+                onStatusChange={(st) =>
+                  setAiCameraStatus({ active: st.active, reason: st.reason })
+                }
+              />
             )}
 
-            <div className="mt-5 space-y-2.5">
-              {(["A", "B", "C", "D"] as const).map((optKey) => {
-                const selected = answers[currentQuestion.id] === optKey;
-                const optLines = getOptionDisplayLines(currentQuestion, optKey);
-                return (
-                  <button
-                    key={optKey}
-                    type="button"
-                    onClick={() =>
-                      setAnswers((prev) => ({
-                        ...prev,
-                        [currentQuestion.id]: optKey,
-                      }))
-                    }
-                    className={`font-malayalam flex min-h-[52px] w-full items-center gap-3.5 rounded-lg border p-4 text-left text-base sm:text-sm transition active:scale-[0.99] ${
-                      selected
-                        ? "border-[#0F172A] bg-slate-50 font-semibold text-[#0F172A] ring-1 ring-[#0F172A] dark:border-sky-400 dark:bg-slate-800 dark:text-white dark:ring-sky-400"
-                        : "border-[#E2E8F0] bg-white text-slate-700 hover:bg-[#F8FAFC] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800"
-                    }`}
-                  >
-                    <span
-                      className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-xs font-bold ${
-                        selected
-                          ? "bg-[#0F172A] text-white dark:bg-[#2563EB]"
-                          : "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-white"
+          <div className="space-y-4">
+            {/* Question Number Palette */}
+            <div className="rounded-lg border border-[#E2E8F0] bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900">
+              <div className="flex items-center justify-between text-xs text-slate-500 mb-2 dark:text-slate-100">
+                <span>
+                  {t.questionOf}{" "}
+                  <strong className="text-[#0F172A] dark:text-white">
+                    {currentIdx + 1}
+                  </strong>{" "}
+                  {t.of} {activeQuestions.length}
+                </span>
+                <span>
+                  {t.answered}:{" "}
+                  <strong className="text-[#2563EB] dark:text-sky-300">
+                    {Object.keys(answers).length}
+                  </strong>
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {activeQuestions.map((q, idx) => {
+                  const isAnswered = Boolean(answers[q.id]);
+                  const isCurrent = idx === currentIdx;
+                  const isLocked =
+                    activeConfig.noBacktrack &&
+                    (idx < currentIdx || lockedQuestionIds.includes(q.id));
+                  return (
+                    <button
+                      key={q.id}
+                      type="button"
+                      disabled={Boolean(isLocked)}
+                      onClick={() => navigateToQuestion(idx)}
+                      className={`h-8 w-8 rounded-md text-xs font-semibold transition ${
+                        isCurrent
+                          ? "bg-[#0F172A] text-white dark:bg-white dark:text-[#0F172A]"
+                          : isLocked
+                          ? "bg-slate-200 text-slate-400 cursor-not-allowed dark:bg-slate-800 dark:text-slate-500"
+                          : isAnswered
+                          ? "bg-[#2563EB] text-white"
+                          : "bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
                       }`}
                     >
-                      {optKey}
-                    </span>
-                    <span className="leading-snug min-w-0">
-                      <span className="block">
-                        <MathText text={optLines.primary} inline />
-                      </span>
-                      {optLines.secondary && (
-                        <span className="block font-sans text-xs font-normal text-slate-600 dark:text-slate-200 mt-0.5">
-                          <MathText text={optLines.secondary} inline />
-                        </span>
-                      )}
-                    </span>
-                  </button>
-                );
-              })}
+                      {idx + 1}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
-            {/* Sticky Bottom Navigation Footer on Mobile */}
-            <div className="sticky bottom-0 z-20 -mx-5 mt-6 flex flex-wrap items-center justify-between gap-2.5 border-t border-[#E2E8F0] bg-white/95 px-5 py-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] backdrop-blur sm:static sm:mx-0 sm:bg-transparent sm:px-0 sm:pb-0 sm:pt-4 sm:backdrop-blur-none dark:border-slate-700 dark:bg-slate-900/95 sm:dark:bg-transparent">
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  disabled={currentIdx === 0}
-                  onClick={() => setCurrentIdx((i) => Math.max(0, i - 1))}
-                  className="inline-flex min-h-[44px] items-center gap-1 rounded-md border border-[#E2E8F0] bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:hover:bg-slate-700"
-                >
-                  <ChevronLeft className="h-4 w-4" />
-                  {t.prev}
-                </button>
-                {answers[currentQuestion.id] && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setAnswers((prev) => {
-                        const next = { ...prev };
-                        delete next[currentQuestion.id];
-                        return next;
-                      })
-                    }
-                    className="min-h-[44px] rounded-md border border-[#E2E8F0] px-3 py-2 text-xs font-medium text-slate-500 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
-                  >
-                    {t.clear}
-                  </button>
-                )}
+            {/* Active Question Card */}
+            <div className="rounded-lg border border-[#E2E8F0] bg-white p-5 sm:p-6 dark:border-slate-800 dark:bg-slate-900">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                <div className="flex items-center gap-2">
+                  <span className="rounded bg-[#F8FAFC] border border-[#E2E8F0] px-2.5 py-0.5 text-xs font-semibold text-[#0F172A] dark:border-slate-700 dark:bg-slate-800 dark:text-white">
+                    Q{currentIdx + 1}
+                  </span>
+                  {perQSecondsLeft !== null && (
+                    <span
+                      className={`inline-flex items-center gap-1 rounded px-2 py-0.5 font-mono text-xs font-bold ${
+                        perQSecondsLeft <= 10
+                          ? "bg-red-100 text-red-700 animate-pulse"
+                          : "bg-blue-50 text-[#2563EB]"
+                      }`}
+                    >
+                      <Clock className="h-3 w-3" />
+                      {perQSecondsLeft}s
+                    </span>
+                  )}
+                  {activeConfig.noBacktrack && (
+                    <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-slate-400">
+                      <Lock className="h-3 w-3" />
+                      Locked Next
+                    </span>
+                  )}
+                </div>
+                <span className="text-xs font-medium text-slate-500 dark:text-slate-100">
+                  {negativeMark > 0
+                    ? `+${currentQuestion.marks || positiveMark} / -${negativeMark}`
+                    : `+${currentQuestion.marks || positiveMark}`}
+                </span>
               </div>
 
-              <div className="flex items-center gap-2">
-                {currentIdx < quizQuestions.length - 1 && (
+              {(() => {
+                const qLines = getQuestionDisplayLines(currentQuestion);
+                return (
+                  <div className="space-y-1.5">
+                    <div className="font-malayalam text-base font-medium text-[#0F172A] sm:text-[17px] dark:text-white">
+                      <MathText text={qLines.primary} />
+                    </div>
+                    {qLines.secondary && (
+                      <div className="text-sm text-slate-600 dark:text-slate-100">
+                        <MathText text={qLines.secondary} />
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
+              {currentQuestion.diagram_data_url && (
+                <div className="my-3 flex justify-center rounded-lg border border-[#E2E8F0] bg-white p-2 dark:border-slate-700">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={currentQuestion.diagram_data_url}
+                    alt={`Question ${currentIdx + 1} diagram`}
+                    className="max-h-56 w-auto rounded object-contain bg-white"
+                  />
+                </div>
+              )}
+
+              <div className="mt-5 space-y-2.5">
+                {(["A", "B", "C", "D"] as const).map((optKey) => {
+                  const selected = answers[currentQuestion.id] === optKey;
+                  const optLines = getOptionDisplayLines(
+                    currentQuestion,
+                    optKey
+                  );
+                  return (
+                    <button
+                      key={optKey}
+                      type="button"
+                      onClick={() =>
+                        handleSelectOption(currentQuestion.id, optKey)
+                      }
+                      className={`font-malayalam flex min-h-[52px] w-full items-center gap-3.5 rounded-lg border p-4 text-left text-base sm:text-sm transition active:scale-[0.99] ${
+                        selected
+                          ? "border-[#0F172A] bg-slate-50 font-semibold text-[#0F172A] ring-1 ring-[#0F172A] dark:border-sky-400 dark:bg-slate-800 dark:text-white dark:ring-sky-400"
+                          : "border-[#E2E8F0] bg-white text-slate-700 hover:bg-[#F8FAFC] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800"
+                      }`}
+                    >
+                      <span
+                        className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-xs font-bold ${
+                          selected
+                            ? "bg-[#0F172A] text-white dark:bg-[#2563EB]"
+                            : "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-white"
+                        }`}
+                      >
+                        {optKey}
+                      </span>
+                      <span className="leading-snug min-w-0">
+                        <span className="block">
+                          <MathText text={optLines.primary} inline />
+                        </span>
+                        {optLines.secondary && (
+                          <span className="block font-sans text-xs font-normal text-slate-600 dark:text-slate-200 mt-0.5">
+                            <MathText text={optLines.secondary} inline />
+                          </span>
+                        )}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Sticky Bottom Navigation Footer on Mobile */}
+              <div className="sticky bottom-0 z-20 -mx-5 mt-6 flex flex-wrap items-center justify-between gap-2.5 border-t border-[#E2E8F0] bg-white/95 px-5 py-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] backdrop-blur sm:static sm:mx-0 sm:bg-transparent sm:px-0 sm:pb-0 sm:pt-4 sm:backdrop-blur-none dark:border-slate-700 dark:bg-slate-900/95 sm:dark:bg-transparent">
+                <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={() =>
-                      setCurrentIdx((i) =>
-                        Math.min(quizQuestions.length - 1, i + 1)
-                      )
+                    disabled={
+                      currentIdx === 0 || Boolean(activeConfig.noBacktrack)
                     }
-                    className="inline-flex min-h-[44px] items-center gap-1 rounded-md border border-[#E2E8F0] bg-white px-4 py-2 text-xs font-semibold text-[#0F172A] hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:hover:bg-slate-700"
+                    onClick={() => navigateToQuestion(currentIdx - 1)}
+                    className="inline-flex min-h-[44px] items-center gap-1 rounded-md border border-[#E2E8F0] bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:hover:bg-slate-700"
                   >
-                    {t.next}
-                    <ChevronRight className="h-4 w-4" />
+                    <ChevronLeft className="h-4 w-4" />
+                    {t.prev}
                   </button>
-                )}
+                  {answers[currentQuestion.id] && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setAnswers((prev) => {
+                          const next = { ...prev };
+                          delete next[currentQuestion.id];
+                          return next;
+                        })
+                      }
+                      className="min-h-[44px] rounded-md border border-[#E2E8F0] px-3 py-2 text-xs font-medium text-slate-500 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
+                    >
+                      {t.clear}
+                    </button>
+                  )}
+                </div>
 
-                <button
-                  type="button"
-                  disabled={submitting}
-                  onClick={() => void finalizeQuiz()}
-                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-md bg-[#0F172A] px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 dark:bg-[#2563EB] dark:hover:bg-blue-700"
-                >
-                  <Send className="h-3.5 w-3.5" />
-                  {t.submitTest}
-                </button>
+                <div className="flex items-center gap-2">
+                  {currentIdx < activeQuestions.length - 1 && (
+                    <button
+                      type="button"
+                      onClick={() => navigateToQuestion(currentIdx + 1)}
+                      className="inline-flex min-h-[44px] items-center gap-1 rounded-md border border-[#E2E8F0] bg-white px-4 py-2 text-xs font-semibold text-[#0F172A] hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:hover:bg-slate-700"
+                    >
+                      {t.next}
+                      <ChevronRight className="h-4 w-4" />
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={() => void finalizeQuiz(false)}
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-md bg-[#0F172A] px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 dark:bg-[#2563EB] dark:hover:bg-blue-700"
+                  >
+                    {submitting ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Send className="h-3.5 w-3.5" />
+                    )}
+                    {t.submitTest}
+                  </button>
+                </div>
               </div>
             </div>
           </div>
-        </div>
+        </ExamIntegrityGuard>
       )}
 
       {/* STAGE 3: INSTANT SCORECARD & SHARED RANK LIST */}
@@ -929,7 +1409,7 @@ export default function QuizRunner({
                 </p>
                 <h2 className="text-xl font-semibold">{latestEntry.name}</h2>
                 <p className="text-xs text-slate-300 mt-1">
-                  {paper.courseName || paper.pattern} • {t.completedIn}{" "}
+                  {meta.courseName || meta.pattern} • {t.completedIn}{" "}
                   {formatTimer(latestEntry.timeTakenSeconds)}
                 </p>
               </div>
@@ -1060,14 +1540,17 @@ export default function QuizRunner({
             </div>
           </div>
 
-          {/* Detailed Solutions */}
+          {/* Detailed Solutions (Returned STRICTLY after server submission) */}
           <div className="space-y-3">
             <h3 className="text-sm font-semibold text-[#0F172A] dark:text-white">
               {t.detailedSolutions}
             </h3>
-            {quizQuestions.map((q, idx) => {
-              const chosen = answers[q.id];
-              const isCorrect = chosen === q.correctAnswer;
+            {activeQuestions.map((q, idx) => {
+              const sol = gradedSolutions.find((s) => s.id === q.id);
+              const chosen = sol?.chosenDisplayOption || answers[q.id];
+              const correctOpt = sol?.correctDisplayOption || "A";
+              const isCorrect = Boolean(sol?.isCorrect);
+
               return (
                 <div
                   key={q.id}
@@ -1084,7 +1567,7 @@ export default function QuizRunner({
                     ) : isCorrect ? (
                       <span className="inline-flex items-center gap-1 rounded bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-800 border border-emerald-200 dark:border-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-200">
                         <CheckCircle2 className="h-3.5 w-3.5" />
-                        {t.correct} (+{q.marks || positiveMark})
+                        {t.correct} (+{sol?.marks || q.marks || positiveMark})
                       </span>
                     ) : (
                       <span className="inline-flex items-center gap-1 rounded bg-red-50 px-2 py-0.5 text-[11px] font-semibold text-red-800 border border-red-200 dark:border-red-700 dark:bg-red-950/60 dark:text-red-200">
@@ -1124,7 +1607,7 @@ export default function QuizRunner({
 
                   <div className="mt-2.5 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
                     {(["A", "B", "C", "D"] as const).map((key) => {
-                      const isAns = q.correctAnswer === key;
+                      const isAns = correctOpt === key;
                       const isChosenWrong = chosen === key && !isAns;
                       const optLines = getOptionDisplayLines(q, key);
                       return (
@@ -1154,35 +1637,100 @@ export default function QuizRunner({
                     })}
                   </div>
 
-                  {(() => {
-                    const expLines = getExplanationDisplayLines(q);
-                    return (
-                      <div className="font-malayalam mt-2.5 rounded-md bg-[#F8FAFC] p-2.5 text-xs text-slate-700 border border-[#E2E8F0] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100">
-                        <strong className="text-[#0F172A] dark:text-white">
-                          {t.explanation}:
-                        </strong>{" "}
-                        <MathText text={expLines.primary} inline />
-                        {expLines.secondary && (
-                          <div className="mt-1 font-sans text-[11px] text-slate-600 dark:text-slate-200">
-                            <MathText text={expLines.secondary} inline />
-                          </div>
+                  {sol && (
+                    <div className="font-malayalam mt-2.5 rounded-md bg-[#F8FAFC] p-2.5 text-xs text-slate-700 border border-[#E2E8F0] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100">
+                      {(() => {
+                        const expLines = getExplanationDisplayLines({
+                          id: q.id,
+                          question: "",
+                          options: q.options,
+                          correctAnswer: correctOpt,
+                          explanation: sol.explanation,
+                          explanation_ml: sol.explanation_ml,
+                          explanation_en: sol.explanation_en,
+                        });
+                        return (
+                          <>
+                            <strong className="text-[#0F172A] dark:text-white">
+                              {t.explanation}:
+                            </strong>{" "}
+                            <MathText text={expLines.primary} inline />
+                            {expLines.secondary && (
+                              <div className="mt-1 font-sans text-[11px] text-slate-600 dark:text-slate-200">
+                                <MathText text={expLines.secondary} inline />
+                              </div>
+                            )}
+                          </>
+                        );
+                      })()}
+                      {Array.isArray(sol.solution_steps) &&
+                        sol.solution_steps.length > 0 && (
+                          <ol className="mt-2 list-decimal pl-4 space-y-1 border-t border-[#E2E8F0] pt-1.5 text-xs text-slate-700 dark:border-slate-700 dark:text-slate-100">
+                            {sol.solution_steps.map((step, sIdx) => (
+                              <li key={sIdx}>
+                                <MathText text={step} inline />
+                              </li>
+                            ))}
+                          </ol>
                         )}
-                        {Array.isArray(q.solution_steps) &&
-                          q.solution_steps.length > 0 && (
-                            <ol className="mt-2 list-decimal pl-4 space-y-1 border-t border-[#E2E8F0] pt-1.5 text-xs text-slate-700 dark:border-slate-700 dark:text-slate-100">
-                              {q.solution_steps.map((step, sIdx) => (
-                                <li key={sIdx}>
-                                  <MathText text={step} inline />
-                                </li>
-                              ))}
-                            </ol>
-                          )}
-                      </div>
-                    );
-                  })()}
+                    </div>
+                  )}
                 </div>
               );
             })}
+          </div>
+        </div>
+      )}
+
+      {/* Privacy Consent Modal for Opt-In On-Device AI Camera Proctoring */}
+      {consentModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0F172A]/75 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-md rounded-xl border border-[#E2E8F0] bg-white p-6 shadow-2xl dark:border-slate-700 dark:bg-slate-900">
+            <div className="mb-3 flex items-center gap-2.5">
+              <div className="rounded-lg bg-blue-50 p-2 text-[#2563EB] dark:bg-blue-500/20 dark:text-sky-300">
+                <Camera className="h-5 w-5" />
+              </div>
+              <h3 className="text-base font-bold text-[#0F172A] dark:text-white">
+                On-Device Camera Check Consent
+              </h3>
+            </div>
+            <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-200">
+              Your coaching institute enabled <strong>Proctored Exam</strong>{" "}
+              camera verification. Face detection runs{" "}
+              <strong>100% locally on your device</strong> every ~2 seconds —{" "}
+              <strong>no video, audio, or photos are ever uploaded or stored</strong>.
+            </p>
+            <div className="mt-4 flex flex-col gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setConsentModalOpen(false);
+                  void beginServerAttempt(true);
+                }}
+                className="min-h-[44px] w-full rounded-lg bg-[#0F172A] px-4 py-2 text-xs font-bold text-white hover:bg-slate-800 dark:bg-[#2563EB]"
+              >
+                I Consent — Enable Local Camera &amp; Start
+              </button>
+              {!activeConfig.requireCamera && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setConsentModalOpen(false);
+                    void beginServerAttempt(false);
+                  }}
+                  className="min-h-[40px] w-full rounded-lg border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200"
+                >
+                  Continue Without Camera (Fallback)
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setConsentModalOpen(false)}
+                className="text-xs font-medium text-slate-400 hover:text-slate-600 pt-1"
+              >
+                Cancel
+              </button>
+            </div>
           </div>
         </div>
       )}

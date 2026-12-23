@@ -13,6 +13,11 @@ import {
   setDoc,
 } from "firebase/firestore";
 import {
+  extractPaperAnswerKeys,
+  normalizeIntegrityConfig,
+  stripQuestionSecrets,
+} from "@/lib/exam-integrity";
+import {
   getErrorMessage,
   getFirestoreDb,
   isFirebaseConfigured,
@@ -169,6 +174,14 @@ export async function syncPaperToFirestore(
   paper: Paper,
   branding?: InstituteBranding
 ): Promise<boolean> {
+  if (typeof window !== "undefined") {
+    void fetch("/api/quiz/register-local", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ paper }),
+    }).catch(() => {});
+  }
+
   const db = getFirestoreDb();
   if (!db) return false;
 
@@ -185,20 +198,23 @@ export async function syncPaperToFirestore(
     });
 
     const rawQuestions = paper.questions || [];
-    let questionsForMainDoc = rawQuestions;
+    // Public exam document stores stripped questions (NO answer keys or explanations)
+    let publicQuestionsForMainDoc = rawQuestions.map(stripQuestionSecrets);
+    const integrityConfig = normalizeIntegrityConfig(paper.integrityConfig);
 
     const basePaperDoc: Record<string, unknown> = {
       id: paper.id,
       instituteId,
       title: paper.title,
       examTitle: activeBranding.examTitle || paper.title,
-      durationMinutes: activeBranding.durationMinutes || 15,
+      durationMinutes: paper.durationMinutes || activeBranding.durationMinutes || 15,
       maxMarks: activeBranding.maxMarks || rawQuestions.length,
       language: paper.language,
       pattern: paper.pattern,
       courseId: paper.courseId || "",
       courseName: paper.courseName || "",
       subjectMode: paper.subjectMode || "general",
+      integrityConfig,
       isPublished: paper.isPublished ?? true,
       markingScheme: paper.markingScheme || {
         positiveMark: paper.positiveMark ?? 1,
@@ -213,7 +229,7 @@ export async function syncPaperToFirestore(
         (paper.pattern === "Kerala PSC" ? 0.33 : 0),
       sourceSummary: paper.sourceSummary || "",
       usedFallback: Boolean(paper.usedFallback),
-      questions: questionsForMainDoc,
+      questions: publicQuestionsForMainDoc,
       brandingSnapshot: activeBranding,
       createdAt: paper.createdAt,
       updatedAt: new Date().toISOString(),
@@ -229,7 +245,7 @@ export async function syncPaperToFirestore(
     if (serializedSize > 820_000) {
       const diagramEntries: Array<{ questionId: string; dataUrl: string }> =
         [];
-      questionsForMainDoc = rawQuestions.map((q) => {
+      publicQuestionsForMainDoc = publicQuestionsForMainDoc.map((q) => {
         if (q.diagram_data_url) {
           diagramEntries.push({
             questionId: q.id,
@@ -262,12 +278,24 @@ export async function syncPaperToFirestore(
         );
       }
 
-      basePaperDoc.questions = questionsForMainDoc;
+      basePaperDoc.questions = publicQuestionsForMainDoc;
     }
 
     await setDoc(
       doc(db, "papers", paper.id),
       stripUndefined(basePaperDoc) as Record<string, unknown>,
+      { merge: true }
+    );
+
+    // Write answer keys & explanations to separate server-isolated `paper_keys/{paperId}` doc
+    await setDoc(
+      doc(db, "paper_keys", paper.id),
+      stripUndefined({
+        paperId: paper.id,
+        instituteId,
+        keys: extractPaperAnswerKeys(paper),
+        updatedAt: new Date().toISOString(),
+      }) as Record<string, unknown>,
       { merge: true }
     );
     return true;
@@ -384,6 +412,11 @@ export async function fetchPaperFromFirestore(paperId: string): Promise<{
           markingScheme: { positiveMark: pos, negativeMark: neg },
           positiveMark: pos,
           negativeMark: neg,
+          integrityConfig: data.integrityConfig
+            ? normalizeIntegrityConfig(
+                data.integrityConfig as Partial<Paper["integrityConfig"]>
+              )
+            : undefined,
           createdAt: String(data.createdAt || new Date().toISOString()),
           sourceSummary:
             typeof data.sourceSummary === "string"
@@ -394,6 +427,52 @@ export async function fetchPaperFromFirestore(paperId: string): Promise<{
             ? (data.questions as Paper["questions"])
             : [],
         };
+
+        // Re-hydrate answer keys & explanations for Teacher views if `paper_keys/{paperId}` is accessible
+        if (paper.questions.some((q) => !q.correctAnswer)) {
+          try {
+            const keySnap = await getDoc(doc(db, "paper_keys", paperId));
+            if (keySnap.exists()) {
+              const kData = keySnap.data() as {
+                keys?: Record<
+                  string,
+                  {
+                    correctAnswer?: string;
+                    marks?: number;
+                    explanation?: string;
+                    explanation_ml?: string;
+                    explanation_en?: string;
+                    solution_steps?: string[];
+                    source_fact?: string;
+                  }
+                >;
+              };
+              const keysMap = kData?.keys || {};
+              paper.questions = paper.questions.map((q) => {
+                const k = keysMap[q.id];
+                if (!k) return q;
+                return {
+                  ...q,
+                  correctAnswer: k.correctAnswer || q.correctAnswer || "A",
+                  marks: k.marks ?? q.marks,
+                  explanation: k.explanation ?? q.explanation ?? "",
+                  ...(k.explanation_ml
+                    ? { explanation_ml: k.explanation_ml }
+                    : {}),
+                  ...(k.explanation_en
+                    ? { explanation_en: k.explanation_en }
+                    : {}),
+                  ...(Array.isArray(k.solution_steps)
+                    ? { solution_steps: k.solution_steps }
+                    : {}),
+                  ...(k.source_fact ? { source_fact: k.source_fact } : {}),
+                };
+              });
+            }
+          } catch {
+            // Fall back cleanly if client rules disallow reading paper_keys
+          }
+        }
 
         if (
           paper.questions.some(
@@ -651,6 +730,13 @@ export function subscribeToPaperSubmissions(
           timeTakenSeconds: Number(data.timeTakenSeconds ?? 0),
           submittedAt: String(data.submittedAt || new Date().toISOString()),
           pattern: typeof data.pattern === "string" ? data.pattern : "",
+          integrityAudit:
+            data.integrityAudit && typeof data.integrityAudit === "object"
+              ? (data.integrityAudit as Submission["integrityAudit"])
+              : undefined,
+          questionTelemetry: Array.isArray(data.questionTelemetry)
+            ? (data.questionTelemetry as Submission["questionTelemetry"])
+            : undefined,
         };
       });
 
@@ -667,6 +753,39 @@ export function subscribeToPaperSubmissions(
   );
 
   return unsubscribe;
+}
+
+/**
+ * Single-device session lock watcher (`papers/{paperId}/attempts/reg_{norm}.activeSessionToken`).
+ * Triggers `onSessionConflict` immediately if another tab/device takes over the student's exam session.
+ */
+export function subscribeToAttemptSessionLock(
+  paperId: string,
+  registerNumber: string,
+  localSessionToken: string,
+  onSessionConflict: (otherToken: string) => void
+): () => void {
+  const norm = normalizeRegisterNumber(registerNumber);
+  const db = getFirestoreDb();
+  if (!db || !isFirebaseConfigured() || !norm || !localSessionToken) {
+    return () => {};
+  }
+
+  const ref = doc(db, "papers", paperId, "attempts", `reg_${norm}`);
+  return onSnapshot(
+    ref,
+    (snap) => {
+      if (!snap.exists()) return;
+      const data = snap.data() as { activeSessionToken?: string; sessionToken?: string };
+      const remoteToken = data.activeSessionToken || data.sessionToken;
+      if (remoteToken && remoteToken !== localSessionToken) {
+        onSessionConflict(remoteToken);
+      }
+    },
+    () => {
+      // Ignore transient listener errors
+    }
+  );
 }
 
 export async function saveSegregatedNoteToFirestore(

@@ -13,9 +13,13 @@ import {
   MessageCircle,
   Play,
   ScanLine,
+  ShieldCheck,
   Trophy,
 } from "lucide-react";
 import AppShell from "@/components/AppShell";
+import IntegrityAuditDrawer, {
+  getTrustBadgeColors,
+} from "@/components/IntegrityAuditDrawer";
 import RankCardModal from "@/components/RankCardModal";
 import { downloadRankListCsv } from "@/lib/csv";
 import { toInstituteTitleCase } from "@/lib/format";
@@ -50,6 +54,7 @@ function ResultsContent() {
     entry: Submission;
     rank: number;
   } | null>(null);
+  const [auditTarget, setAuditTarget] = useState<Submission | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -300,14 +305,37 @@ function ResultsContent() {
                     </div>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => setRankCardTarget({ entry, rank: idx + 1 })}
-                    className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 dark:border-emerald-500/30 dark:bg-emerald-500/20 dark:text-emerald-200"
-                  >
-                    <MessageCircle className="h-4 w-4" />
-                    Share Rank Card
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {entry.integrityAudit && (
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold ${getTrustBadgeColors(
+                          entry.integrityAudit.trustBand
+                        )}`}
+                      >
+                        <ShieldCheck className="h-3 w-3" />
+                        {entry.integrityAudit.trustScore} (
+                        {entry.integrityAudit.trustBand})
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setAuditTarget(entry)}
+                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-md border border-[#E2E8F0] bg-white px-3 py-1.5 text-xs font-semibold text-[#0F172A] dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                    >
+                      <ShieldCheck className="h-3.5 w-3.5 text-[#2563EB]" />
+                      Audit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setRankCardTarget({ entry, rank: idx + 1 })
+                      }
+                      className="flex flex-1 min-h-[40px] items-center justify-center gap-2 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 dark:border-emerald-500/30 dark:bg-emerald-500/20 dark:text-emerald-200"
+                    >
+                      <MessageCircle className="h-4 w-4" />
+                      Share Rank Card
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>
@@ -324,8 +352,9 @@ function ResultsContent() {
                     <th className="px-4 py-3">Score</th>
                     <th className="px-4 py-3">Correct / Wrong</th>
                     <th className="px-4 py-3">Time</th>
+                    <th className="px-4 py-3">Trust Score</th>
                     <th className="px-4 py-3">Submitted Time</th>
-                    <th className="px-5 py-3 text-right">Rank Card</th>
+                    <th className="px-5 py-3 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#E2E8F0] dark:divide-slate-800">
@@ -355,20 +384,46 @@ function ResultsContent() {
                       <td className="px-4 py-3 font-mono text-slate-600 dark:text-slate-100">
                         {formatMmSs(entry.timeTakenSeconds)}
                       </td>
+                      <td className="px-4 py-3">
+                        {entry.integrityAudit ? (
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold ${getTrustBadgeColors(
+                              entry.integrityAudit.trustBand
+                            )}`}
+                          >
+                            {entry.integrityAudit.trustScore} •{" "}
+                            {entry.integrityAudit.trustBand}
+                          </span>
+                        ) : (
+                          <span className="text-[11px] text-slate-400">
+                            —
+                          </span>
+                        )}
+                      </td>
                       <td className="px-4 py-3 text-slate-500 dark:text-slate-100">
                         {new Date(entry.submittedAt).toLocaleString()}
                       </td>
                       <td className="px-5 py-3 text-right">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setRankCardTarget({ entry, rank: idx + 1 })
-                          }
-                          className="inline-flex min-h-[36px] items-center gap-1.5 rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100 dark:border-emerald-500/30 dark:bg-emerald-500/20 dark:text-emerald-200"
-                        >
-                          <MessageCircle className="h-3.5 w-3.5" />
-                          Share Rank Card
-                        </button>
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setAuditTarget(entry)}
+                            className="inline-flex min-h-[36px] items-center gap-1 rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#0F172A] hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                          >
+                            <ShieldCheck className="h-3.5 w-3.5 text-[#2563EB]" />
+                            Audit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setRankCardTarget({ entry, rank: idx + 1 })
+                            }
+                            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100 dark:border-emerald-500/30 dark:bg-emerald-500/20 dark:text-emerald-200"
+                          >
+                            <MessageCircle className="h-3.5 w-3.5" />
+                            Rank Card
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -387,6 +442,11 @@ function ResultsContent() {
         submission={rankCardTarget?.entry || null}
         rank={rankCardTarget?.rank || 1}
         totalCandidates={submissions.length}
+      />
+
+      <IntegrityAuditDrawer
+        submission={auditTarget}
+        onClose={() => setAuditTarget(null)}
       />
     </div>
   );

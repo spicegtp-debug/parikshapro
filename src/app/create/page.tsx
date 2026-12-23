@@ -28,12 +28,14 @@ import {
   Plus,
   RefreshCw,
   Scissors,
+  ShieldCheck,
   Trash2,
   X,
   Zap,
 } from "lucide-react";
 import AppShell from "@/components/AppShell";
 import DiagramCropModal from "@/components/DiagramCropModal";
+import ExamIntegritySettingsModal from "@/components/ExamIntegritySettingsModal";
 import FreeFormCropModal from "@/components/FreeFormCropModal";
 import MathEditor from "@/components/MathEditor";
 import MathText from "@/components/MathText";
@@ -51,6 +53,7 @@ import {
   getCategoryById,
   getExamPresetById,
 } from "@/lib/exam-presets";
+import { getDefaultIntegrityConfig } from "@/lib/exam-integrity";
 import { syncPaperToFirestore } from "@/lib/firestore-service";
 import {
   DEFAULT_INSTITUTE,
@@ -70,6 +73,7 @@ import {
   saveActivePaper,
 } from "@/lib/storage";
 import {
+  ExamIntegrityConfig,
   ExamLanguage,
   Institute,
   Paper,
@@ -271,6 +275,10 @@ export default function CreatePage() {
   const [categoryId, setCategoryId] = useState<ExamCategoryId>("kerala-psc");
   const [courseId, setCourseId] = useState<string>("psc-ldc");
   const [subjectMode, setSubjectMode] = useState<SubjectMode>("general");
+  const [integrityConfig, setIntegrityConfig] = useState<ExamIntegrityConfig>(
+    () => getDefaultIntegrityConfig("strict_mock")
+  );
+  const [integrityModalOpen, setIntegrityModalOpen] = useState(false);
   const [diagramTarget, setDiagramTarget] = useState<{
     questionId: string;
     questionNumber: number;
@@ -1177,6 +1185,7 @@ export default function CreatePage() {
         },
         positiveMark: marksPerType.mcq || activePreset.positiveMark,
         negativeMark: activePreset.negativeMark,
+        integrityConfig,
         createdAt: new Date().toISOString(),
         sourceSummary:
           filesSummary ||
@@ -2147,6 +2156,47 @@ export default function CreatePage() {
               </div>
             </div>
 
+            {/* Online Quiz Integrity Shield Mode */}
+            <div className="rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-3 dark:border-slate-700 dark:bg-slate-800/70">
+              <div className="flex items-center justify-between gap-2 mb-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0F172A] dark:text-slate-100">
+                  <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
+                  Online Quiz Integrity Mode
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setIntegrityModalOpen(true)}
+                  className="text-[11px] font-semibold text-[#2563EB] dark:text-sky-300 hover:underline"
+                >
+                  Configure →
+                </button>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {(
+                  [
+                    { id: "practice", label: "Practice" },
+                    { id: "strict_mock", label: "Strict Mock" },
+                    { id: "proctored", label: "Proctored" },
+                  ] as const
+                ).map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() =>
+                      setIntegrityConfig(getDefaultIntegrityConfig(m.id))
+                    }
+                    className={`min-h-[36px] rounded-md border px-2 py-1 text-[11px] font-bold transition ${
+                      integrityConfig.mode === m.id
+                        ? "border-[#0F172A] bg-[#0F172A] text-white dark:border-[#2563EB] dark:bg-[#2563EB]"
+                        : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                    }`}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             {error && (
               <div
                 className={`space-y-2.5 rounded-xl border p-3 text-xs ${
@@ -2527,6 +2577,18 @@ export default function CreatePage() {
         sourceFiles={originalSourceFiles}
         onCancel={() => setDiagramTarget(null)}
         onConfirm={handleAttachDiagram}
+      />
+
+      <ExamIntegritySettingsModal
+        key={integrityConfig.mode}
+        open={integrityModalOpen}
+        totalQuestions={count}
+        initialConfig={integrityConfig}
+        onClose={() => setIntegrityModalOpen(false)}
+        onSave={(cfg) => {
+          setIntegrityConfig(cfg);
+          setIntegrityModalOpen(false);
+        }}
       />
 
       {/* Desktop Live Camera Capture Modal */}

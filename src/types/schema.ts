@@ -138,10 +138,111 @@ export interface Paper {
   markingScheme: MarkingScheme;
   positiveMark?: number;
   negativeMark?: number;
+  integrityConfig?: ExamIntegrityConfig;
   createdAt: string;
   sourceSummary?: string;
   usedFallback?: boolean;
   questions: QuestionItem[];
+}
+
+export type ExamIntegrityMode = "practice" | "strict_mock" | "proctored";
+
+export interface ExamIntegrityConfig {
+  mode: ExamIntegrityMode;
+  maxViolations: number;
+  fullscreenRequired: boolean;
+  blockCopyPaste: boolean;
+  shuffleQuestions: boolean;
+  shuffleOptions: boolean;
+  questionPoolSize?: number;
+  perQuestionTimerSeconds?: number;
+  noBacktrack?: boolean;
+  watermarkEnabled: boolean;
+  aiCameraProctor?: boolean;
+  requireCamera?: boolean;
+}
+
+export type IntegrityViolationType =
+  | "TAB_SWITCH"
+  | "WINDOW_BLUR"
+  | "SPLIT_SCREEN_RESIZE"
+  | "FULLSCREEN_EXIT"
+  | "COPY_SHORTCUT"
+  | "MULTI_SESSION_CONFLICT"
+  | "NO_FACE_DETECTED"
+  | "MULTIPLE_FACES_DETECTED"
+  | "CAMERA_OBSCURED"
+  | "LATE_SUBMISSION"
+  | "FAST_ACCURATE_STREAK"
+  | "LOOK_AWAY_SPIKE";
+
+export interface IntegrityViolationEvent {
+  type: IntegrityViolationType;
+  timestampIso: string;
+  elapsedSeconds: number;
+  detail?: string;
+}
+
+export type TrustBand = "Trusted" | "Review" | "Flagged";
+
+export interface QuestionTelemetryItem {
+  questionId: string;
+  timeSpentMs: number;
+  answerChanges: number;
+  focusLossesDuringQuestion?: number;
+  answeredDuringFocusLossMs?: number;
+}
+
+export interface IntegrityAuditSummary {
+  mode: ExamIntegrityMode;
+  trustScore: number;
+  trustBand: TrustBand;
+  violationCount: number;
+  violations: IntegrityViolationEvent[];
+  anomalyFlags: IntegrityViolationType[];
+  avgTimePerQuestionSec?: number;
+  fastestQuestionSec?: number;
+  totalAnswerChanges?: number;
+  lateSubmission?: boolean;
+  lateBySeconds?: number;
+  autoSubmittedByViolation?: boolean;
+  aiCameraActive?: boolean;
+  cameraUnavailableReason?: string;
+  startedAt?: string;
+  expiresAt?: string;
+  sessionToken?: string;
+}
+
+export interface PublicQuizQuestion {
+  id: string;
+  question: string;
+  options: QuestionOptions;
+  questionType?: QuestionType;
+  marks?: number;
+  diagram_data_url?: string;
+  has_diagram?: boolean;
+  question_ml?: string;
+  question_en?: string;
+  options_ml?: string[];
+  options_en?: string[];
+}
+
+export interface QuestionAnswerKeyEntry {
+  correctAnswer: string;
+  marks: number;
+  questionType: QuestionType;
+  explanation: string;
+  explanation_ml?: string;
+  explanation_en?: string;
+  solution_steps?: string[];
+  source_fact?: string;
+}
+
+export interface ServerAnswerKeyDoc {
+  paperId: string;
+  instituteId: string;
+  keys: Record<string, QuestionAnswerKeyEntry>;
+  updatedAt: string;
 }
 
 export interface Submission {
@@ -160,6 +261,8 @@ export interface Submission {
   timeTakenSeconds: number;
   submittedAt: string;
   pattern?: ExamPattern;
+  integrityAudit?: IntegrityAuditSummary;
+  questionTelemetry?: QuestionTelemetryItem[];
 }
 
 export type NoteExamTag =

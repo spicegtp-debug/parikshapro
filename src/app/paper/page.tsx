@@ -25,15 +25,19 @@ import {
   Save,
   ScanLine,
   Share2,
+  ShieldCheck,
+  Shuffle,
   Trash2,
   X,
 } from "lucide-react";
 import AppShell from "@/components/AppShell";
 import BrandingModal from "@/components/BrandingModal";
 import DiagramCropModal from "@/components/DiagramCropModal";
+import ExamIntegritySettingsModal from "@/components/ExamIntegritySettingsModal";
 import MathEditor from "@/components/MathEditor";
 import MathText from "@/components/MathText";
 import OmrSheet from "@/components/OmrSheet";
+import ShuffledSetsPrintView from "@/components/ShuffledSetsPrintView";
 import {
   DeletePaperModal,
   downloadPaperAnswerKey,
@@ -71,6 +75,7 @@ import {
   syncPaperToFirestore,
 } from "@/lib/firestore-service";
 import {
+  ExamIntegrityConfig,
   ExamPaper,
   InstituteBranding,
   QuestionItem,
@@ -89,8 +94,11 @@ function PaperPageContent() {
   const [noSavedPapers, setNoSavedPapers] = useState(false);
   const [savedPapers, setSavedPapers] = useState<ExamPaper[]>([]);
   const [branding, setBranding] = useState<InstituteBranding>(DEFAULT_BRANDING);
-  const [mode, setMode] = useState<"student" | "teacher" | "omr">("student");
+  const [mode, setMode] = useState<"student" | "teacher" | "omr" | "sets">(
+    "student"
+  );
   const [columns, setColumns] = useState<1 | 2>(1);
+  const [integrityModalOpen, setIntegrityModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draftQuestion, setDraftQuestion] = useState<QuestionItem | null>(null);
   const [diagramTarget, setDiagramTarget] = useState<{
@@ -549,9 +557,22 @@ function PaperPageContent() {
                 <Grid2x2Check className="h-3.5 w-3.5" />
                 OMR Sheet (A4)
               </button>
+              <button
+                type="button"
+                onClick={() => setMode("sets")}
+                className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1.5 text-xs font-medium transition ${
+                  mode === "sets"
+                    ? "bg-[#0F172A] text-white dark:bg-[#2563EB]"
+                    : "text-slate-600 hover:text-[#0F172A] dark:text-slate-100 dark:hover:text-white"
+                }`}
+                title="Generate 4 Shuffled Sets (A / B / C / D)"
+              >
+                <Shuffle className="h-3.5 w-3.5" />
+                Sets A–D
+              </button>
             </div>
 
-            {mode !== "omr" && (
+            {mode !== "omr" && mode !== "sets" && (
               <div className="inline-flex rounded-md border border-[#E2E8F0] bg-white p-0.5 dark:border-slate-700 dark:bg-slate-800">
                 <button
                   type="button"
@@ -607,7 +628,7 @@ function PaperPageContent() {
               Brand
             </button>
 
-            {mode !== "omr" && (
+            {mode !== "omr" && mode !== "sets" && (
               <button
                 type="button"
                 onClick={addBlankQuestion}
@@ -617,6 +638,30 @@ function PaperPageContent() {
                 Add Q
               </button>
             )}
+
+            <button
+              type="button"
+              onClick={() => setMode("sets")}
+              className="inline-flex items-center gap-1.5 rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:hover:bg-slate-700"
+              title="Generate 4 Shuffled Sets (A / B / C / D) for offline classrooms"
+            >
+              <Shuffle className="h-3.5 w-3.5 text-[#2563EB]" />
+              Generate 4 Shuffled Sets (A / B / C / D)
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setIntegrityModalOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:hover:bg-slate-700"
+              title="Configure online exam anti-cheat & proctoring mode"
+            >
+              <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
+              {paper.integrityConfig?.mode === "proctored"
+                ? "Proctored"
+                : paper.integrityConfig?.mode === "practice"
+                ? "Practice"
+                : "Strict Mock"}
+            </button>
 
             <button
               type="button"
@@ -790,7 +835,7 @@ function PaperPageContent() {
       {/* Main A4 Sheet Container */}
       <div className="mx-auto w-full max-w-[230mm] px-3 py-6 sm:px-6 print:max-w-none print:p-0">
         {/* Print Mode Toggle Bar right above A4 preview */}
-        {mode !== "omr" && (
+        {mode !== "omr" && mode !== "sets" && (
           <div className="no-print mx-auto mb-4 flex max-w-[210mm] flex-wrap items-center justify-between gap-3 rounded-lg border border-[#E2E8F0] bg-white px-4 py-2.5 dark:border-slate-800 dark:bg-slate-900">
             <div className="flex items-center gap-2 text-xs">
               <Printer className="h-4 w-4 text-slate-500 dark:text-slate-100" />
@@ -825,7 +870,13 @@ function PaperPageContent() {
           </div>
         )}
 
-        {mode === "omr" ? (
+        {mode === "sets" ? (
+          <ShuffledSetsPrintView
+            paper={paper}
+            branding={branding}
+            onClose={() => setMode("student")}
+          />
+        ) : mode === "omr" ? (
           <div className="space-y-4">
             <div className="no-print mx-auto flex max-w-[210mm] flex-wrap items-center justify-between gap-3 rounded-lg border border-[#E2E8F0] bg-white px-4 py-3 dark:border-slate-800 dark:bg-slate-900">
               <div className="flex items-center gap-3">
@@ -1633,6 +1684,22 @@ function PaperPageContent() {
         sourceFiles={[]}
         onCancel={() => setDiagramTarget(null)}
         onConfirm={handleAttachDiagram}
+      />
+
+      <ExamIntegritySettingsModal
+        key={paper.id}
+        open={integrityModalOpen}
+        totalQuestions={paper.questions.length}
+        initialConfig={paper.integrityConfig}
+        onClose={() => setIntegrityModalOpen(false)}
+        onSave={(cfg: ExamIntegrityConfig) => {
+          const updated: ExamPaper = { ...paper, integrityConfig: cfg };
+          setPaper(updated);
+          saveActivePaper(updated);
+          void syncPaperToFirestore(updated, branding);
+          setIntegrityModalOpen(false);
+          showToast(`Integrity mode set to ${cfg.mode}`);
+        }}
       />
 
       <PaperToast message={toastMsg} />

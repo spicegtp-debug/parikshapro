@@ -1,4 +1,5 @@
 export type {
+  ExamIntegrityConfig,
   ExamLanguage,
   ExamPattern,
   Institute,
