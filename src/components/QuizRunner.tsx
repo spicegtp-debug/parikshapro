@@ -24,6 +24,7 @@ import {
   User,
   XCircle,
 } from "lucide-react";
+import MathText from "@/components/MathText";
 import {
   getExplanationDisplayLines,
   getOptionDisplayLines,
@@ -790,17 +791,28 @@ export default function QuizRunner({
               const qLines = getQuestionDisplayLines(currentQuestion);
               return (
                 <div className="space-y-1.5">
-                  <p className="font-malayalam whitespace-pre-line text-base font-medium text-[#0F172A] sm:text-[17px] dark:text-white">
-                    {qLines.primary}
-                  </p>
+                  <div className="font-malayalam text-base font-medium text-[#0F172A] sm:text-[17px] dark:text-white">
+                    <MathText text={qLines.primary} />
+                  </div>
                   {qLines.secondary && (
-                    <p className="whitespace-pre-line text-sm text-slate-600 dark:text-slate-100">
-                      {qLines.secondary}
-                    </p>
+                    <div className="text-sm text-slate-600 dark:text-slate-100">
+                      <MathText text={qLines.secondary} />
+                    </div>
                   )}
                 </div>
               );
             })()}
+
+            {currentQuestion.diagram_data_url && (
+              <div className="my-3 flex justify-center rounded-lg border border-[#E2E8F0] bg-white p-2 dark:border-slate-700">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={currentQuestion.diagram_data_url}
+                  alt={`Question ${currentIdx + 1} diagram`}
+                  className="max-h-56 w-auto rounded object-contain bg-white"
+                />
+              </div>
+            )}
 
             <div className="mt-5 space-y-2.5">
               {(["A", "B", "C", "D"] as const).map((optKey) => {
@@ -832,10 +844,12 @@ export default function QuizRunner({
                       {optKey}
                     </span>
                     <span className="leading-snug min-w-0">
-                      <span className="block">{optLines.primary}</span>
+                      <span className="block">
+                        <MathText text={optLines.primary} inline />
+                      </span>
                       {optLines.secondary && (
                         <span className="block font-sans text-xs font-normal text-slate-600 dark:text-slate-200 mt-0.5">
-                          {optLines.secondary}
+                          <MathText text={optLines.secondary} inline />
                         </span>
                       )}
                     </span>
@@ -1085,17 +1099,28 @@ export default function QuizRunner({
                     const qLines = getQuestionDisplayLines(q);
                     return (
                       <div>
-                        <p className="font-malayalam whitespace-pre-line text-sm font-medium text-[#0F172A] dark:text-white">
-                          {qLines.primary}
-                        </p>
+                        <div className="font-malayalam text-sm font-medium text-[#0F172A] dark:text-white">
+                          <MathText text={qLines.primary} />
+                        </div>
                         {qLines.secondary && (
-                          <p className="mt-0.5 whitespace-pre-line text-xs text-slate-600 dark:text-slate-100">
-                            {qLines.secondary}
-                          </p>
+                          <div className="mt-0.5 text-xs text-slate-600 dark:text-slate-100">
+                            <MathText text={qLines.secondary} />
+                          </div>
                         )}
                       </div>
                     );
                   })()}
+
+                  {q.diagram_data_url && (
+                    <div className="my-2 flex justify-center rounded border border-[#E2E8F0] bg-white p-1.5 dark:border-slate-700">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={q.diagram_data_url}
+                        alt={`Question ${idx + 1} diagram`}
+                        className="max-h-44 w-auto rounded object-contain bg-white"
+                      />
+                    </div>
+                  )}
 
                   <div className="mt-2.5 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
                     {(["A", "B", "C", "D"] as const).map((key) => {
@@ -1115,10 +1140,12 @@ export default function QuizRunner({
                         >
                           <span className="font-semibold shrink-0">({key})</span>
                           <div className="min-w-0">
-                            <span className="block">{optLines.primary}</span>
+                            <span className="block">
+                              <MathText text={optLines.primary} inline />
+                            </span>
                             {optLines.secondary && (
                               <span className="block font-sans text-[11px] font-normal opacity-90">
-                                {optLines.secondary}
+                                <MathText text={optLines.secondary} inline />
                               </span>
                             )}
                           </div>
@@ -1134,12 +1161,22 @@ export default function QuizRunner({
                         <strong className="text-[#0F172A] dark:text-white">
                           {t.explanation}:
                         </strong>{" "}
-                        <span>{expLines.primary}</span>
+                        <MathText text={expLines.primary} inline />
                         {expLines.secondary && (
-                          <p className="mt-1 font-sans text-[11px] text-slate-600 dark:text-slate-200">
-                            {expLines.secondary}
-                          </p>
+                          <div className="mt-1 font-sans text-[11px] text-slate-600 dark:text-slate-200">
+                            <MathText text={expLines.secondary} inline />
+                          </div>
                         )}
+                        {Array.isArray(q.solution_steps) &&
+                          q.solution_steps.length > 0 && (
+                            <ol className="mt-2 list-decimal pl-4 space-y-1 border-t border-[#E2E8F0] pt-1.5 text-xs text-slate-700 dark:border-slate-700 dark:text-slate-100">
+                              {q.solution_steps.map((step, sIdx) => (
+                                <li key={sIdx}>
+                                  <MathText text={step} inline />
+                                </li>
+                              ))}
+                            </ol>
+                          )}
                       </div>
                     );
                   })()}

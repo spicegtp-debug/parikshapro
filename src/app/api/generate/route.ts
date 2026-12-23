@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from "next/server";
-import { GoogleGenerativeAI } from "@google/generative-ai";
 import { formatPairedText } from "@/lib/bilingual";
 import { ExamCoursePreset, getExamPresetById } from "@/lib/exam-presets";
 import { fetchInstituteFromFirestore } from "@/lib/firestore-service";
@@ -11,6 +10,10 @@ import {
   TRANSIENT_RETRY_DELAY_MS,
 } from "@/lib/gemini";
 import { runZeroCostOcr, type SarvamContentType } from "@/lib/free-ocr";
+import {
+  repairEscapedLatexControlChars,
+  sanitizeQuestionLatex,
+} from "@/lib/latex-sanitizer";
 import { assessOcrTextQuality } from "@/lib/ocr-quality";
 import { checkAndConsumeDemoQuota } from "@/lib/rate-limit";
 import { evaluateTrialSubscription } from "@/lib/trial";
@@ -21,6 +24,7 @@ import {
   OptionKey,
   QuestionItem,
   QuestionType,
+  SubjectMode,
 } from "@/types/schema";
 
 export const maxDuration = 60;
@@ -40,6 +44,7 @@ interface GeneratePayload {
   language?: ExamLanguage;
   pattern?: ExamPattern;
   courseId?: string;
+  subjectMode?: SubjectMode;
   instituteId?: string;
   email?: string;
   subscription?: Partial<InstituteSubscription>;
@@ -461,7 +466,17 @@ function sanitizeQuestions(
         ? formatPairedText(expMl, expEn)
         : rawExp || expMl || expEn || (sourceFact ? `Ref: ${sourceFact}` : "");
 
-    sanitized.push({
+    const solutionSteps = Array.isArray(item.solution_steps)
+      ? item.solution_steps
+          .map((step) =>
+            typeof step === "string"
+              ? repairEscapedLatexControlChars(step.trim())
+              : ""
+          )
+          .filter(Boolean)
+      : [];
+
+    const normalizedQuestion = sanitizeQuestionLatex({
       id: `${prefix}-${sanitized.length + 1}`,
       question: combinedQuestion,
       options,
@@ -472,6 +487,7 @@ function sanitizeQuestions(
       ...(sourceFact ? { source_fact: sourceFact } : {}),
       ...(verifiedOptionText ? { correct_option_text: verifiedOptionText } : {}),
       ...(verifiedLetter ? { answer_letter: verifiedLetter } : {}),
+      ...(solutionSteps.length > 0 ? { solution_steps: solutionSteps } : {}),
       ...(qMl && qEn ? { question_ml: qMl, question_en: qEn } : {}),
       ...(questionType === "mcq" && hasPairedOpts
         ? { options_ml: optsMl, options_en: optsEn }
@@ -481,6 +497,8 @@ function sanitizeQuestions(
         ? { explanation_ml: expMl, explanation_en: expEn }
         : {}),
     });
+
+    sanitized.push(normalizedQuestion);
   }
 
   return sanitized;
@@ -696,6 +714,12 @@ function reconcileTotalMarks(
   return items;
 }
 
+function escapeInvalidJsonBackslashes(jsonStr: string): string {
+  // Preserve valid JSON escapes (\", \\, \/, \b, \f, \n, \r, \t, \uXXXX);
+  // double-escape raw LaTeX escapes like \ce, \sqrt, \frac, \alpha that break JSON.parse.
+  return jsonStr.replace(/\\([^"\\/bfnrtu])/g, "\\\\$1");
+}
+
 function extractJsonArray(rawText: string): unknown[] {
   let cleaned = rawText.trim();
   const fencedMatch = cleaned.match(/```(?:json)?\s*([\s\S]*?)```/i);
@@ -713,17 +737,21 @@ function extractJsonArray(rawText: string): unknown[] {
   try {
     parsed = JSON.parse(cleaned);
   } catch {
-    const candidates: string[] = [];
+    const candidates: string[] = [escapeInvalidJsonBackslashes(cleaned)];
     const firstBrace = cleaned.indexOf("{");
     const lastBrace = cleaned.lastIndexOf("}");
     const firstBracket = cleaned.indexOf("[");
     const lastBracket = cleaned.lastIndexOf("]");
 
     if (firstBrace !== -1 && lastBrace > firstBrace) {
-      candidates.push(cleaned.slice(firstBrace, lastBrace + 1));
+      const slice = cleaned.slice(firstBrace, lastBrace + 1);
+      candidates.push(slice);
+      candidates.push(escapeInvalidJsonBackslashes(slice));
     }
     if (firstBracket !== -1 && lastBracket > firstBracket) {
-      candidates.push(cleaned.slice(firstBracket, lastBracket + 1));
+      const slice = cleaned.slice(firstBracket, lastBracket + 1);
+      candidates.push(slice);
+      candidates.push(escapeInvalidJsonBackslashes(slice));
     }
 
     let recovered = false;
@@ -750,6 +778,105 @@ function extractJsonArray(rawText: string): unknown[] {
     return (parsed as { questions: unknown[] }).questions;
   }
   throw new Error("Model output did not contain a questions array.");
+}
+
+interface GeminiRestCandidatePart {
+  text?: string;
+  thought?: boolean;
+}
+
+interface GeminiRestResponse {
+  candidates?: Array<{
+    content?: {
+      parts?: GeminiRestCandidatePart[];
+    };
+  }>;
+  error?: {
+    code?: number;
+    message?: string;
+    status?: string;
+  };
+}
+
+async function callGeminiV1BetaJson({
+  geminiApiKey,
+  modelName,
+  prompt,
+  temperature,
+  maxOutputTokens,
+  timeoutMs = 40000,
+}: {
+  geminiApiKey: string;
+  modelName: string;
+  prompt: string;
+  temperature: number;
+  maxOutputTokens: number;
+  timeoutMs?: number;
+}): Promise<string> {
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+    modelName
+  )}:generateContent?key=${encodeURIComponent(geminiApiKey)}`;
+  const thinkingLevel =
+    modelName === "gemini-3.5-flash-lite" ? "minimal" : "low";
+
+  const makeBody = (includeThinkingConfig: boolean) => ({
+    contents: [{ role: "user", parts: [{ text: prompt }] }],
+    generationConfig: {
+      responseMimeType: "application/json",
+      temperature,
+      maxOutputTokens,
+      ...(includeThinkingConfig ? { thinkingConfig: { thinkingLevel } } : {}),
+    },
+  });
+
+  const runFetch = async (includeThinkingConfig: boolean) => {
+    const res = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(makeBody(includeThinkingConfig)),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    const rawBody = await res.text();
+    let parsedBody: GeminiRestResponse | null = null;
+    try {
+      parsedBody = rawBody ? (JSON.parse(rawBody) as GeminiRestResponse) : null;
+    } catch {
+      parsedBody = null;
+    }
+    return { res, rawBody, parsedBody };
+  };
+
+  let attemptRes = await runFetch(true);
+  if (
+    attemptRes.res.status === 400 &&
+    /thinking/i.test(attemptRes.parsedBody?.error?.message || attemptRes.rawBody)
+  ) {
+    attemptRes = await runFetch(false);
+  }
+
+  if (!attemptRes.res.ok) {
+    const msg =
+      attemptRes.parsedBody?.error?.message ||
+      attemptRes.rawBody.slice(0, 240) ||
+      `HTTP ${attemptRes.res.status}`;
+    const err = new Error(
+      `[Gemini ${modelName}] HTTP ${attemptRes.res.status}: ${msg}`
+    ) as Error & { status?: number };
+    err.status = attemptRes.res.status;
+    throw err;
+  }
+
+  const parts = attemptRes.parsedBody?.candidates?.[0]?.content?.parts || [];
+  const textOut = parts
+    .filter((p) => !p.thought && typeof p.text === "string")
+    .map((p) => p.text)
+    .join("")
+    .trim();
+
+  if (!textOut) {
+    throw new Error(`[Gemini ${modelName}] Empty JSON candidate response.`);
+  }
+  return textOut;
 }
 
 const MALAYALAM_STRICT_RULE =
@@ -788,22 +915,19 @@ async function enforceMalayalamPurity({
   );
 
   const rewritePrompt = `You are a Malayalam language proofreader. ${MALAYALAM_STRICT_RULE} Return ONLY raw JSON {"questions":[...]} with NO markdown.
-Rewrite Malayalam text fields strictly in pure Malayalam script (മലയാളം, Unicode U+0D00-U+0D7F) and English technical terms only. Remove ALL Hindi/Devanagari, Tamil, Gujarati, Bengali, Gurmukhi, Oriya, Telugu, and Kannada characters. Keep English fields in English, keep "source_fact", "questionType", "marks", and "answer_letter" unchanged, and ensure "correct_option_text" still matches the exact text of the winning option.
+Rewrite Malayalam text fields strictly in pure Malayalam script (മലയാളം, Unicode U+0D00-U+0D7F) and English technical terms only. Remove ALL Hindi/Devanagari, Tamil, Gujarati, Bengali, Gurmukhi, Oriya, Telugu, and Kannada characters. Keep English fields in English, keep any $...$ LaTeX / \\ce{...} chemistry formulas, "solution_steps", "source_fact", "questionType", "marks", and "answer_letter" intact, and ensure "correct_option_text" still matches the exact text of the winning option.
 ${JSON.stringify({ questions })}`;
 
   let candidate = questions;
   try {
-    const genAI = new GoogleGenerativeAI(geminiApiKey);
-    const model = genAI.getGenerativeModel({
-      model: GEMINI_MODEL_CHAIN[0],
-      generationConfig: {
-        responseMimeType: "application/json",
-        temperature: 0.2,
-        maxOutputTokens: 3200,
-      },
+    const rawRewrite = await callGeminiV1BetaJson({
+      geminiApiKey,
+      modelName: GEMINI_MODEL_CHAIN[0],
+      prompt: rewritePrompt,
+      temperature: 0.2,
+      maxOutputTokens: 3400,
     });
-    const res = await model.generateContent([rewritePrompt]);
-    const parsed = extractJsonArray(res.response.text());
+    const parsed = extractJsonArray(rawRewrite);
     const cleaned = sanitizeQuestions(
       parsed,
       preset,
@@ -828,6 +952,7 @@ async function generateBatch({
   text,
   language,
   preset,
+  subjectMode,
   allowedFormats,
   marksPerType,
   totalMarks,
@@ -839,6 +964,7 @@ async function generateBatch({
   text: string;
   language: ExamLanguage;
   preset: ExamCoursePreset;
+  subjectMode: SubjectMode;
   allowedFormats: QuestionType[];
   marksPerType: Partial<Record<QuestionType, number>>;
   totalMarks?: number;
@@ -881,17 +1007,25 @@ async function generateBatch({
     })
     .join(", ");
 
+  const latexRules =
+    "LATEX & CHEMISTRY: Write all equations, fractions, powers, roots, Greek symbols, and scientific units using KaTeX $...$ (inline) or $$...$$ (display), e.g., $x = \\\\frac{-b \\\\pm \\\\sqrt{b^2-4ac}}{2a}$, $10^{-3}\\\\text{ mol L}^{-1}$. Write all chemical formulas, ions, and reactions using mhchem inside $...$, e.g., $\\\\ce{2H2 + O2 -> 2H2O}$, $\\\\ce{SO4^{2-}}$. Double-escape all backslashes in JSON strings.";
+
+  const pcmStepRules =
+    subjectMode === "pcm_numerical"
+      ? `PCM NUMERICAL MODE ACTIVE: For every physics/chemistry/math numerical, equation, or reaction problem, populate "solution_steps" as an array of 4-5 clear step strings following ["Given: ...", "Formula: $...$", "Substitution: $...$", "Calculation: $...$", "Final Answer: ..."] using KaTeX $...$ and \\\\ce{...}.`
+      : `If a question involves a multi-step calculation or chemical equation, you may optionally include concise "solution_steps": ["Given: ...", "Formula: $...$", "Final Answer: ..."].`;
+
   const formatRulesGuide = isBilingualPaired
     ? `Formats: ${formatLabels}.${
         typeof totalMarks === "number" && totalMarks > 0 && totalBatches === 1
           ? ` Total marks:${totalMarks}.`
           : ""
-      } STRICT RULES: (1) Generate questions STRICTLY from the provided Source text ONLY — do NOT invent outside GK facts when Source text is provided. (2) For mcq fill 4 distinct options in options_ml[0..3] and options_en[0..3], include exact "source_fact" copied from Source, set "correct_option_text" to the EXACT verbatim winning string from options_en or options_ml, and set "answer_letter" strictly to "A"|"B"|"C"|"D" matching its 0-based index (0=A,1=B,2=C,3=D). (3) For non-mcq leave options_ml/options_en [] & put model answer in "correct_option_text".`
+      } STRICT RULES: (1) Generate questions STRICTLY from the provided Source text ONLY — do NOT invent outside GK facts when Source text is provided. (2) For mcq fill 4 distinct options in options_ml[0..3] and options_en[0..3], include exact "source_fact" copied from Source, set "correct_option_text" to the EXACT verbatim winning string from options_en or options_ml, and set "answer_letter" strictly to "A"|"B"|"C"|"D" matching its 0-based index (0=A,1=B,2=C,3=D). (3) For non-mcq leave options_ml/options_en [] & put model answer in "correct_option_text". ${latexRules} ${pcmStepRules}`
     : `Formats: ${formatLabels}.${
         typeof totalMarks === "number" && totalMarks > 0 && totalBatches === 1
           ? ` Total marks:${totalMarks}.`
           : ""
-      } STRICT RULES: (1) Generate questions STRICTLY from the provided Source text ONLY — do NOT invent outside GK facts when Source text is provided. (2) For mcq fill 4 distinct strings in options[0..3], include exact "source_fact" copied from Source, set "correct_option_text" to the EXACT verbatim winning string from options[0..3], and set "answer_letter" strictly to "A"|"B"|"C"|"D" matching its 0-based index (0=A,1=B,2=C,3=D). (3) For non-mcq leave options [] & put model answer in "correct_option_text".`;
+      } STRICT RULES: (1) Generate questions STRICTLY from the provided Source text ONLY — do NOT invent outside GK facts when Source text is provided. (2) For mcq fill 4 distinct strings in options[0..3], include exact "source_fact" copied from Source, set "correct_option_text" to the EXACT verbatim winning string from options[0..3], and set "answer_letter" strictly to "A"|"B"|"C"|"D" matching its 0-based index (0=A,1=B,2=C,3=D). (3) For non-mcq leave options [] & put model answer in "correct_option_text". ${latexRules} ${pcmStepRules}`;
 
   const compactGuide = preset.aiPromptGuide.slice(0, 220);
   const compactText = text.slice(0, 4000);
@@ -900,10 +1034,14 @@ async function generateBatch({
     preset,
     marksPerType
   );
+  const solutionStepsSchemaBit =
+    subjectMode === "pcm_numerical"
+      ? `,"solution_steps":["Given: ...","Formula: $...$","Substitution: $...$","Calculation: $...$","Final Answer: ..."]`
+      : "";
 
   const jsonSchemaTemplate = isBilingualPaired
-    ? `{"questions":[{"question_ml":"...","question_en":"...","options_ml":["...","...","...","..."],"options_en":["...","...","...","..."],"source_fact":"exact quote from Source","correct_option_text":"verbatim winning option text","answer_letter":"A|B|C|D","explanation_ml":"...","explanation_en":"...","questionType":"${allowedFormats[0]}","marks":${defaultFirstMark}}]}`
-    : `{"questions":[{"question":"...","options":["...","...","...","..."],"source_fact":"exact quote from Source","correct_option_text":"verbatim winning option text","answer_letter":"A|B|C|D","explanation":"...","questionType":"${allowedFormats[0]}","marks":${defaultFirstMark}}]}`;
+    ? `{"questions":[{"question_ml":"...","question_en":"...","options_ml":["...","...","...","..."],"options_en":["...","...","...","..."],"source_fact":"exact quote from Source","correct_option_text":"verbatim winning option text","answer_letter":"A|B|C|D","explanation_ml":"...","explanation_en":"..."${solutionStepsSchemaBit},"questionType":"${allowedFormats[0]}","marks":${defaultFirstMark}}]}`
+    : `{"questions":[{"question":"...","options":["...","...","...","..."],"source_fact":"exact quote from Source","correct_option_text":"verbatim winning option text","answer_letter":"A|B|C|D","explanation":"..."${solutionStepsSchemaBit},"questionType":"${allowedFormats[0]}","marks":${defaultFirstMark}}]}`;
 
   const prompt = `${systemInstruction}
 ${batchNote} ${languageGuide}
@@ -914,34 +1052,36 @@ ${jsonSchemaTemplate}
 Source: ${compactText}`;
 
   const tokensPerQuestion =
-    language === "Bilingual"
+    subjectMode === "pcm_numerical"
+      ? language === "Bilingual"
+        ? 460
+        : 340
+      : language === "Bilingual"
       ? 380
       : allowedFormats.includes("essay") || allowedFormats.includes("short")
-      ? 250
-      : 210;
+      ? 260
+      : 220;
   const maxOutputTokens = Math.min(
-    isBilingualPaired ? 4500 : 3400,
-    Math.max(isBilingualPaired ? 1600 : 1100, batchCount * tokensPerQuestion + 400)
+    subjectMode === "pcm_numerical" || isBilingualPaired ? 5200 : 3600,
+    Math.max(
+      subjectMode === "pcm_numerical" || isBilingualPaired ? 1800 : 1200,
+      batchCount * tokensPerQuestion + 450
+    )
   );
 
   let lastError: unknown = new Error("Gemini generation failed.");
-  const genAI = new GoogleGenerativeAI(geminiApiKey);
 
-  // Stage 2: Text-only generation using gemini-3.8-flash (primary) -> gemini-3.5-flash-lite (fast backup)
+  // Stage 2: Text-only generation using Gemini v1beta REST (gemini-3.8-flash thinkingLevel:"low" -> gemini-3.5-flash-lite thinkingLevel:"minimal")
   for (const modelName of GEMINI_MODEL_CHAIN) {
-    const model = genAI.getGenerativeModel({
-      model: modelName,
-      generationConfig: {
-        responseMimeType: "application/json",
-        temperature: 0.25,
-        maxOutputTokens,
-      },
-    });
-
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        const result = await model.generateContent(prompt);
-        const responseText = result.response.text();
+        const responseText = await callGeminiV1BetaJson({
+          geminiApiKey,
+          modelName,
+          prompt,
+          temperature: 0.25,
+          maxOutputTokens,
+        });
         const rawItems = extractJsonArray(responseText);
         const questions = sanitizeQuestions(
           rawItems,
@@ -1144,6 +1284,8 @@ export async function POST(request: NextRequest) {
 
   const language = payload.language || "Malayalam";
   const preset = getExamPresetById(payload.courseId);
+  const subjectMode: SubjectMode =
+    payload.subjectMode === "pcm_numerical" ? "pcm_numerical" : "general";
   const count = payload.count || 5;
   const allowedFormats =
     payload.formats && payload.formats.length > 0
@@ -1324,6 +1466,7 @@ export async function POST(request: NextRequest) {
         text,
         language,
         preset,
+        subjectMode,
         allowedFormats,
         marksPerType,
         totalMarks,

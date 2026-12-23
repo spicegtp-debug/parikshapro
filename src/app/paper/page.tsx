@@ -15,6 +15,7 @@ import {
   FolderOpen,
   GraduationCap,
   Grid2x2Check,
+  ImagePlus,
   Loader2,
   MessageCircle,
   Plus,
@@ -29,6 +30,9 @@ import {
 } from "lucide-react";
 import AppShell from "@/components/AppShell";
 import BrandingModal from "@/components/BrandingModal";
+import DiagramCropModal from "@/components/DiagramCropModal";
+import MathEditor from "@/components/MathEditor";
+import MathText from "@/components/MathText";
 import OmrSheet from "@/components/OmrSheet";
 import {
   DeletePaperModal,
@@ -89,6 +93,10 @@ function PaperPageContent() {
   const [columns, setColumns] = useState<1 | 2>(1);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draftQuestion, setDraftQuestion] = useState<QuestionItem | null>(null);
+  const [diagramTarget, setDiagramTarget] = useState<{
+    questionId: string;
+    questionNumber: number;
+  } | null>(null);
   const [brandModalOpen, setBrandModalOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
@@ -255,6 +263,53 @@ function PaperPageContent() {
     saveActivePaper(updatedPaper);
     void syncPaperToFirestore(updatedPaper, branding);
     if (editingId === id) cancelEdit();
+  };
+
+  const handleAttachDiagram = (dataUrl: string) => {
+    if (!diagramTarget) return;
+    const updatedPaper: ExamPaper = {
+      ...paper,
+      questions: paper.questions.map((q) =>
+        q.id === diagramTarget.questionId
+          ? { ...q, diagram_data_url: dataUrl, has_diagram: true }
+          : q
+      ),
+    };
+    setPaper(updatedPaper);
+    saveActivePaper(updatedPaper);
+    void syncPaperToFirestore(updatedPaper, branding);
+    if (draftQuestion && draftQuestion.id === diagramTarget.questionId) {
+      setDraftQuestion({
+        ...draftQuestion,
+        diagram_data_url: dataUrl,
+        has_diagram: true,
+      });
+    }
+    setDiagramTarget(null);
+    showToast("Diagram attached");
+  };
+
+  const handleRemoveDiagram = (questionId: string) => {
+    const updatedPaper: ExamPaper = {
+      ...paper,
+      questions: paper.questions.map((q) => {
+        if (q.id !== questionId) return q;
+        const next = { ...q };
+        delete next.diagram_data_url;
+        delete next.has_diagram;
+        return next;
+      }),
+    };
+    setPaper(updatedPaper);
+    saveActivePaper(updatedPaper);
+    void syncPaperToFirestore(updatedPaper, branding);
+    if (draftQuestion && draftQuestion.id === questionId) {
+      const nextDraft = { ...draftQuestion };
+      delete nextDraft.diagram_data_url;
+      delete nextDraft.has_diagram;
+      setDraftQuestion(nextDraft);
+    }
+    showToast("Diagram removed");
   };
 
   const addBlankQuestion = () => {
@@ -1026,52 +1081,77 @@ function PaperPageContent() {
 
                       {hasStructuredBilingualFields(draftQuestion) ? (
                         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                          <div>
-                            <label className="block text-[10px] font-semibold text-slate-600 mb-1">
-                              Question (Malayalam)
-                            </label>
-                            <textarea
-                              rows={3}
-                              value={draftQuestion.question_ml || ""}
-                              onChange={(e) =>
-                                setDraftQuestion({
-                                  ...draftQuestion,
-                                  question_ml: e.target.value,
-                                })
-                              }
-                              className="font-malayalam w-full rounded-lg border border-slate-300 p-2 text-base sm:text-xs focus:border-[#2563EB] focus:outline-none"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-[10px] font-semibold text-slate-600 mb-1">
-                              Question (English)
-                            </label>
-                            <textarea
-                              rows={3}
-                              value={draftQuestion.question_en || ""}
-                              onChange={(e) =>
-                                setDraftQuestion({
-                                  ...draftQuestion,
-                                  question_en: e.target.value,
-                                })
-                              }
-                              className="w-full rounded-lg border border-slate-300 p-2 text-base sm:text-xs focus:border-[#2563EB] focus:outline-none"
-                            />
-                          </div>
+                          <MathEditor
+                            rows={3}
+                            label="Question (Malayalam)"
+                            value={draftQuestion.question_ml || ""}
+                            onChange={(val) =>
+                              setDraftQuestion({
+                                ...draftQuestion,
+                                question_ml: val,
+                              })
+                            }
+                          />
+                          <MathEditor
+                            rows={3}
+                            label="Question (English)"
+                            value={draftQuestion.question_en || ""}
+                            onChange={(val) =>
+                              setDraftQuestion({
+                                ...draftQuestion,
+                                question_en: val,
+                              })
+                            }
+                          />
                         </div>
                       ) : (
-                        <textarea
+                        <MathEditor
                           rows={3}
+                          label="Question Text"
                           value={draftQuestion.question}
-                          onChange={(e) =>
+                          onChange={(val) =>
                             setDraftQuestion({
                               ...draftQuestion,
-                              question: e.target.value,
+                              question: val,
                             })
                           }
-                          className="font-malayalam w-full rounded-lg border border-slate-300 p-2.5 text-base sm:text-sm focus:border-[#2563EB] focus:outline-none"
                         />
                       )}
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+                        <span className="text-[11px] font-semibold text-slate-600">
+                          Question Diagram (Optional)
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setDiagramTarget({
+                                questionId: draftQuestion.id,
+                                questionNumber: idx + 1,
+                              })
+                            }
+                            className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-[#0F172A] hover:border-[#2563EB] hover:text-[#2563EB]"
+                          >
+                            <ImagePlus className="h-3.5 w-3.5" />
+                            {draftQuestion.diagram_data_url
+                              ? "Replace Diagram"
+                              : "Attach Diagram"}
+                          </button>
+                          {draftQuestion.diagram_data_url && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleRemoveDiagram(draftQuestion.id)
+                              }
+                              className="inline-flex items-center gap-1 rounded border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                              Remove
+                            </button>
+                          )}
+                        </div>
+                      </div>
 
                       {(draftQuestion.questionType || "mcq") === "mcq" ? (
                         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -1153,70 +1233,85 @@ function PaperPageContent() {
                           ))}
                         </div>
                       ) : (
-                        <div>
-                          <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                            Model Answer Key
-                          </label>
-                          <textarea
-                            rows={2}
-                            value={draftQuestion.correctAnswer}
-                            onChange={(e) =>
-                              setDraftQuestion({
-                                ...draftQuestion,
-                                correctAnswer: e.target.value,
-                              })
-                            }
-                            className="font-malayalam w-full rounded-lg border border-slate-300 p-2 text-base sm:text-xs"
-                          />
-                        </div>
+                        <MathEditor
+                          rows={2}
+                          label="Model Answer Key"
+                          value={draftQuestion.correctAnswer}
+                          onChange={(val) =>
+                            setDraftQuestion({
+                              ...draftQuestion,
+                              correctAnswer: val,
+                            })
+                          }
+                        />
                       )}
 
                       <div>
-                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                          Explanation / Marking Rubric
-                        </label>
                         {draftQuestion.explanation_ml !== undefined &&
                         draftQuestion.explanation_en !== undefined ? (
-                          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                            <textarea
-                              rows={2}
-                              value={draftQuestion.explanation_ml || ""}
-                              onChange={(e) =>
-                                setDraftQuestion({
-                                  ...draftQuestion,
-                                  explanation_ml: e.target.value,
-                                })
-                              }
-                              placeholder="Malayalam explanation"
-                              className="font-malayalam w-full rounded-lg border border-slate-300 p-2 text-base sm:text-xs"
-                            />
-                            <textarea
-                              rows={2}
-                              value={draftQuestion.explanation_en || ""}
-                              onChange={(e) =>
-                                setDraftQuestion({
-                                  ...draftQuestion,
-                                  explanation_en: e.target.value,
-                                })
-                              }
-                              placeholder="English explanation"
-                              className="w-full rounded-lg border border-slate-300 p-2 text-base sm:text-xs"
-                            />
+                          <div className="space-y-2">
+                            <span className="block text-[11px] font-semibold text-slate-600">
+                              Explanation / Marking Rubric
+                            </span>
+                            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                              <MathEditor
+                                rows={2}
+                                label="Malayalam Explanation"
+                                value={draftQuestion.explanation_ml || ""}
+                                onChange={(val) =>
+                                  setDraftQuestion({
+                                    ...draftQuestion,
+                                    explanation_ml: val,
+                                  })
+                                }
+                                placeholder="Malayalam explanation"
+                              />
+                              <MathEditor
+                                rows={2}
+                                label="English Explanation"
+                                value={draftQuestion.explanation_en || ""}
+                                onChange={(val) =>
+                                  setDraftQuestion({
+                                    ...draftQuestion,
+                                    explanation_en: val,
+                                  })
+                                }
+                                placeholder="English explanation"
+                              />
+                            </div>
                           </div>
                         ) : (
-                          <textarea
+                          <MathEditor
                             rows={2}
+                            label="Explanation / Marking Rubric"
                             value={draftQuestion.explanation}
-                            onChange={(e) =>
+                            onChange={(val) =>
                               setDraftQuestion({
                                 ...draftQuestion,
-                                explanation: e.target.value,
+                                explanation: val,
                               })
                             }
-                            className="font-malayalam w-full rounded-lg border border-slate-300 p-2 text-base sm:text-xs"
                           />
                         )}
                       </div>
+
+                      {Array.isArray(draftQuestion.solution_steps) &&
+                        draftQuestion.solution_steps.length > 0 && (
+                          <MathEditor
+                            rows={4}
+                            label="PCM Step-by-Step Solution (1 step per line)"
+                            value={draftQuestion.solution_steps.join("\n")}
+                            onChange={(val) =>
+                              setDraftQuestion({
+                                ...draftQuestion,
+                                solution_steps: val
+                                  .split("\n")
+                                  .map((line) => line.trim())
+                                  .filter(Boolean),
+                              })
+                            }
+                          />
+                        )}
 
                       <div className="flex items-center justify-end gap-2">
                         <button
@@ -1241,6 +1336,23 @@ function PaperPageContent() {
                     <div>
                       {/* Hover Edit Controls */}
                       <div className="no-print float-right ml-2 flex items-center gap-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDiagramTarget({
+                              questionId: q.id,
+                              questionNumber: idx + 1,
+                            })
+                          }
+                          className="rounded border border-slate-200 bg-white p-1 text-slate-600 hover:border-[#2563EB] hover:text-[#2563EB]"
+                          title={
+                            q.diagram_data_url
+                              ? "Replace diagram"
+                              : "Attach diagram"
+                          }
+                        >
+                          <ImagePlus className="h-3.5 w-3.5" />
+                        </button>
                         <button
                           type="button"
                           onClick={() => startEdit(q)}
@@ -1273,9 +1385,7 @@ function PaperPageContent() {
                             const qLines = getQuestionDisplayLines(q);
                             return (
                               <div className="font-malayalam text-[13px] font-medium text-[#0F172A]">
-                                <span className="whitespace-pre-line">
-                                  {qLines.primary}
-                                </span>
+                                <MathText text={qLines.primary} inline />
                                 {(mode === "teacher" ||
                                   paper.pattern === "Kerala SCERT" ||
                                   paper.pattern === "SCERT / School" ||
@@ -1289,13 +1399,24 @@ function PaperPageContent() {
                                   </span>
                                 )}
                                 {qLines.secondary && (
-                                  <p className="mt-1 whitespace-pre-line font-sans text-[12px] font-normal text-slate-700">
-                                    {qLines.secondary}
-                                  </p>
+                                  <div className="mt-1 font-sans text-[12px] font-normal text-slate-700">
+                                    <MathText text={qLines.secondary} />
+                                  </div>
                                 )}
                               </div>
                             );
                           })()}
+
+                          {q.diagram_data_url && (
+                            <div className="diagram-print-box my-2 flex items-start justify-center rounded border border-slate-200 bg-white p-1.5 print:border-slate-300">
+                              {/* eslint-disable-next-line @next/next/no-img-element */}
+                              <img
+                                src={q.diagram_data_url}
+                                alt={`Question ${idx + 1} diagram`}
+                                className="max-h-[55mm] w-auto object-contain bg-white"
+                              />
+                            </div>
+                          )}
 
                           {qType === "mcq" ? (
                             <div
@@ -1327,12 +1448,15 @@ function PaperPageContent() {
                                     </span>
                                     <div className="min-w-0">
                                       <span className="block leading-snug">
-                                        {optLines.primary}
+                                        <MathText text={optLines.primary} inline />
                                         {!optLines.secondary && isAns && " ✓"}
                                       </span>
                                       {optLines.secondary && (
                                         <span className="block font-sans text-[11px] font-normal text-slate-600 leading-snug">
-                                          {optLines.secondary}
+                                          <MathText
+                                            text={optLines.secondary}
+                                            inline
+                                          />
                                           {isAns && " ✓"}
                                         </span>
                                       )}
@@ -1350,7 +1474,8 @@ function PaperPageContent() {
                               ) : null
                             ) : (
                               <div className="mt-2 rounded border border-emerald-300 bg-emerald-50/70 px-2.5 py-1.5 text-xs text-emerald-950 font-malayalam">
-                                <strong>Answer:</strong> {q.correctAnswer}
+                                <strong>Answer:</strong>{" "}
+                                <MathText text={q.correctAnswer} inline />
                               </div>
                             )
                           ) : mode === "student" ? (
@@ -1366,7 +1491,8 @@ function PaperPageContent() {
                             </div>
                           ) : (
                             <div className="mt-2 rounded border border-emerald-300 bg-emerald-50/70 p-2 text-xs text-emerald-950 font-malayalam">
-                              <strong>Model Answer:</strong> {q.correctAnswer}
+                              <strong>Model Answer:</strong>{" "}
+                              <MathText text={q.correctAnswer} />
                             </div>
                           )}
 
@@ -1384,12 +1510,25 @@ function PaperPageContent() {
                                         ? `Answer (${q.correctAnswer}): `
                                         : "Rubric: "}
                                     </strong>
-                                    <span>{expLines.primary}</span>
+                                    <MathText text={expLines.primary} inline />
                                     {expLines.secondary && (
-                                      <p className="mt-0.5 font-sans text-[10.5px] text-slate-600">
-                                        {expLines.secondary}
-                                      </p>
+                                      <div className="mt-0.5 font-sans text-[10.5px] text-slate-600">
+                                        <MathText
+                                          text={expLines.secondary}
+                                          inline
+                                        />
+                                      </div>
                                     )}
+                                    {Array.isArray(q.solution_steps) &&
+                                      q.solution_steps.length > 0 && (
+                                        <ol className="mt-1.5 list-decimal pl-4 space-y-0.5 text-[11px] text-slate-800 border-t border-slate-200 pt-1">
+                                          {q.solution_steps.map((step, sIdx) => (
+                                            <li key={sIdx}>
+                                              <MathText text={step} inline />
+                                            </li>
+                                          ))}
+                                        </ol>
+                                      )}
                                   </>
                                 );
                               })()}
@@ -1486,6 +1625,14 @@ function PaperPageContent() {
         deleting={deletingPaper}
         onCancel={() => setDeleteTarget(null)}
         onConfirm={() => void handleConfirmDeletePaper()}
+      />
+
+      <DiagramCropModal
+        open={Boolean(diagramTarget)}
+        questionNumber={diagramTarget?.questionNumber || 1}
+        sourceFiles={[]}
+        onCancel={() => setDiagramTarget(null)}
+        onConfirm={handleAttachDiagram}
       />
 
       <PaperToast message={toastMsg} />

@@ -76,6 +76,20 @@ html[data-splash-seen="1"] #parikshapro-welcome-loader {
   line-height: 1.65;
 }
 
+/* KaTeX mixed Malayalam + English equation styling */
+.math-text-prose .katex {
+  font-size: 1.02em;
+  line-height: 1.35;
+}
+
+.math-text-prose .katex-display {
+  margin: 0.45rem 0;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding-bottom: 0.15rem;
+}
+
 /* A4 Print Styles */
 @page {
   size: A4 portrait;
@@ -109,9 +123,28 @@ html[data-splash-seen="1"] #parikshapro-welcome-loader {
     print-color-adjust: exact !important;
   }
 
-  .question-block {
-    break-inside: avoid;
-    page-break-inside: avoid;
+  .question-block,
+  .diagram-print-box,
+  .katex-display {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  .math-text-prose .katex-display {
+    overflow: visible !important;
+  }
+
+  .katex,
+  .katex * {
+    color: #000000 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  .katex svg,
+  .katex svg * {
+    stroke: #000000 !important;
+    fill: #000000 !important;
   }
 
   .omr-sheet {

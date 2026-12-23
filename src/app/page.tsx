@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import AppShell from "@/components/AppShell";
 import BrandingModal from "@/components/BrandingModal";
+import MathText from "@/components/MathText";
 import NavigationTiles from "@/components/NavigationTiles";
 import {
   DeletePaperModal,
@@ -620,9 +621,9 @@ export default function HomePage() {
                     {idx + 1}.
                   </span>
                   <div className="flex-1 min-w-0">
-                    <p className="font-malayalam whitespace-pre-line text-sm font-medium text-[#0F172A] dark:text-white">
-                      {q.question}
-                    </p>
+                    <div className="font-malayalam text-sm font-medium text-[#0F172A] dark:text-white">
+                      <MathText text={q.question} />
+                    </div>
                     <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
                       {(["A", "B", "C", "D"] as const).map((optKey) => {
                         const isCorrect =
@@ -639,18 +640,18 @@ export default function HomePage() {
                             <span className="font-semibold mr-1.5">
                               ({optKey})
                             </span>
-                            {q.options[optKey]}
+                            <MathText text={q.options[optKey]} inline />
                           </div>
                         );
                       })}
                     </div>
                     {showSampleAnswers && (
-                      <p className="font-malayalam mt-2 text-xs text-slate-600 dark:text-slate-100">
+                      <div className="font-malayalam mt-2 text-xs text-slate-600 dark:text-slate-100">
                         <strong className="text-[#0F172A] dark:text-white">
                           Answer ({q.correctAnswer}):
                         </strong>{" "}
-                        {q.explanation}
-                      </p>
+                        <MathText text={q.explanation} inline />
+                      </div>
                     )}
                   </div>
                 </div>

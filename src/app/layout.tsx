@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Inter, Noto_Sans_Malayalam, Noto_Sans_Tamil } from "next/font/google";
 import PwaServiceWorker from "@/components/PwaServiceWorker";
 import WelcomeLoader from "@/components/WelcomeLoader";
+import "katex/dist/katex.min.css";
 import "./globals.css";
 
 const inter = Inter({

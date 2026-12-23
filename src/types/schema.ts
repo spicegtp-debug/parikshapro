@@ -14,6 +14,8 @@ export type ExamPattern =
 
 export type QuestionType = "mcq" | "fill_blank" | "short" | "essay";
 
+export type SubjectMode = "general" | "pcm_numerical";
+
 export type OptionKey = "A" | "B" | "C" | "D";
 
 export interface QuestionOptions {
@@ -35,6 +37,10 @@ export interface QuestionItem {
   source_fact?: string;
   correct_option_text?: string;
   answer_letter?: OptionKey;
+  // PCM numerical step-by-step solutions & attached question diagram
+  solution_steps?: string[];
+  diagram_data_url?: string;
+  has_diagram?: boolean;
   // Optional structured paired fields for Malayalam + English (Bilingual)
   question_ml?: string;
   question_en?: string;
@@ -127,6 +133,7 @@ export interface Paper {
   courseId?: string;
   courseName?: string;
   questionFormats?: QuestionType[];
+  subjectMode?: SubjectMode;
   isPublished: boolean;
   markingScheme: MarkingScheme;
   positiveMark?: number;

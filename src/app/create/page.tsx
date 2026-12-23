@@ -17,6 +17,7 @@ import {
   FileText,
   GraduationCap,
   Image as ImageIcon,
+  ImagePlus,
   Languages,
   Loader2,
   Mic,
@@ -28,7 +29,10 @@ import {
   X,
 } from "lucide-react";
 import AppShell from "@/components/AppShell";
+import DiagramCropModal from "@/components/DiagramCropModal";
 import FreeFormCropModal from "@/components/FreeFormCropModal";
+import MathEditor from "@/components/MathEditor";
+import MathText from "@/components/MathText";
 import {
   getExplanationDisplayLines,
   getOptionDisplayLines,
@@ -66,6 +70,7 @@ import {
   Paper,
   QuestionItem,
   QuestionType,
+  SubjectMode,
 } from "@/types/schema";
 
 interface SpeechRecognitionResultLike {
@@ -257,6 +262,11 @@ export default function CreatePage() {
   const [language, setLanguage] = useState<ExamLanguage>("Malayalam");
   const [categoryId, setCategoryId] = useState<ExamCategoryId>("kerala-psc");
   const [courseId, setCourseId] = useState<string>("psc-ldc");
+  const [subjectMode, setSubjectMode] = useState<SubjectMode>("general");
+  const [diagramTarget, setDiagramTarget] = useState<{
+    questionId: string;
+    questionNumber: number;
+  } | null>(null);
   const [count, setCount] = useState<number>(5);
   const [selectedFormats, setSelectedFormats] = useState<QuestionType[]>([
     "mcq",
@@ -973,6 +983,7 @@ export default function CreatePage() {
           language,
           pattern: activePreset.categoryLabel,
           courseId: activePreset.id,
+          subjectMode,
           instituteId: activeInstitute.id || getOrCreateInstituteId(),
           email: activeInstitute.email || "",
           subscription: {
@@ -1149,6 +1160,7 @@ export default function CreatePage() {
         pattern: activePreset.categoryLabel,
         courseId: activePreset.id,
         courseName: activePreset.name,
+        subjectMode,
         questionFormats: selectedFormats,
         isPublished: true,
         markingScheme: {
@@ -1196,6 +1208,39 @@ export default function CreatePage() {
   const handleGenerate = (e: React.FormEvent) => {
     e.preventDefault();
     void runGeneration();
+  };
+
+  const handleAttachDiagram = (dataUrl: string) => {
+    if (!diagramTarget || !generatedPaper) return;
+    const updatedPaper: Paper = {
+      ...generatedPaper,
+      questions: generatedPaper.questions.map((q) =>
+        q.id === diagramTarget.questionId
+          ? { ...q, diagram_data_url: dataUrl, has_diagram: true }
+          : q
+      ),
+    };
+    setGeneratedPaper(updatedPaper);
+    saveActivePaper(updatedPaper);
+    void syncPaperToFirestore(updatedPaper, getBranding());
+    setDiagramTarget(null);
+  };
+
+  const handleRemoveDiagram = (questionId: string) => {
+    if (!generatedPaper) return;
+    const updatedPaper: Paper = {
+      ...generatedPaper,
+      questions: generatedPaper.questions.map((q) => {
+        if (q.id !== questionId) return q;
+        const next = { ...q };
+        delete next.diagram_data_url;
+        delete next.has_diagram;
+        return next;
+      }),
+    };
+    setGeneratedPaper(updatedPaper);
+    saveActivePaper(updatedPaper);
+    void syncPaperToFirestore(updatedPaper, getBranding());
   };
 
   const activeStep: 1 | 2 | 3 = generatedPaper
@@ -1638,12 +1683,11 @@ export default function CreatePage() {
 
                       {textDrawerOpen && (
                         <div className="border-t border-slate-200 p-3 dark:border-slate-700">
-                          <textarea
+                          <MathEditor
                             rows={5}
                             value={rawText}
-                            onChange={(e) => setRawText(e.target.value)}
-                            placeholder="Extracted text appears here after you crop and read an area. You can edit or add extra notes before generating..."
-                            className="font-malayalam w-full rounded-lg border border-slate-300 bg-white p-3 text-base sm:text-sm text-[#0F172A] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder:text-slate-400"
+                            onChange={setRawText}
+                            placeholder="Extracted text appears here after you crop and read an area. You can edit text or insert math/chemistry equations with [fx] before generating..."
                           />
                         </div>
                       )}
@@ -1967,6 +2011,50 @@ export default function CreatePage() {
                   )}
                 </div>
               </div>
+
+              {/* Subject / PCM Numerical Mode */}
+              <div className="rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-3 dark:border-slate-700 dark:bg-slate-800/70">
+                <div className="flex items-center justify-between gap-2 mb-2">
+                  <span className="text-xs font-semibold text-[#0F172A] dark:text-slate-100">
+                    Subject &amp; Solution Mode
+                  </span>
+                  <span className="text-[10px] font-medium text-slate-500 dark:text-slate-300">
+                    LaTeX &amp; mhchem enabled
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSubjectMode("general")}
+                    className={`min-h-[40px] rounded-md border px-2.5 py-1.5 text-left text-xs transition ${
+                      subjectMode === "general"
+                        ? "border-[#0F172A] bg-[#0F172A] font-semibold text-white dark:border-[#2563EB] dark:bg-[#2563EB]"
+                        : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                    }`}
+                  >
+                    <span className="block leading-tight">Standard / General</span>
+                    <span className="block text-[10px] opacity-80">
+                      Concise answer + explanation
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSubjectMode("pcm_numerical")}
+                    className={`min-h-[40px] rounded-md border px-2.5 py-1.5 text-left text-xs transition ${
+                      subjectMode === "pcm_numerical"
+                        ? "border-[#0F172A] bg-[#0F172A] font-semibold text-white dark:border-[#2563EB] dark:bg-[#2563EB]"
+                        : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                    }`}
+                  >
+                    <span className="block leading-tight">
+                      PCM Numerical Studio
+                    </span>
+                    <span className="block text-[10px] opacity-80">
+                      Given → Formula → Steps → Answer
+                    </span>
+                  </button>
+                </div>
+              </div>
             </div>
 
             {/* Question Count */}
@@ -2215,7 +2303,22 @@ export default function CreatePage() {
                           <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-[#0F172A] dark:bg-slate-800 dark:text-slate-100">
                             Q{idx + 1}
                           </span>
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDiagramTarget({
+                                  questionId: q.id,
+                                  questionNumber: idx + 1,
+                                })
+                              }
+                              className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-700 hover:border-[#2563EB] hover:text-[#2563EB] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                            >
+                              <ImagePlus className="h-3 w-3" />
+                              {q.diagram_data_url
+                                ? "Replace Diagram"
+                                : "Attach Diagram"}
+                            </button>
                             <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-semibold uppercase text-[#2563EB] dark:bg-blue-500/15 dark:text-blue-300">
                               {formatQuestionTypeLabel(q.questionType)}
                             </span>
@@ -2226,13 +2329,32 @@ export default function CreatePage() {
                         </div>
 
                         <div className="font-malayalam space-y-1 text-sm font-medium text-[#0F172A] dark:text-slate-100">
-                          <p className="whitespace-pre-line">{qLines.primary}</p>
+                          <MathText text={qLines.primary} />
                           {qLines.secondary && (
-                            <p className="whitespace-pre-line text-xs font-normal text-slate-600 dark:text-slate-300">
-                              {qLines.secondary}
-                            </p>
+                            <div className="text-xs font-normal text-slate-600 dark:text-slate-300">
+                              <MathText text={qLines.secondary} />
+                            </div>
                           )}
                         </div>
+
+                        {q.diagram_data_url && (
+                          <div className="diagram-print-box mt-2.5 flex items-start gap-2 rounded-lg border border-slate-200 bg-white p-2 dark:border-slate-700 dark:bg-slate-950">
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img
+                              src={q.diagram_data_url}
+                              alt={`Question ${idx + 1} diagram`}
+                              className="max-h-44 w-auto rounded object-contain bg-white"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveDiagram(q.id)}
+                              className="ml-auto inline-flex items-center gap-1 rounded border border-red-200 bg-red-50 px-2 py-1 text-[10px] font-semibold text-red-700 hover:bg-red-100 dark:border-red-900/50 dark:bg-red-950/60 dark:text-red-300"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                              Remove
+                            </button>
+                          </div>
+                        )}
 
                         {(q.questionType || "mcq") === "mcq" ? (
                           <div className="mt-3 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
@@ -2252,12 +2374,15 @@ export default function CreatePage() {
                                     <span className="font-bold shrink-0">
                                       ({key})
                                     </span>
-                                    <div className="space-y-0.5">
-                                      <p>{optLines.primary}</p>
+                                    <div className="space-y-0.5 min-w-0">
+                                      <MathText text={optLines.primary} inline />
                                       {optLines.secondary && (
-                                        <p className="text-[11px] font-normal opacity-80">
-                                          {optLines.secondary}
-                                        </p>
+                                        <div className="text-[11px] font-normal opacity-80">
+                                          <MathText
+                                            text={optLines.secondary}
+                                            inline
+                                          />
+                                        </div>
                                       )}
                                     </div>
                                   </div>
@@ -2270,22 +2395,37 @@ export default function CreatePage() {
                             <strong className="block text-[11px] uppercase tracking-wider text-emerald-800 dark:text-emerald-300 mb-1">
                               Model Answer Key
                             </strong>
-                            {q.correctAnswer}
+                            <MathText text={q.correctAnswer} />
                           </div>
                         )}
 
-                        <div className="font-malayalam mt-2.5 space-y-0.5 text-xs text-slate-600 bg-slate-50 rounded-lg px-3 py-2 border border-slate-100 dark:border-slate-800 dark:bg-slate-800/70 dark:text-slate-100">
-                          <p>
+                        <div className="font-malayalam mt-2.5 space-y-1 text-xs text-slate-600 bg-slate-50 rounded-lg px-3 py-2 border border-slate-100 dark:border-slate-800 dark:bg-slate-800/70 dark:text-slate-100">
+                          <div>
                             <strong className="text-[#0F172A] dark:text-slate-100">
                               Explanation:
                             </strong>{" "}
-                            {expLines.primary}
-                          </p>
+                            <MathText text={expLines.primary} inline />
+                          </div>
                           {expLines.secondary && (
-                            <p className="text-[11px] text-slate-500 dark:text-slate-300">
-                              {expLines.secondary}
-                            </p>
+                            <div className="text-[11px] text-slate-500 dark:text-slate-300">
+                              <MathText text={expLines.secondary} inline />
+                            </div>
                           )}
+                          {Array.isArray(q.solution_steps) &&
+                            q.solution_steps.length > 0 && (
+                              <div className="mt-2 border-t border-slate-200 pt-2 dark:border-slate-700">
+                                <p className="text-[11px] font-bold uppercase tracking-wider text-[#2563EB] dark:text-sky-300 mb-1">
+                                  Step-by-Step Solution
+                                </p>
+                                <ol className="list-decimal pl-4 space-y-1 text-xs text-slate-700 dark:text-slate-100">
+                                  {q.solution_steps.map((step, sIdx) => (
+                                    <li key={sIdx}>
+                                      <MathText text={step} inline />
+                                    </li>
+                                  ))}
+                                </ol>
+                              </div>
+                            )}
                         </div>
                       </div>
                     );
@@ -2310,6 +2450,15 @@ export default function CreatePage() {
         onConfirm={(croppedFile, rotatedOrig) =>
           void handleCropConfirmed(croppedFile, rotatedOrig)
         }
+      />
+
+      {/* Attach Diagram Crop Modal for Generated Questions */}
+      <DiagramCropModal
+        open={Boolean(diagramTarget)}
+        questionNumber={diagramTarget?.questionNumber || 1}
+        sourceFiles={originalSourceFiles}
+        onCancel={() => setDiagramTarget(null)}
+        onConfirm={handleAttachDiagram}
       />
 
       {/* Desktop Live Camera Capture Modal */}

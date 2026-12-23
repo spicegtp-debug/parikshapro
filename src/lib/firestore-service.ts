@@ -177,38 +177,90 @@ export async function syncPaperToFirestore(
       updatedAt: new Date().toISOString(),
     });
 
+    const rawQuestions = paper.questions || [];
+    let questionsForMainDoc = rawQuestions;
+
+    const basePaperDoc: Record<string, unknown> = {
+      id: paper.id,
+      instituteId,
+      title: paper.title,
+      examTitle: activeBranding.examTitle || paper.title,
+      durationMinutes: activeBranding.durationMinutes || 15,
+      maxMarks: activeBranding.maxMarks || rawQuestions.length,
+      language: paper.language,
+      pattern: paper.pattern,
+      courseId: paper.courseId || "",
+      courseName: paper.courseName || "",
+      subjectMode: paper.subjectMode || "general",
+      isPublished: paper.isPublished ?? true,
+      markingScheme: paper.markingScheme || {
+        positiveMark: paper.positiveMark ?? 1,
+        negativeMark:
+          paper.negativeMark ?? (paper.pattern === "Kerala PSC" ? 0.33 : 0),
+      },
+      positiveMark:
+        paper.markingScheme?.positiveMark ?? paper.positiveMark ?? 1,
+      negativeMark:
+        paper.markingScheme?.negativeMark ??
+        paper.negativeMark ??
+        (paper.pattern === "Kerala PSC" ? 0.33 : 0),
+      sourceSummary: paper.sourceSummary || "",
+      usedFallback: Boolean(paper.usedFallback),
+      questions: questionsForMainDoc,
+      brandingSnapshot: activeBranding,
+      createdAt: paper.createdAt,
+      updatedAt: new Date().toISOString(),
+    };
+
+    // Guard against Firestore's 1 MB document size limit by offloading
+    // embedded diagram data URLs into `papers/{paperId}/diagrams/{questionId}`
+    // whenever the serialized paper payload exceeds ~820 KB.
+    const serializedSize = new TextEncoder().encode(
+      JSON.stringify(stripUndefined(basePaperDoc))
+    ).length;
+
+    if (serializedSize > 820_000) {
+      const diagramEntries: Array<{ questionId: string; dataUrl: string }> =
+        [];
+      questionsForMainDoc = rawQuestions.map((q) => {
+        if (q.diagram_data_url) {
+          diagramEntries.push({
+            questionId: q.id,
+            dataUrl: q.diagram_data_url,
+          });
+          const rest = { ...q };
+          delete rest.diagram_data_url;
+          return {
+            ...rest,
+            has_diagram: true,
+          };
+        }
+        return q;
+      });
+
+      if (diagramEntries.length > 0) {
+        const nowIso = new Date().toISOString();
+        await Promise.all(
+          diagramEntries.map((entry) =>
+            setDoc(
+              doc(db, "papers", paper.id, "diagrams", entry.questionId),
+              {
+                questionId: entry.questionId,
+                diagram_data_url: entry.dataUrl,
+                updatedAt: nowIso,
+              },
+              { merge: true }
+            )
+          )
+        );
+      }
+
+      basePaperDoc.questions = questionsForMainDoc;
+    }
+
     await setDoc(
       doc(db, "papers", paper.id),
-      {
-        id: paper.id,
-        instituteId,
-        title: paper.title,
-        examTitle: activeBranding.examTitle || paper.title,
-        durationMinutes: activeBranding.durationMinutes || 15,
-        maxMarks: activeBranding.maxMarks || paper.questions.length,
-        language: paper.language,
-        pattern: paper.pattern,
-        courseId: paper.courseId || "",
-        courseName: paper.courseName || "",
-        isPublished: paper.isPublished ?? true,
-        markingScheme: paper.markingScheme || {
-          positiveMark: paper.positiveMark ?? 1,
-          negativeMark:
-            paper.negativeMark ?? (paper.pattern === "Kerala PSC" ? 0.33 : 0),
-        },
-        positiveMark:
-          paper.markingScheme?.positiveMark ?? paper.positiveMark ?? 1,
-        negativeMark:
-          paper.markingScheme?.negativeMark ??
-          paper.negativeMark ??
-          (paper.pattern === "Kerala PSC" ? 0.33 : 0),
-        sourceSummary: paper.sourceSummary || "",
-        usedFallback: Boolean(paper.usedFallback),
-        questions: paper.questions,
-        brandingSnapshot: activeBranding,
-        createdAt: paper.createdAt,
-        updatedAt: new Date().toISOString(),
-      },
+      stripUndefined(basePaperDoc) as Record<string, unknown>,
       { merge: true }
     );
     return true;
@@ -318,6 +370,8 @@ export async function fetchPaperFromFirestore(paperId: string): Promise<{
             typeof data.courseId === "string" ? data.courseId : undefined,
           courseName:
             typeof data.courseName === "string" ? data.courseName : undefined,
+          subjectMode:
+            data.subjectMode === "pcm_numerical" ? "pcm_numerical" : "general",
           isPublished:
             typeof data.isPublished === "boolean" ? data.isPublished : true,
           markingScheme: { positiveMark: pos, negativeMark: neg },
@@ -333,6 +387,38 @@ export async function fetchPaperFromFirestore(paperId: string): Promise<{
             ? (data.questions as Paper["questions"])
             : [],
         };
+
+        if (
+          paper.questions.some(
+            (q) => q.has_diagram && !q.diagram_data_url
+          )
+        ) {
+          try {
+            const diagSnap = await getDocs(
+              collection(db, "papers", paperId, "diagrams")
+            );
+            const diagMap = new Map<string, string>();
+            diagSnap.forEach((d) => {
+              const docData = d.data();
+              if (typeof docData.diagram_data_url === "string") {
+                diagMap.set(
+                  String(docData.questionId || d.id),
+                  docData.diagram_data_url
+                );
+              }
+            });
+            if (diagMap.size > 0) {
+              paper.questions = paper.questions.map((q) => {
+                const offloaded = diagMap.get(q.id);
+                return offloaded && !q.diagram_data_url
+                  ? { ...q, diagram_data_url: offloaded, has_diagram: true }
+                  : q;
+              });
+            }
+          } catch {
+            // Non-fatal: continue with inline paper data
+          }
+        }
 
         if (paper.questions.length > 0) {
           return { paper, institute: resolvedInstitute, fromCloud: true };
