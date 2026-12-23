@@ -55,6 +55,7 @@ export const UI_STRINGS = {
     nav: {
       overview: "Overview",
       createPaper: "Create Paper",
+      knowledgeVault: "Knowledge Vault",
       questionPapers: "Question Papers",
       mockTests: "Mock Tests",
       omrSheets: "OMR Sheets",
@@ -146,6 +147,7 @@ export const UI_STRINGS = {
     nav: {
       overview: "അവലോകനം",
       createPaper: "പേപ്പർ നിർമ്മാണം",
+      knowledgeVault: "നോളജ് വോൾട്ട്",
       questionPapers: "ചോദ്യപേപ്പറുകൾ",
       mockTests: "മോക്ക് ടെസ്റ്റുകൾ",
       omrSheets: "OMR ഷീറ്റുകൾ",

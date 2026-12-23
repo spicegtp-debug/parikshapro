@@ -36,9 +36,16 @@ import {
   upsertLeaderboardEntry,
 } from "@/lib/storage";
 import {
+  deleteSavedNoteLocal,
+  findSavedNoteByIdLocal,
+  getSavedNotesLocal,
+  saveNoteLocal,
+} from "@/lib/notes-storage";
+import {
   Institute,
   InstituteBranding,
   Paper,
+  SegregatedNoteDocument,
   Submission,
 } from "@/types/schema";
 
@@ -660,4 +667,117 @@ export function subscribeToPaperSubmissions(
   );
 
   return unsubscribe;
+}
+
+export async function saveSegregatedNoteToFirestore(
+  note: SegregatedNoteDocument
+): Promise<boolean> {
+  const instId = note.instituteId || getOrCreateInstituteId();
+  const normalized: SegregatedNoteDocument = {
+    ...note,
+    instituteId: instId,
+    updatedAt: new Date().toISOString(),
+  };
+  saveNoteLocal(normalized);
+
+  const db = getFirestoreDb();
+  if (!db) return false;
+
+  try {
+    await withFirestoreTimeout(
+      setDoc(
+        doc(db, "institutes", instId, "notes", normalized.id),
+        stripUndefined({ ...normalized }) as Record<string, unknown>,
+        { merge: true }
+      )
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function fetchSegregatedNotesForInstitute(
+  instituteId?: string
+): Promise<{ notes: SegregatedNoteDocument[]; fromCloud: boolean }> {
+  const instId = instituteId || getOrCreateInstituteId();
+  const localNotes = getSavedNotesLocal();
+  const db = getFirestoreDb();
+  if (!db) {
+    return { notes: localNotes, fromCloud: false };
+  }
+
+  try {
+    const snap = await withFirestoreTimeout(
+      getDocs(collection(db, "institutes", instId, "notes"))
+    );
+    const cloudNotes: SegregatedNoteDocument[] = snap.docs
+      .map((d) => d.data() as SegregatedNoteDocument)
+      .filter((n) => n && typeof n.id === "string" && Array.isArray(n.topics));
+
+    const mergedMap = new Map<string, SegregatedNoteDocument>();
+    for (const ln of localNotes) mergedMap.set(ln.id, ln);
+    for (const cn of cloudNotes) {
+      mergedMap.set(cn.id, cn);
+      saveNoteLocal(cn);
+    }
+
+    const merged = Array.from(mergedMap.values()).sort(
+      (a, b) =>
+        new Date(b.updatedAt || b.createdAt).getTime() -
+        new Date(a.updatedAt || a.createdAt).getTime()
+    );
+    return { notes: merged, fromCloud: true };
+  } catch {
+    return { notes: localNotes, fromCloud: false };
+  }
+}
+
+export async function fetchSegregatedNoteById(
+  noteId: string,
+  instituteId?: string
+): Promise<{ note: SegregatedNoteDocument | null; fromCloud: boolean }> {
+  const localMatch = findSavedNoteByIdLocal(noteId);
+  const instId = instituteId || localMatch?.instituteId || getOrCreateInstituteId();
+  const db = getFirestoreDb();
+  if (!db) {
+    return { note: localMatch, fromCloud: false };
+  }
+
+  try {
+    const snap = await withFirestoreTimeout(
+      getDoc(doc(db, "institutes", instId, "notes", noteId))
+    );
+    if (snap.exists()) {
+      const cloudNote = snap.data() as SegregatedNoteDocument;
+      if (cloudNote && Array.isArray(cloudNote.topics)) {
+        saveNoteLocal(cloudNote);
+        return { note: cloudNote, fromCloud: true };
+      }
+    }
+  } catch {
+    // Fall back to local match
+  }
+  return { note: localMatch, fromCloud: false };
+}
+
+export async function deleteSegregatedNote(
+  noteId: string,
+  instituteId?: string
+): Promise<{ remaining: SegregatedNoteDocument[]; deletedFromCloud: boolean }> {
+  const existing = findSavedNoteByIdLocal(noteId);
+  const instId = instituteId || existing?.instituteId || getOrCreateInstituteId();
+  const remaining = deleteSavedNoteLocal(noteId);
+  const db = getFirestoreDb();
+  if (!db) {
+    return { remaining, deletedFromCloud: false };
+  }
+  try {
+    await withFirestoreTimeout(
+      deleteDoc(doc(db, "institutes", instId, "notes", noteId))
+    );
+    return { remaining, deletedFromCloud: true };
+  } catch {
+    return { remaining, deletedFromCloud: false };
+  }
 }

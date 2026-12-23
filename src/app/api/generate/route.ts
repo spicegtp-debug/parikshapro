@@ -24,6 +24,8 @@ import {
   OptionKey,
   QuestionItem,
   QuestionType,
+  QuizDifficultyMix,
+  SelectiveQuizFormat,
   SubjectMode,
 } from "@/types/schema";
 
@@ -45,6 +47,8 @@ interface GeneratePayload {
   pattern?: ExamPattern;
   courseId?: string;
   subjectMode?: SubjectMode;
+  difficultyMix?: QuizDifficultyMix;
+  quizQuestionStyles?: SelectiveQuizFormat[];
   instituteId?: string;
   email?: string;
   subscription?: Partial<InstituteSubscription>;
@@ -953,6 +957,8 @@ async function generateBatch({
   language,
   preset,
   subjectMode,
+  difficultyMix,
+  quizQuestionStyles,
   allowedFormats,
   marksPerType,
   totalMarks,
@@ -965,6 +971,8 @@ async function generateBatch({
   language: ExamLanguage;
   preset: ExamCoursePreset;
   subjectMode: SubjectMode;
+  difficultyMix?: QuizDifficultyMix;
+  quizQuestionStyles?: SelectiveQuizFormat[];
   allowedFormats: QuestionType[];
   marksPerType: Partial<Record<QuestionType, number>>;
   totalMarks?: number;
@@ -1027,8 +1035,29 @@ async function generateBatch({
           : ""
       } STRICT RULES: (1) Generate questions STRICTLY from the provided Source text ONLY — do NOT invent outside GK facts when Source text is provided. (2) For mcq fill 4 distinct strings in options[0..3], include exact "source_fact" copied from Source, set "correct_option_text" to the EXACT verbatim winning string from options[0..3], and set "answer_letter" strictly to "A"|"B"|"C"|"D" matching its 0-based index (0=A,1=B,2=C,3=D). (3) For non-mcq leave options [] & put model answer in "correct_option_text". ${latexRules} ${pcmStepRules}`;
 
+  const styleGuideParts: string[] = [];
+  if (difficultyMix) {
+    styleGuideParts.push(`DIFFICULTY: ${difficultyMix.toUpperCase()} level mix.`);
+  }
+  if (Array.isArray(quizQuestionStyles) && quizQuestionStyles.length > 0) {
+    const labels: Record<SelectiveQuizFormat, string> = {
+      direct_mcq: "Direct Concept MCQ",
+      statement_i_ii: "Statement I & Statement II MCQs",
+      assertion_reason: "Assertion (A) & Reason (R) MCQs",
+      match_following: "Match the Following (List I & II) MCQs",
+      numerical: "Numerical Calculation / Formula-based MCQs",
+    };
+    styleGuideParts.push(
+      `QUESTION STYLES: Distribute questions across [${quizQuestionStyles
+        .map((s) => labels[s] || s)
+        .join(", ")}] keeping questionType="mcq".`
+    );
+  }
+  const selectiveStyleNote =
+    styleGuideParts.length > 0 ? ` ${styleGuideParts.join(" ")}` : "";
+
   const compactGuide = preset.aiPromptGuide.slice(0, 220);
-  const compactText = text.slice(0, 4000);
+  const compactText = text.slice(0, 6000);
   const defaultFirstMark = getDefaultMarkForType(
     allowedFormats[0],
     preset,
@@ -1046,7 +1075,7 @@ async function generateBatch({
   const prompt = `${systemInstruction}
 ${batchNote} ${languageGuide}
 Preset (${preset.name}): ${compactGuide}
-${formatRulesGuide}
+${formatRulesGuide}${selectiveStyleNote}
 Keep explanations concise (1 short sentence). Raw JSON only:
 ${jsonSchemaTemplate}
 Source: ${compactText}`;
@@ -1284,8 +1313,15 @@ export async function POST(request: NextRequest) {
 
   const language = payload.language || "Malayalam";
   const preset = getExamPresetById(payload.courseId);
+  const difficultyMix = payload.difficultyMix;
+  const quizQuestionStyles = Array.isArray(payload.quizQuestionStyles)
+    ? payload.quizQuestionStyles
+    : undefined;
   const subjectMode: SubjectMode =
-    payload.subjectMode === "pcm_numerical" ? "pcm_numerical" : "general";
+    payload.subjectMode === "pcm_numerical" ||
+    Boolean(quizQuestionStyles?.includes("numerical"))
+      ? "pcm_numerical"
+      : "general";
   const count = payload.count || 5;
   const allowedFormats =
     payload.formats && payload.formats.length > 0
@@ -1467,6 +1503,8 @@ export async function POST(request: NextRequest) {
         language,
         preset,
         subjectMode,
+        difficultyMix,
+        quizQuestionStyles,
         allowedFormats,
         marksPerType,
         totalMarks,

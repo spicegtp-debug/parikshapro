@@ -5,6 +5,7 @@ import Link from "next/link";
 import {
   AlertCircle,
   ArrowRight,
+  BookMarked,
   BookOpen,
   Camera,
   Check,
@@ -15,10 +16,12 @@ import {
   Eye,
   FilePlus2,
   FileText,
+  FolderOpen,
   GraduationCap,
   Image as ImageIcon,
   ImagePlus,
   Languages,
+  Layers,
   Loader2,
   Mic,
   MicOff,
@@ -27,12 +30,14 @@ import {
   Scissors,
   Trash2,
   X,
+  Zap,
 } from "lucide-react";
 import AppShell from "@/components/AppShell";
 import DiagramCropModal from "@/components/DiagramCropModal";
 import FreeFormCropModal from "@/components/FreeFormCropModal";
 import MathEditor from "@/components/MathEditor";
 import MathText from "@/components/MathText";
+import SegregateNotesPanel from "@/components/SegregateNotesPanel";
 import {
   getExplanationDisplayLines,
   getOptionDisplayLines,
@@ -246,6 +251,9 @@ const SAMPLE_PROMPTS = [
 ];
 
 export default function CreatePage() {
+  const [studioMode, setStudioMode] = useState<"lightning" | "segregate">(
+    "lightning"
+  );
   const [inputMode, setInputMode] = useState<"image" | "text">("image");
   const [paperTitle, setPaperTitle] = useState("");
   const [rawText, setRawText] = useState("");
@@ -1351,6 +1359,65 @@ export default function CreatePage() {
           </div>
         ) : null}
 
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E2E8F0] bg-white p-2.5 dark:border-slate-800 dark:bg-slate-900">
+          <div className="grid grid-cols-2 gap-1.5 w-full sm:w-auto">
+            <button
+              type="button"
+              onClick={() => setStudioMode("lightning")}
+              className={`inline-flex min-h-[42px] items-center justify-center gap-2 rounded-lg px-4 py-2 text-xs font-bold transition ${
+                studioMode === "lightning"
+                  ? "bg-[#0F172A] text-white dark:bg-[#2563EB]"
+                  : "bg-slate-50 text-slate-600 hover:bg-slate-100 dark:bg-slate-800 dark:text-slate-200"
+              }`}
+            >
+              <Zap
+                className={`h-4 w-4 ${
+                  studioMode === "lightning" ? "text-[#F59E0B]" : "text-slate-500"
+                }`}
+              />
+              <span>Lightning Quiz</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                stopVoiceDictation();
+                setStudioMode("segregate");
+              }}
+              className={`inline-flex min-h-[42px] items-center justify-center gap-2 rounded-lg px-4 py-2 text-xs font-bold transition ${
+                studioMode === "segregate"
+                  ? "bg-[#0F172A] text-white dark:bg-[#2563EB]"
+                  : "bg-slate-50 text-slate-600 hover:bg-slate-100 dark:bg-slate-800 dark:text-slate-200"
+              }`}
+            >
+              <Layers
+                className={`h-4 w-4 ${
+                  studioMode === "segregate" ? "text-[#F59E0B]" : "text-slate-500"
+                }`}
+              />
+              <span>Segregate Notes</span>
+            </button>
+          </div>
+
+          <div className="flex items-center gap-2 px-1">
+            <span className="hidden text-[11px] text-slate-500 dark:text-slate-300 md:inline">
+              {studioMode === "lightning"
+                ? "1-shot exam paper & online quiz generator"
+                : "Organize 1–8 study pages into Vault, Flashcards & Revision PDF"}
+            </span>
+            <Link
+              href="/notes"
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-1.5 text-xs font-semibold text-[#0F172A] hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+            >
+              <FolderOpen className="h-3.5 w-3.5 text-[#2563EB]" />
+              <BookMarked className="hidden" />
+              <span>Knowledge Vault</span>
+            </Link>
+          </div>
+        </div>
+
+        {studioMode === "segregate" ? (
+          <SegregateNotesPanel />
+        ) : (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
           {/* Builder Form */}
           <form
@@ -2435,6 +2502,7 @@ export default function CreatePage() {
             )}
           </div>
         </div>
+        )}
       </div>
 
       {/* Full-Screen Free-Form Crop & Rotate Modal */}

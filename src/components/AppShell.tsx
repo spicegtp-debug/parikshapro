@@ -9,6 +9,7 @@ import {
   CreditCard,
   FilePlus2,
   FileText,
+  FolderOpen,
   LayoutGrid,
   LogOut,
   Menu,
@@ -343,6 +344,7 @@ export default function AppShell({ children, pageTitle }: AppShellProps) {
   const navItems: NavItem[] = [
     { href: "/", label: t.overview, icon: LayoutGrid },
     { href: "/create", label: t.createPaper, icon: FilePlus2 },
+    { href: "/notes", label: t.knowledgeVault, icon: FolderOpen },
     { href: "/paper", label: t.questionPapers, icon: FileText },
     { href: "/quiz", label: t.mockTests, icon: ClipboardCheck },
     { href: "/settings", label: t.branding, icon: Building2 },
@@ -529,6 +531,7 @@ export default function AppShell({ children, pageTitle }: AppShellProps) {
 
             <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-4">
               {[
+                { href: "/notes", label: t.knowledgeVault, icon: FolderOpen },
                 { href: "/quiz", label: t.mockTests, icon: ClipboardCheck },
                 { href: "/results", label: t.results, icon: Trophy },
                 { href: "/settings", label: t.branding, icon: Building2 },

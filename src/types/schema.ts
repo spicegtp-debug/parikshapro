@@ -161,3 +161,104 @@ export interface Submission {
   submittedAt: string;
   pattern?: ExamPattern;
 }
+
+export type NoteExamTag =
+  | "Kerala PSC"
+  | "SCERT"
+  | "NEET"
+  | "KEAM"
+  | "Plus Two PCM"
+  | "General";
+
+export interface NotePoint {
+  id?: string;
+  text: string;
+  pageRef: string;
+  highYield: boolean;
+}
+
+export interface NoteSubtopic {
+  id?: string;
+  heading: string;
+  points: NotePoint[];
+}
+
+export interface NoteTopic {
+  id: string;
+  heading: string;
+  subtopics: NoteSubtopic[];
+}
+
+export interface NoteTimelineItem {
+  id?: string;
+  yearOrDate: string;
+  event: string;
+  significance: string;
+  pageRef: string;
+}
+
+export interface NoteGlossaryItem {
+  id?: string;
+  term: string;
+  definition: string;
+  pageRef: string;
+}
+
+export interface NoteFormulaItem {
+  id?: string;
+  label: string;
+  latex: string;
+  variablesNote: string;
+  pageRef: string;
+}
+
+export interface NoteComparisonTable {
+  id?: string;
+  title: string;
+  headers: string[];
+  rows: string[][];
+  pageRef: string;
+}
+
+export interface NoteMnemonicItem {
+  id?: string;
+  tip: string;
+  linkedTopic: string;
+  isAiTip: true;
+}
+
+export interface ExtractedNotePage {
+  pageIndex: number;
+  text: string;
+  qualityOk: boolean;
+  qualityReason?: string;
+  wordCount?: number;
+}
+
+export interface SegregatedNoteDocument {
+  id: string;
+  instituteId: string;
+  title: string;
+  subject: string;
+  examTags: NoteExamTag[];
+  language?: ExamLanguage;
+  pageCount: number;
+  sourcePages?: ExtractedNotePage[];
+  topics: NoteTopic[];
+  timeline: NoteTimelineItem[];
+  glossary: NoteGlossaryItem[];
+  formulas: NoteFormulaItem[];
+  comparisonTables: NoteComparisonTable[];
+  mnemonics: NoteMnemonicItem[];
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export type SelectiveQuizFormat =
+  | "direct_mcq"
+  | "statement_i_ii"
+  | "assertion_reason"
+  | "match_following"
+  | "numerical";
+
+export type QuizDifficultyMix = "easy" | "medium" | "hard" | "balanced";
