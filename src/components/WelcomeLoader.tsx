@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { UI_STRINGS, useUiLocale } from "@/lib/ui-i18n";
 
 const SPLASH_SESSION_KEY = "parikshapro_splash_seen";
 const SPLASH_DURATION_MS = 4000;
@@ -9,6 +10,8 @@ const SAFETY_TIMEOUT_MS = 5500;
 const REDUCED_MOTION_HOLD_MS = 1400;
 
 export default function WelcomeLoader() {
+  const [locale] = useUiLocale();
+  const tCommon = UI_STRINGS[locale].common;
   const [hidden, setHidden] = useState(false);
   const [fadingOut, setFadingOut] = useState(false);
   const [useImageFallback, setUseImageFallback] = useState(false);
@@ -173,9 +176,9 @@ export default function WelcomeLoader() {
       <button
         type="button"
         onClick={triggerFadeOut}
-        className="absolute right-4 top-4 z-10 px-3 py-1.5 text-xs font-medium text-slate-400 transition hover:text-slate-700 sm:right-6 sm:top-6"
+        className="font-malayalam absolute right-4 top-4 z-10 rounded-full border border-indigo-100 bg-indigo-50/70 px-3.5 py-1.5 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-100 sm:right-6 sm:top-6"
       >
-        Skip
+        {tCommon.skip}
       </button>
 
       {/* Seamless Pure-White Video / Static Fallback */}
@@ -211,11 +214,14 @@ export default function WelcomeLoader() {
         )}
       </div>
 
-      {/* Ultra-thin Emerald-to-Gold 4-Second Progress Bar */}
-      <div className="fixed bottom-6 left-1/2 -translate-x-1/2 sm:bottom-8">
-        <div className="h-[3px] w-40 overflow-hidden rounded-full bg-slate-100">
+      {/* Warm Workspace Status + Indigo-Violet-Teal Progress Bar */}
+      <div className="fixed bottom-6 left-1/2 flex -translate-x-1/2 flex-col items-center gap-2 sm:bottom-8">
+        <p className="font-malayalam text-xs font-semibold text-indigo-700">
+          {tCommon.loadingWorkspace}
+        </p>
+        <div className="h-[4px] w-48 overflow-hidden rounded-full bg-indigo-100">
           <div
-            className={`h-full rounded-full bg-gradient-to-r from-emerald-500 via-teal-400 to-[#F59E0B] ${
+            className={`h-full rounded-full bg-gradient-to-r from-indigo-600 via-violet-500 to-teal-400 ${
               reducedMotion
                 ? "w-full transition-opacity duration-[450ms]"
                 : "animate-[parikshapro-bar-fill_4s_linear_forwards]"

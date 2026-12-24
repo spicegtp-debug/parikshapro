@@ -16,6 +16,10 @@ import {
   TRANSIENT_RETRY_DELAY_MS,
 } from "@/lib/gemini";
 import {
+  assertFeatureEnabled,
+  checkAndConsumeQuota,
+} from "@/lib/usage-quota-store";
+import {
   BilingualAuditIssue,
   BilingualAuditIssueType,
   BilingualAuditStatus,
@@ -362,6 +366,43 @@ export async function POST(request: NextRequest) {
   let partialError: string | undefined;
 
   if (geminiApiKey && toVerifyWithAi.length > 0) {
+    // Stage-2 AI Deep Audit Gate (does NOT charge for cached hits or pure Stage-1 ₹0 checks)
+    const flagGate = await assertFeatureEnabled(
+      body.institute?.id,
+      "bilingualDeepAudit",
+      body.institute,
+      true
+    );
+    if (!flagGate.ok) {
+      return NextResponse.json(
+        {
+          error: flagGate.error,
+          feature: "bilingualDeepAudit",
+          upgradeHint: flagGate.upgradeHint,
+          message: flagGate.message,
+        },
+        { status: flagGate.status }
+      );
+    }
+    const quotaGate = await checkAndConsumeQuota(
+      body.institute?.id,
+      "aiAuditsRun",
+      1,
+      body.institute
+    );
+    if (!quotaGate.allowed) {
+      return NextResponse.json(
+        {
+          error: quotaGate.error,
+          metric: quotaGate.metric,
+          used: quotaGate.used,
+          limit: quotaGate.limit,
+          message: quotaGate.message,
+        },
+        { status: quotaGate.status }
+      );
+    }
+
     const BATCH_SIZE = 8;
     for (let i = 0; i < toVerifyWithAi.length; i += BATCH_SIZE) {
       const batch = toVerifyWithAi.slice(i, i + BATCH_SIZE);

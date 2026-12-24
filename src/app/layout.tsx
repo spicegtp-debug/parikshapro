@@ -33,10 +33,10 @@ export const viewport: Viewport = {
 };
 
 export const metadata: Metadata = {
-  title: "ParikshaPro — Exam Authoring & Mock Test Workspace",
+  title: "ParikshaPro — Smart Exam Studio",
   description:
     "Question paper authoring, white-label A4 & OMR print studio, and online mock test workspace for Kerala coaching centers.",
-  manifest: "/manifest.json",
+  manifest: "/manifest.webmanifest",
   appleWebApp: {
     capable: true,
     statusBarStyle: "default",

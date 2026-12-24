@@ -12,7 +12,9 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  CloudOff,
   Copy,
+  Download,
   FileText,
   GraduationCap,
   Hash,
@@ -44,6 +46,17 @@ import {
   subscribeToAttemptSessionLock,
   subscribeToPaperSubmissions,
 } from "@/lib/firestore-service";
+import {
+  appendIntegrityChainStep,
+  flushOfflineSubmissionQueue,
+  getPendingSubmissionCount,
+  IntegrityChainStep,
+  isOfflineVaultSupported,
+  loadCachedOfflineExam,
+  queueOfflineSubmission,
+  saveActiveAttemptEncrypted,
+  saveCachedOfflineExam,
+} from "@/lib/offline-vault";
 import { DEFAULT_BRANDING } from "@/lib/sample-data";
 import { buildShareableQuizUrl, buildWhatsAppShareUrl } from "@/lib/share";
 import {
@@ -199,6 +212,19 @@ export default function QuizRunner({
   );
   const [submitting, setSubmitting] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
+  const [isOnline, setIsOnline] = useState(true);
+  const [pendingSyncCount, setPendingSyncCount] = useState(0);
+  const [syncingOffline, setSyncingOffline] = useState(false);
+  const [offlineSupported, setOfflineSupported] = useState(false);
+  const [offlineCached, setOfflineCached] = useState(false);
+  const [downloadingOffline, setDownloadingOffline] = useState(false);
+  const [offlineSealedMessage, setOfflineSealedMessage] = useState("");
+  const offlinePackRef = useRef<{
+    packEnvelope: string;
+    vaultSecret: string;
+  } | null>(null);
+  const integrityChainRef = useRef<IntegrityChainStep[]>([]);
+  const chainPromiseRef = useRef<Promise<void>>(Promise.resolve());
 
   const [locale, setLocale] = useUiLocale();
   const t = UI_STRINGS[locale].quiz;
@@ -236,11 +262,7 @@ export default function QuizRunner({
           { cache: "no-store" }
         );
         if (!res.ok) {
-          if (active) {
-            setNotFound(true);
-            setLoadingPaper(false);
-          }
-          return;
+          throw new Error(`HTTP ${res.status}`);
         }
         const loadedMeta = (await res.json()) as PublicExamMeta;
         if (!active) return;
@@ -257,7 +279,54 @@ export default function QuizRunner({
         setSecondsLeft(dur);
         setTotalDurationSeconds(dur);
         setLoadingPaper(false);
+        const cached = await loadCachedOfflineExam(targetId).catch(() => null);
+        if (active && cached) {
+          setOfflineCached(true);
+          offlinePackRef.current = {
+            packEnvelope: cached.record.packEnvelope,
+            vaultSecret: cached.record.vaultSecret,
+          };
+        }
       } catch {
+        const cached = await loadCachedOfflineExam(targetId).catch(() => null);
+        if (active && cached) {
+          const cp = cached.payload;
+          setMeta({
+            paperId: cp.paperId,
+            instituteId: cp.instituteId,
+            title: cp.title,
+            examTitle: cp.examTitle,
+            durationMinutes: cp.durationMinutes,
+            maxMarks: cp.maxMarks,
+            language: cp.language as Paper["language"],
+            pattern: cp.pattern,
+            courseId: cp.courseId,
+            courseName: cp.courseName,
+            isPublished: true,
+            positiveMark: cp.positiveMark,
+            negativeMark: cp.negativeMark,
+            deliveryMode: cp.deliveryMode,
+            timerMode: cp.timerMode,
+            sections: cp.sections,
+            virtualCalculator: cp.virtualCalculator,
+            conditionalBonusUnlock: cp.conditionalBonusUnlock,
+            questionCount: cp.publicQuestions.length,
+            integrityConfig: cp.integrityConfig,
+            branding: cp.branding,
+          });
+          setBranding(cp.branding);
+          setActiveConfig(normalizeIntegrityConfig(cp.integrityConfig));
+          const dur = (cp.durationMinutes || 15) * 60;
+          setSecondsLeft(dur);
+          setTotalDurationSeconds(dur);
+          setOfflineCached(true);
+          offlinePackRef.current = {
+            packEnvelope: cached.record.packEnvelope,
+            vaultSecret: cached.record.vaultSecret,
+          };
+          setLoadingPaper(false);
+          return;
+        }
         if (active) {
           setNotFound(true);
           setLoadingPaper(false);
@@ -267,18 +336,36 @@ export default function QuizRunner({
 
     void loadPublicMeta();
 
+    const syncConnectivity = () => {
+      setIsOnline(typeof navigator !== "undefined" ? navigator.onLine : true);
+      setOfflineSupported(isOfflineVaultSupported());
+      void getPendingSubmissionCount().then((c) => setPendingSyncCount(c));
+    };
+    const rafConn = requestAnimationFrame(syncConnectivity);
+    window.addEventListener("online", syncConnectivity);
+    window.addEventListener("offline", syncConnectivity);
+    window.addEventListener("parikshapro-offline-vault-updated", syncConnectivity);
+
     if (!paperId) {
       const onSync = () => void loadPublicMeta();
       window.addEventListener("parikshapro-branding-updated", onSync);
       window.addEventListener("parikshapro-paper-updated", onSync);
       return () => {
         active = false;
+        cancelAnimationFrame(rafConn);
+        window.removeEventListener("online", syncConnectivity);
+        window.removeEventListener("offline", syncConnectivity);
+        window.removeEventListener("parikshapro-offline-vault-updated", syncConnectivity);
         window.removeEventListener("parikshapro-branding-updated", onSync);
         window.removeEventListener("parikshapro-paper-updated", onSync);
       };
     }
     return () => {
       active = false;
+      cancelAnimationFrame(rafConn);
+      window.removeEventListener("online", syncConnectivity);
+      window.removeEventListener("offline", syncConnectivity);
+      window.removeEventListener("parikshapro-offline-vault-updated", syncConnectivity);
     };
   }, [paperId]);
 
@@ -390,6 +477,9 @@ export default function QuizRunner({
       }
 
       try {
+        if (typeof navigator !== "undefined" && navigator.onLine === false) {
+          throw new Error("OFFLINE");
+        }
         const res = await fetch("/api/quiz/submit", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -444,8 +534,48 @@ export default function QuizRunner({
         setGradedSolutions(data.detailedSolutions || []);
         setStage("result");
       } catch {
-        setFormError("Network error while submitting exam. Please try again.");
-        setStage("intro");
+        if (offlinePackRef.current && isOfflineVaultSupported()) {
+          await chainPromiseRef.current;
+          const pack = offlinePackRef.current;
+          let chain = integrityChainRef.current;
+          if (chain.length === 0) {
+            chain = await appendIntegrityChainStep(
+              chain,
+              pack.vaultSecret,
+              "__SUBMIT__",
+              null
+            );
+          }
+          await queueOfflineSubmission({
+            plain: {
+              paperId: meta.paperId,
+              attemptId: attemptId || `off_${meta.paperId}_${Date.now()}`,
+              studentName: studentName.trim() || "Guest Candidate",
+              registerNumber: registerNumber.trim().toUpperCase(),
+              phone: phone.trim(),
+              answers,
+              questionTelemetry: telemetry,
+              violations,
+              markedForReviewIds: markedIds,
+              clientTimeTakenSeconds: Math.max(
+                1,
+                totalDurationSeconds - secondsLeft
+              ),
+              startedAtIso: new Date(startedAtMs || Date.now()).toISOString(),
+              submittedAtIso: new Date().toISOString(),
+            },
+            vaultSecret: pack.vaultSecret,
+            packEnvelope: pack.packEnvelope,
+            integrityChain: chain,
+          });
+          setOfflineSealedMessage(
+            "You are offline. Your answers are AES-GCM encrypted & HMAC-sealed in your device vault and will auto-submit to the Rank List as soon as internet reconnects."
+          );
+          setStage("intro");
+        } else {
+          setFormError("Network error while submitting exam. Please try again.");
+          setStage("intro");
+        }
       } finally {
         setSubmitting(false);
       }
@@ -463,6 +593,7 @@ export default function QuizRunner({
       registerNumber,
       secondsLeft,
       sessionToken,
+      startedAtMs,
       studentName,
       submitting,
       totalDurationSeconds,
@@ -535,6 +666,53 @@ export default function QuizRunner({
     setCameraConsentAccepted(allowCamera);
 
     try {
+      if (typeof navigator !== "undefined" && navigator.onLine === false) {
+        const cached = await loadCachedOfflineExam(meta.paperId).catch(() => null);
+        if (!cached) {
+          setFormError(
+            "You are offline and this exam has not been downloaded to your device vault."
+          );
+          setCheckingStart(false);
+          return;
+        }
+        offlinePackRef.current = {
+          packEnvelope: cached.record.packEnvelope,
+          vaultSecret: cached.record.vaultSecret,
+        };
+        integrityChainRef.current = [];
+        const cp = cached.payload;
+        setActiveQuestions(cp.publicQuestions);
+        setActiveConfig(normalizeIntegrityConfig(cp.integrityConfig));
+        setAttemptId(`off_${cp.paperId}_${Date.now()}`);
+        setSessionToken(`offline_${Date.now()}`);
+        setAttemptDeliveryMode(cp.deliveryMode || "OMR_PRINT");
+        setAttemptTimerMode(cp.timerMode || "GLOBAL");
+        setAttemptSections(cp.sections);
+        setAttemptPassages(cp.passages);
+        setSectionDeadlines(undefined);
+        setAttemptVirtualCalc(Boolean(cp.virtualCalculator));
+        setAttemptBonusUnlock(cp.conditionalBonusUnlock);
+        sectionSubmittedAtRef.current = {};
+        const dur = (cp.durationMinutes || 15) * 60;
+        setTotalDurationSeconds(dur);
+        setSecondsLeft(dur);
+        setPerQSecondsLeft(cp.integrityConfig.perQuestionTimerSeconds ?? null);
+        const now = Date.now();
+        setStartedAtMs(now);
+        activeQStartMsRef.current = now;
+        telemetryRef.current = new Map();
+        autoSubmittedRef.current = false;
+        setAnswers({});
+        setLockedQuestionIds([]);
+        setViolations([]);
+        setMultiSessionConflict(false);
+        setCurrentIdx(0);
+        setOfflineSealedMessage("");
+        setStage("running");
+        setCheckingStart(false);
+        return;
+      }
+
       const res = await fetch("/api/quiz/start", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -604,14 +782,63 @@ export default function QuizRunner({
       activeQStartMsRef.current = now;
       telemetryRef.current = new Map();
       autoSubmittedRef.current = false;
+      integrityChainRef.current = [];
+      setOfflineSealedMessage("");
       setAnswers({});
       setLockedQuestionIds([]);
       setViolations([]);
       setMultiSessionConflict(false);
       setCurrentIdx(0);
       setStage("running");
+
+      if (!offlinePackRef.current && isOfflineVaultSupported()) {
+        const localPaper =
+          getSavedPapers().find((p) => p.id === meta.paperId) || null;
+        void fetch("/api/offline/prepare-attempt", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            paperId: meta.paperId,
+            ...(localPaper ? { localPaper } : {}),
+          }),
+        })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((pack) => {
+            if (pack?.packEnvelope && pack?.vaultSecret) {
+              offlinePackRef.current = {
+                packEnvelope: pack.packEnvelope,
+                vaultSecret: pack.vaultSecret,
+              };
+            }
+          })
+          .catch(() => {});
+      }
     } catch {
-      setFormError("Network error while initializing exam session.");
+      const cached = await loadCachedOfflineExam(meta.paperId).catch(() => null);
+      if (cached) {
+        offlinePackRef.current = {
+          packEnvelope: cached.record.packEnvelope,
+          vaultSecret: cached.record.vaultSecret,
+        };
+        integrityChainRef.current = [];
+        const cp = cached.payload;
+        setActiveQuestions(cp.publicQuestions);
+        setActiveConfig(normalizeIntegrityConfig(cp.integrityConfig));
+        setAttemptId(`off_${cp.paperId}_${Date.now()}`);
+        setSessionToken(`offline_${Date.now()}`);
+        const dur = (cp.durationMinutes || 15) * 60;
+        setTotalDurationSeconds(dur);
+        setSecondsLeft(dur);
+        const now = Date.now();
+        setStartedAtMs(now);
+        activeQStartMsRef.current = now;
+        telemetryRef.current = new Map();
+        setAnswers({});
+        setCurrentIdx(0);
+        setStage("running");
+      } else {
+        setFormError("Network error while initializing exam session.");
+      }
     } finally {
       setCheckingStart(false);
     }
@@ -703,6 +930,59 @@ export default function QuizRunner({
     [activeQuestions, currentIdx]
   );
 
+  const handleDownloadOfflineExam = async () => {
+    if (!meta?.paperId || !offlineSupported || downloadingOffline) return;
+    setDownloadingOffline(true);
+    setFormError("");
+    try {
+      const localPaper =
+        getSavedPapers().find((p) => p.id === meta.paperId) || null;
+      const res = await fetch("/api/offline/prepare-attempt", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          paperId: meta.paperId,
+          ...(localPaper ? { localPaper } : {}),
+        }),
+      });
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as { message?: string };
+        throw new Error(err.message || `Download failed (HTTP ${res.status})`);
+      }
+      const data = (await res.json()) as {
+        vaultSecret: string;
+        packEnvelope: string;
+        payload: Parameters<typeof saveCachedOfflineExam>[0];
+      };
+      await saveCachedOfflineExam(
+        data.payload,
+        data.vaultSecret,
+        data.packEnvelope
+      );
+      offlinePackRef.current = {
+        packEnvelope: data.packEnvelope,
+        vaultSecret: data.vaultSecret,
+      };
+      setOfflineCached(true);
+    } catch (err) {
+      setFormError(
+        err instanceof Error ? err.message : "Could not download offline exam."
+      );
+    } finally {
+      setDownloadingOffline(false);
+    }
+  };
+
+  const handleManualOfflineSync = async () => {
+    setSyncingOffline(true);
+    try {
+      await flushOfflineSubmissionQueue();
+      setPendingSyncCount(await getPendingSubmissionCount());
+    } finally {
+      setSyncingOffline(false);
+    }
+  };
+
   const handleSelectOption = (qId: string, val: StudentAnswerValue) => {
     if (lockedQuestionIds.includes(qId)) return;
     setAnswers((prev) => {
@@ -721,12 +1001,41 @@ export default function QuizRunner({
           answerChanges: existing.answerChanges + 1,
         });
       }
+      const next = { ...prev };
       if (val === undefined) {
-        const copy = { ...prev };
-        delete copy[qId];
-        return copy;
+        delete next[qId];
+      } else {
+        next[qId] = val;
       }
-      return { ...prev, [qId]: val };
+
+      if (offlinePackRef.current && meta?.paperId) {
+        const pack = offlinePackRef.current;
+        const currAttemptId = attemptId || `off_${meta.paperId}`;
+        chainPromiseRef.current = chainPromiseRef.current.then(async () => {
+          integrityChainRef.current = await appendIntegrityChainStep(
+            integrityChainRef.current,
+            pack.vaultSecret,
+            qId,
+            val
+          );
+          await saveActiveAttemptEncrypted({
+            attemptId: currAttemptId,
+            paperId: meta.paperId,
+            studentName: studentName.trim() || "Candidate",
+            registerNumber: registerNumber.trim().toUpperCase() || "OFFLINE",
+            phone: phone.trim(),
+            startedAtMs: startedAtMs || Date.now(),
+            expiresAtMs:
+              (startedAtMs || Date.now()) + totalDurationSeconds * 1000,
+            vaultSecret: pack.vaultSecret,
+            packEnvelope: pack.packEnvelope,
+            answers: next,
+            integrityChain: integrityChainRef.current,
+          }).catch(() => {});
+        });
+      }
+
+      return next;
     });
   };
 
@@ -1127,6 +1436,25 @@ export default function QuizRunner({
               </div>
             )}
 
+            {offlineSealedMessage && (
+              <div className="flex flex-col gap-2 rounded-md border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-900 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-200">
+                <div className="flex items-start gap-2">
+                  <ShieldCheck className="h-4 w-4 shrink-0 mt-0.5 text-emerald-600" />
+                  <span>{offlineSealedMessage}</span>
+                </div>
+                {pendingSyncCount > 0 && isOnline && (
+                  <button
+                    type="button"
+                    disabled={syncingOffline}
+                    onClick={() => void handleManualOfflineSync()}
+                    className="self-start rounded-md bg-emerald-700 px-3 py-1 text-[11px] font-semibold text-white hover:bg-emerald-800"
+                  >
+                    {syncingOffline ? "Syncing..." : "Sync Pending Now"}
+                  </button>
+                )}
+              </div>
+            )}
+
             <button
               type="submit"
               disabled={checkingStart}
@@ -1139,6 +1467,43 @@ export default function QuizRunner({
               )}
               {t.startTestBtn}
             </button>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <button
+                type="button"
+                disabled={!offlineSupported || downloadingOffline}
+                onClick={() => void handleDownloadOfflineExam()}
+                title={
+                  offlineSupported
+                    ? "Cache encrypted questions (no answer keys) for offline exams"
+                    : "Offline IndexedDB vault is unavailable in private browsing"
+                }
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-md border border-[#E2E8F0] bg-slate-50 px-3 py-1.5 text-[11px] font-semibold text-[#0F172A] hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+              >
+                {downloadingOffline ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : offlineCached ? (
+                  <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+                ) : (
+                  <Download className="h-3.5 w-3.5 text-[#2563EB]" />
+                )}
+                {offlineCached
+                  ? "Offline Exam Cached (AES-GCM)"
+                  : "Download for Offline Exam"}
+              </button>
+
+              {pendingSyncCount > 0 && (
+                <button
+                  type="button"
+                  disabled={!isOnline || syncingOffline}
+                  onClick={() => void handleManualOfflineSync()}
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-700 hover:underline disabled:opacity-50 dark:text-amber-300"
+                >
+                  <CloudOff className="h-3.5 w-3.5" />
+                  {pendingSyncCount} pending sync
+                </button>
+              )}
+            </div>
           </form>
 
           {/* Shared Leaderboard Card */}
@@ -1271,6 +1636,9 @@ export default function QuizRunner({
               }}
               onSubmitExam={(markedIds) => void finalizeQuiz(false, markedIds)}
               submitting={submitting}
+              isOnline={isOnline}
+              pendingSyncCount={pendingSyncCount}
+              syncingOffline={syncingOffline}
             />
           ) : (
           <div className="space-y-4">

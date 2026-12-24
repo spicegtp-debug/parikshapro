@@ -3,96 +3,78 @@
 import React from "react";
 import Link from "next/link";
 import {
+  Activity,
+  Building2,
   FilePlus,
   FileText,
-  Timer,
   Grid,
-  Trophy,
-  ShieldCheck,
+  Timer,
 } from "lucide-react";
-
-const TILES = [
-  {
-    title: "CREATE PAPER",
-    titleMl: "ക്രിയേറ്റ് പേപ്പർ",
-    href: "/create",
-    icon: FilePlus,
-    bg: "bg-[#2563EB] hover:bg-[#1D4ED8]",
-    border: "border-l-4 border-[#F59E0B]",
-  },
-  {
-    title: "QUESTION PAPERS",
-    titleMl: "ക്വസ്റ്റ്യൻ പേപ്പറുകൾ",
-    href: "/paper",
-    icon: FileText,
-    bg: "bg-[#059669] hover:bg-[#047857]",
-    border: "border-l-4 border-emerald-400",
-  },
-  {
-    title: "MOCK TESTS",
-    titleMl: "മോക്ക് ടെസ്റ്റുകൾ",
-    href: "/quiz",
-    icon: Timer,
-    bg: "bg-[#D97706] hover:bg-[#B45309]",
-    border: "border-l-4 border-amber-300",
-  },
-  {
-    title: "OMR SHEETS",
-    titleMl: "ഒ.എം.ആർ ഷീറ്റുകൾ",
-    href: "/paper?view=omr",
-    icon: Grid,
-    bg: "bg-[#4F46E5] hover:bg-[#4338CA]",
-    border: "border-l-4 border-indigo-300",
-  },
-  {
-    title: "RESULTS & RANKS",
-    titleMl: "റാങ്ക് ലിസ്റ്റ്",
-    href: "/results",
-    icon: Trophy,
-    bg: "bg-[#0D9488] hover:bg-[#0F766E]",
-    border: "border-l-4 border-teal-300",
-  },
-  {
-    title: "INSTITUTE BRANDING",
-    titleMl: "ബ്രാൻഡിംഗ്",
-    href: "/settings",
-    icon: ShieldCheck,
-    bg: "bg-[#0F172A] hover:bg-[#1E293B]",
-    border: "border-l-4 border-slate-500",
-  },
-];
+import { UI_STRINGS, UiLocale } from "@/lib/ui-i18n";
 
 export default function NavigationTiles({
   lang = "en",
 }: {
-  lang?: "en" | "ml";
+  lang?: UiLocale;
 }) {
+  const t = UI_STRINGS[lang].nav;
+
+  const tiles = [
+    {
+      label: t.createPaper,
+      href: "/create",
+      icon: FilePlus,
+      bg: "bg-gradient-to-br from-violet-600 via-purple-600 to-indigo-700 hover:from-violet-700 hover:to-indigo-800 dark:from-violet-600 dark:to-indigo-800",
+    },
+    {
+      label: t.printablePapers,
+      href: "/paper",
+      icon: FileText,
+      bg: "bg-gradient-to-br from-emerald-600 to-teal-700 hover:from-emerald-700 hover:to-teal-800 dark:from-emerald-600 dark:to-teal-800",
+    },
+    {
+      label: t.onlineTests,
+      href: "/quiz?portal=1",
+      icon: Timer,
+      bg: "bg-gradient-to-br from-orange-600 via-amber-600 to-orange-700 hover:from-orange-700 hover:to-orange-800 dark:from-orange-600 dark:to-amber-700",
+    },
+    {
+      label: t.omrSheets,
+      href: "/omr-scan",
+      icon: Grid,
+      bg: "bg-gradient-to-br from-sky-600 to-blue-700 hover:from-sky-700 hover:to-blue-800 dark:from-sky-600 dark:to-blue-800",
+    },
+    {
+      label: t.reports,
+      href: "/control-tower",
+      icon: Activity,
+      bg: "bg-gradient-to-br from-rose-600 to-red-700 hover:from-rose-700 hover:to-red-800 dark:from-rose-600 dark:to-red-800",
+    },
+    {
+      label: t.myCenter,
+      href: "/settings",
+      icon: Building2,
+      bg: "bg-gradient-to-br from-indigo-800 via-slate-800 to-indigo-950 hover:from-indigo-900 hover:to-slate-950 dark:from-indigo-800 dark:to-slate-900",
+    },
+  ];
+
   return (
-    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 w-full">
-      {TILES.map((tile, idx) => {
+    <div className="grid w-full grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+      {tiles.map((tile, idx) => {
         const Icon = tile.icon;
-        const primary = lang === "ml" ? tile.titleMl : tile.title;
-        const secondary = lang === "ml" ? tile.title : tile.titleMl;
         return (
           <Link
             key={idx}
             href={tile.href}
-            className={`flex flex-col items-center justify-center text-center p-6 text-white transition-all duration-150 rounded-lg aspect-[4/3] sm:aspect-square lg:aspect-auto lg:h-36 ${tile.bg} ${tile.border} shadow-sm group hover:scale-[1.02]`}
+            className={`group flex min-h-[84px] sm:min-h-[92px] flex-col items-center justify-center rounded-2xl px-3 py-3 text-center text-white shadow-xs transition-all duration-150 hover:-translate-y-0.5 hover:shadow-md ${tile.bg}`}
           >
-            <Icon className="w-8 h-8 md:w-10 md:h-10 mb-3 stroke-[1.5] group-hover:scale-110 transition-transform" />
+            <Icon className="mb-1.5 h-6 w-6 stroke-[1.85] text-white transition-transform group-hover:scale-110" />
             <span
-              className={`font-bold text-xs md:text-sm tracking-wide ${
-                lang === "ml" ? "font-malayalam" : "uppercase"
+              className={`text-xs font-semibold leading-tight text-white ${
+                lang === "ml" ? "font-malayalam" : "tracking-tight"
               }`}
             >
-              {primary}
-            </span>
-            <span
-              className={`text-[10px] md:text-[11px] opacity-90 mt-1 font-light ${
-                lang === "ml" ? "uppercase tracking-wide" : "font-malayalam"
-              }`}
-            >
-              {secondary}
+              {tile.label}
             </span>
           </Link>
         );

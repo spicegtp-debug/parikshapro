@@ -14,6 +14,7 @@ import {
   Eye,
   FileKey2,
   FileSpreadsheet,
+  FileText,
   FolderOpen,
   GraduationCap,
   Grid2x2Check,
@@ -61,6 +62,7 @@ import {
 import { normalizeHexColor } from "@/lib/brand-color";
 import { auditPaperDeterministic } from "@/lib/bilingual-audit";
 import { toInstituteTitleCase } from "@/lib/format";
+import { embedZeroWidthFingerprint } from "@/lib/forensic-watermark";
 import {
   buildShareableQuizUrl,
   buildWhatsAppShareUrl,
@@ -81,6 +83,7 @@ import {
   fetchPaperFromFirestore,
   syncPaperToFirestore,
 } from "@/lib/firestore-service";
+import { UI_STRINGS, useUiLocale } from "@/lib/ui-i18n";
 import {
   CbtQuestionType,
   ExamIntegrityConfig,
@@ -131,7 +134,10 @@ function PaperPageContent() {
   const [auditDrawerOpen, setAuditDrawerOpen] = useState(false);
   const [activeInstitute, setActiveInstitute] =
     useState<Institute>(DEFAULT_INSTITUTE);
+  const [traceToken, setTraceToken] = useState<string>("");
   const [toastMsg, setToastMsg] = useState("");
+  const [locale] = useUiLocale();
+  const tNav = UI_STRINGS[locale].nav;
 
   const showToast = (msg: string) => {
     setToastMsg(msg);
@@ -421,11 +427,67 @@ function PaperPageContent() {
     router.replace(`/paper?paperId=${encodeURIComponent(DEFAULT_SAMPLE_PAPER.id)}`);
   };
 
-  const handlePrint = () => {
+  const issueTraceToken = async (
+    channel: "PDF_PRINT" | "PDF_SET_ABCD" | "WHATSAPP_SHARE" | "DIGITAL_COPY",
+    recipientLabel: string
+  ): Promise<string> => {
+    if (activeInstitute.leakTrackingEnabled === false) return "";
+    try {
+      const res = await fetch("/api/security/fingerprints", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          role: "owner",
+          paperId: paper.id,
+          paperTitle: paper.title,
+          instituteId: activeInstitute.id,
+          recipientLabel,
+          exportedBy: branding.instituteName || "Institute Admin",
+          channel,
+        }),
+      });
+      if (!res.ok) return "";
+      const data = (await res.json()) as { tokenId?: string };
+      if (data.tokenId) {
+        setTraceToken(data.tokenId);
+        return data.tokenId;
+      }
+    } catch {
+      // Non-blocking fallback
+    }
+    return "";
+  };
+
+  const handlePrint = async () => {
     cancelEdit();
+    await issueTraceToken("PDF_PRINT", branding.instituteName || "Print Export");
     setTimeout(() => {
       window.print();
-    }, 60);
+    }, 90);
+  };
+
+  const handleCopyWatermarkedText = async () => {
+    const token = await issueTraceToken(
+      "DIGITAL_COPY",
+      branding.instituteName || "Digital Text Copy"
+    );
+    const bodyLines = paper.questions
+      .map((q, idx) => {
+        const qLine = `${idx + 1}. ${q.question}`;
+        if ((q.questionType || "mcq") !== "mcq") return qLine;
+        return `${qLine}\n  (A) ${q.options.A}\n  (B) ${q.options.B}\n  (C) ${q.options.C}\n  (D) ${q.options.D}`;
+      })
+      .join("\n\n");
+    const rawText = `${branding.instituteName} — ${paper.title}\n\n${bodyLines}`;
+    const finalText = token
+      ? embedZeroWidthFingerprint(rawText, token)
+      : rawText;
+    await navigator.clipboard.writeText(finalText).catch(() => {});
+    showToast(
+      token
+        ? `Copied traced exam text (Ref: ${token})`
+        : "Copied exam text to clipboard"
+    );
   };
 
   const handleCopyShareLink = async (targetPaper: ExamPaper = paper) => {
@@ -542,35 +604,43 @@ function PaperPageContent() {
 
   if (notFoundPaperId || noSavedPapers) {
     return (
-      <AppShell pageTitle="Question Papers">
+      <AppShell pageTitle={tNav.printablePapers}>
         <div className="mx-auto max-w-lg px-4 py-16 text-center">
-          <div className="rounded-lg border border-[#E2E8F0] bg-white p-8 dark:border-slate-800 dark:bg-slate-900">
+          <div className="rounded-2xl border border-[#E5E7F5] bg-white p-8 dark:border-[#2A305C] dark:bg-[#171B36]">
             <AlertCircle className="mx-auto mb-3 h-8 w-8 text-amber-500" />
-            <h1 className="text-base font-semibold text-[#0F172A] dark:text-white">
+            <h1 className="text-base font-bold text-[#1E2240] dark:text-white">
               {notFoundPaperId
-                ? "Requested Question Paper Not Found"
-                : "No Active Question Paper"}
+                ? locale === "ml"
+                  ? "ആവശ്യപ്പെട്ട ചോദ്യപേപ്പർ കണ്ടെത്തിയില്ല"
+                  : "Question Paper Not Found"
+                : locale === "ml"
+                ? "സേവ് ചെയ്ത ചോദ്യപേപ്പറുകൾ ഇല്ല"
+                : "No Question Paper Selected"}
             </h1>
-            <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-100">
+            <p className="mt-1.5 text-xs text-slate-600 dark:text-slate-100">
               {notFoundPaperId
-                ? `Could not locate saved paper "${notFoundPaperId}" in browser storage or Firestore.`
-                : "Create a new paper from your textbook scan or explicitly load the Kerala PSC sample."}
+                ? locale === "ml"
+                  ? `"${notFoundPaperId}" എന്ന പേപ്പർ കണ്ടെത്താനായില്ല.`
+                  : `Could not locate saved paper "${notFoundPaperId}".`
+                : locale === "ml"
+                ? "പുതിയ ടെസ്റ്റ് ഉണ്ടാക്കാം അല്ലെങ്കിൽ സാമ്പിൾ പേപ്പർ തുറക്കാം."
+                : "Create a new test or open the sample paper."}
             </p>
             <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
               <Link
                 href="/create"
-                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-md bg-[#0F172A] px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-[#2563EB] dark:hover:bg-blue-600"
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-4 py-2 text-xs font-semibold text-white hover:from-indigo-700 hover:to-violet-700"
               >
                 <Plus className="h-3.5 w-3.5" />
-                Create New Paper
+                {tNav.createPaper}
               </Link>
               <button
                 type="button"
                 onClick={loadSamplePaper}
-                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-md border border-[#E2E8F0] bg-white px-4 py-2 text-xs font-medium text-[#0F172A] hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:hover:bg-slate-700"
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#E5E7F5] bg-white px-4 py-2 text-xs font-medium text-[#1E2240] hover:bg-indigo-50 dark:border-[#2A305C] dark:bg-[#1E2346] dark:text-white"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
-                Load Sample Paper
+                {locale === "ml" ? "സാമ്പിൾ പേപ്പർ തുറക്കുക" : "Load Sample Paper"}
               </button>
             </div>
           </div>
@@ -580,61 +650,83 @@ function PaperPageContent() {
   }
 
   return (
-    <AppShell pageTitle="Question Papers">
+    <AppShell pageTitle={tNav.printablePapers}>
+      {/* My Exams Pill Switcher: Printable Papers | Online Tests */}
+      <div className="no-print border-b border-[#E5E7F5] bg-[#F5F7FF] px-4 py-2 sm:px-6 dark:border-[#2A305C] dark:bg-[#131730]">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-3">
+          <div className="inline-flex rounded-xl border border-[#E5E7F5] bg-white p-1 shadow-xs dark:border-[#2A305C] dark:bg-[#171B36]">
+            <Link
+              href="/paper"
+              className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg bg-gradient-to-r from-indigo-600 to-violet-600 px-3 py-1 text-xs font-semibold text-white shadow-xs"
+            >
+              <FileText className="h-3.5 w-3.5" />
+              {tNav.printablePapers}
+            </Link>
+            <Link
+              href="/quiz?portal=1"
+              className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg px-3 py-1 text-xs font-semibold text-slate-600 transition hover:text-indigo-900 dark:text-slate-200 dark:hover:text-white"
+            >
+              <GraduationCap className="h-3.5 w-3.5" />
+              {tNav.onlineTests}
+            </Link>
+          </div>
+        </div>
+      </div>
+
       {/* Teacher Control Bar */}
-      <div className="no-print sticky top-14 z-10 border-b border-[#E2E8F0] bg-white dark:border-slate-800 dark:bg-slate-900">
+      <div className="no-print sticky top-14 z-10 border-b border-[#E5E7F5] bg-white dark:border-[#2A305C] dark:bg-[#171B36]">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2.5 px-4 py-2.5 sm:px-6">
           {/* Left: Paper Modes */}
           <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex flex-wrap rounded-md border border-[#E2E8F0] bg-[#F8FAFC] p-0.5 dark:border-slate-700 dark:bg-slate-800">
+            <div className="inline-flex flex-wrap rounded-xl border border-[#E5E7F5] bg-[#F5F7FF] p-0.5 dark:border-[#2A305C] dark:bg-[#131730]">
               <button
                 type="button"
                 onClick={() => setMode("student")}
-                className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1.5 text-xs font-medium transition ${
+                className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
                   mode === "student"
-                    ? "bg-[#0F172A] text-white dark:bg-[#2563EB]"
-                    : "text-slate-600 hover:text-[#0F172A] dark:text-slate-100 dark:hover:text-white"
+                    ? "bg-gradient-to-r from-indigo-600 to-violet-600 text-white"
+                    : "text-slate-600 hover:text-indigo-900 dark:text-slate-100 dark:hover:text-white"
                 }`}
               >
                 <Eye className="h-3.5 w-3.5" />
-                Student Copy
+                {locale === "ml" ? "വിദ്യാർത്ഥി കോപ്പി" : "Student Copy"}
               </button>
               <button
                 type="button"
                 onClick={() => setMode("teacher")}
-                className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1.5 text-xs font-medium transition ${
+                className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
                   mode === "teacher"
-                    ? "bg-[#0F172A] text-white dark:bg-[#2563EB]"
-                    : "text-slate-600 hover:text-[#0F172A] dark:text-slate-100 dark:hover:text-white"
+                    ? "bg-gradient-to-r from-indigo-600 to-violet-600 text-white"
+                    : "text-slate-600 hover:text-indigo-900 dark:text-slate-100 dark:hover:text-white"
                 }`}
               >
                 <FileKey2 className="h-3.5 w-3.5" />
-                Teacher Copy
+                {locale === "ml" ? "അധ്യാപക കോപ്പി (ഉത്തരം സഹിതം)" : "Teacher Copy"}
               </button>
               <button
                 type="button"
                 onClick={() => setMode("omr")}
-                className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1.5 text-xs font-medium transition ${
+                className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
                   mode === "omr"
-                    ? "bg-[#0F172A] text-white dark:bg-[#2563EB]"
-                    : "text-slate-600 hover:text-[#0F172A] dark:text-slate-100 dark:hover:text-white"
+                    ? "bg-gradient-to-r from-indigo-600 to-violet-600 text-white"
+                    : "text-slate-600 hover:text-indigo-900 dark:text-slate-100 dark:hover:text-white"
                 }`}
               >
                 <Grid2x2Check className="h-3.5 w-3.5" />
-                OMR Sheet (A4)
+                {tNav.omrSheets} (A4)
               </button>
               <button
                 type="button"
                 onClick={() => setMode("sets")}
-                className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1.5 text-xs font-medium transition ${
+                className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
                   mode === "sets"
-                    ? "bg-[#0F172A] text-white dark:bg-[#2563EB]"
-                    : "text-slate-600 hover:text-[#0F172A] dark:text-slate-100 dark:hover:text-white"
+                    ? "bg-gradient-to-r from-indigo-600 to-violet-600 text-white"
+                    : "text-slate-600 hover:text-indigo-900 dark:text-slate-100 dark:hover:text-white"
                 }`}
                 title="Generate 4 Shuffled Sets (A / B / C / D)"
               >
                 <Shuffle className="h-3.5 w-3.5" />
-                Sets A–D
+                {locale === "ml" ? "സെറ്റുകൾ A–D" : "Sets A–D"}
               </button>
             </div>
 
@@ -823,6 +915,16 @@ function PaperPageContent() {
               <ScanLine className="h-3.5 w-3.5" />
               Scan OMR
             </Link>
+
+            <button
+              type="button"
+              onClick={() => void handleCopyWatermarkedText()}
+              className="inline-flex items-center gap-1.5 rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-medium text-[#0F172A] hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:hover:bg-slate-700"
+              title="Copy questions with invisible zero-width leak-tracer fingerprint"
+            >
+              <Copy className="h-3.5 w-3.5 text-emerald-600" />
+              Copy Traced Text
+            </button>
 
             <a
               href={whatsAppUrl}
@@ -1983,9 +2085,20 @@ function PaperPageContent() {
                 alt="ParikshaPro"
                 className="h-3.5 w-3.5 rounded-xs object-cover opacity-75"
               />
-              <span>Powered by ParikshaPro</span>
+              <span>
+                {traceToken
+                  ? embedZeroWidthFingerprint("Powered by ParikshaPro", traceToken)
+                  : "Powered by ParikshaPro"}
+              </span>
             </div>
-            <span>{toInstituteTitleCase(branding.instituteName)}</span>
+            <div className="flex items-center gap-3">
+              {traceToken && (
+                <span className="font-mono text-[9px] opacity-60">
+                  Ref:{traceToken}
+                </span>
+              )}
+              <span>{toInstituteTitleCase(branding.instituteName)}</span>
+            </div>
           </div>
         </div>
         )}

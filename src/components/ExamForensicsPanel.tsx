@@ -1,8 +1,10 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import Link from "next/link";
 import {
   AlertTriangle,
+  Brain,
   ChevronDown,
   ChevronUp,
   Download,
@@ -185,13 +187,13 @@ export default function ExamForensicsPanel({
   return (
     <div className="space-y-5">
       {/* Controls & Sample Confidence Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#E2E8F0] bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#E5E7F5] bg-white p-4 shadow-xs dark:border-[#2A305C] dark:bg-[#171B36]">
         <div className="flex items-center gap-2.5">
-          <Microscope className="h-4 w-4 text-[#2563EB]" />
+          <Microscope className="h-4 w-4 text-indigo-600 dark:text-indigo-300" />
           <div>
             <div className="flex items-center gap-2">
-              <h2 className="text-sm font-bold text-[#0F172A] dark:text-white">
-                Psychometric Item Forensics
+              <h2 className="text-sm font-bold text-[#1E2240] dark:text-white">
+                Question Quality Check
               </h2>
               <span
                 className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
@@ -201,24 +203,24 @@ export default function ExamForensicsPanel({
                 }`}
               >
                 {report.confidenceBadge === "RELIABLE"
-                  ? `RELIABLE (N=${report.itemDataCount})`
-                  : `LOW SAMPLE (N=${report.itemDataCount}/${report.minSampleThreshold}+ min)`}
+                  ? `GOOD SAMPLE (${report.itemDataCount})`
+                  : `NEEDS MORE TESTS (${report.itemDataCount}/${report.minSampleThreshold}+)`}
               </span>
             </div>
-            <p className="text-[11px] text-slate-500 dark:text-slate-300">
-              Sorted by lowest Discrimination Index (D) first to surface suspect keys &amp; traps.
+            <p className="text-[11px] text-slate-600 dark:text-slate-200">
+              Highlights confusing questions or wrong answer keys automatically.
             </p>
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           {availableBatches.length > 0 && (
-            <div className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs dark:border-slate-700 dark:bg-slate-800">
+            <div className="inline-flex items-center gap-1.5 rounded-xl border border-[#E5E7F5] bg-[#F5F7FF] px-2.5 py-1 text-xs dark:border-[#2A305C] dark:bg-[#1E2346]">
               <Filter className="h-3.5 w-3.5 text-slate-400" />
               <select
                 value={batchFilter}
                 onChange={(e) => setBatchFilter(e.target.value)}
-                className="bg-transparent text-xs font-semibold text-[#0F172A] focus:outline-none dark:text-white"
+                className="bg-transparent text-xs font-semibold text-[#1E2240] focus:outline-none dark:text-white"
               >
                 <option value="all">All Batches</option>
                 {availableBatches.map((b) => (
@@ -233,32 +235,39 @@ export default function ExamForensicsPanel({
           <button
             type="button"
             onClick={() => exportForensicsCsv(report, paper.title)}
-            className="inline-flex items-center gap-1.5 rounded-md bg-[#0F172A] px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-[#2563EB]"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-3 py-1.5 text-xs font-semibold text-white hover:from-indigo-700 hover:to-purple-700"
           >
             <Download className="h-3.5 w-3.5" />
-            Export Forensics CSV
+            Download CSV Report
           </button>
         </div>
       </div>
 
       {/* Legacy Notice if item-level attempts < 5 */}
       {!report.hasItemLevelData && (
-        <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
-          <strong>Not enough item-level data yet:</strong> At least{" "}
-          {report.minSampleThreshold} new submissions with per-question attempt logs
-          are required to compute reliable Difficulty (p), Discrimination (D), and
-          Distractor Forensics. ({report.submissionCount} legacy/total submissions recorded.)
+        <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+          <strong>Need more student answers first:</strong> Once at least{" "}
+          {report.minSampleThreshold} students complete this test, ParikshaPro will highlight which questions were easiest, hardest, or confusing. ({report.submissionCount} test results recorded so far.)
         </div>
       )}
 
       {/* Class Confusion Alert (Top 5 >= 60% error questions) */}
       {report.classConfusionAlerts.length > 0 && (
         <div className="rounded-lg border border-red-200 bg-red-50/70 p-4 dark:border-red-800/60 dark:bg-red-950/30">
-          <div className="flex items-center gap-2 mb-2.5">
-            <AlertTriangle className="h-4 w-4 text-red-600 dark:text-red-400" />
-            <h3 className="text-xs font-bold uppercase tracking-wider text-red-900 dark:text-red-200">
-              Class Confusion Alert (≥ 60% Wrong — Revise in Class)
-            </h3>
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="h-4 w-4 text-red-600 dark:text-red-400" />
+              <h3 className="text-xs font-bold uppercase tracking-wider text-red-900 dark:text-red-200">
+                Class Confusion Alert (≥ 60% Wrong — Revise in Class)
+              </h3>
+            </div>
+            <Link
+              href={`/adaptive-practice?course=${encodeURIComponent(paper.courseId || "all")}&tab=memory`}
+              className="inline-flex items-center gap-1 rounded-md border border-red-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-red-800 hover:bg-red-50 dark:border-red-700 dark:bg-slate-900 dark:text-red-200"
+            >
+              <Brain className="h-3.5 w-3.5 text-[#2563EB]" />
+              Assign Adaptive Micro-Quiz
+            </Link>
           </div>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
             {report.classConfusionAlerts.map((alert) => (
@@ -289,9 +298,80 @@ export default function ExamForensicsPanel({
         </div>
       )}
 
-      {/* Item Quality Table */}
-      <div className="rounded-lg border border-[#E2E8F0] bg-white overflow-hidden dark:border-slate-800 dark:bg-slate-900">
-        <div className="overflow-x-auto">
+      {/* Item Quality List (Mobile Cards + Desktop Table) */}
+      <div className="rounded-2xl border border-[#E5E7F5] bg-white overflow-hidden dark:border-[#2A305C] dark:bg-[#171B36]">
+        {/* Mobile Stacked Question Quality Cards (< md) */}
+        <div className="divide-y divide-[#E5E7F5] md:hidden dark:divide-[#2A305C]">
+          {report.items.map((item) => {
+            const expanded = Boolean(expandedQIds[item.questionId]);
+            const flagMeta = getFlagBadge(item.qualityFlag);
+            return (
+              <div key={`m-${item.questionId}`} className="space-y-2.5 p-4 text-xs">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="font-bold text-[#1E2240] dark:text-white">
+                      Q{item.questionNumber}
+                    </span>
+                    <span
+                      className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-bold ${flagMeta.cls}`}
+                    >
+                      {item.sampleSize < report.minSampleThreshold
+                        ? "Low Sample"
+                        : flagMeta.label}
+                    </span>
+                  </div>
+                  <span className="text-[11px] font-mono text-slate-500 dark:text-slate-300">
+                    n={item.sampleSize}
+                  </span>
+                </div>
+                <div className="line-clamp-2 text-xs text-[#1E2240] dark:text-slate-100">
+                  <MathText text={item.questionPreview} inline />
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#F5F7FF] px-3 py-2 text-[11px] dark:bg-[#1E2346]">
+                  <span>
+                    p:{" "}
+                    <strong>
+                      {item.sampleSize >= report.minSampleThreshold
+                        ? item.difficultyIndex
+                        : "—"}
+                    </strong>{" "}
+                    ({item.difficultyBand})
+                  </span>
+                  <span>
+                    D:{" "}
+                    <strong>
+                      {item.sampleSize >= report.minSampleThreshold
+                        ? item.discriminationIndex
+                        : "—"}
+                    </strong>
+                  </span>
+                  {item.distractors.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setExpandedQIds((prev) => ({
+                          ...prev,
+                          [item.questionId]: !prev[item.questionId],
+                        }))
+                      }
+                      className="inline-flex items-center gap-1 font-semibold text-indigo-700 dark:text-indigo-300"
+                    >
+                      Details
+                      {expanded ? (
+                        <ChevronUp className="h-3.5 w-3.5" />
+                      ) : (
+                        <ChevronDown className="h-3.5 w-3.5" />
+                      )}
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Desktop/Tablet Table (md+) */}
+        <div className="hidden overflow-x-auto md:block">
           <table className="w-full border-collapse text-left text-xs">
             <thead>
               <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:border-slate-800 dark:bg-slate-800 dark:text-slate-200">

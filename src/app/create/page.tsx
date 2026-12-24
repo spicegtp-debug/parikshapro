@@ -76,6 +76,7 @@ import {
   isSubscriptionActive,
 } from "@/lib/subscription";
 import { getTrialStatus, markTrialPaperGenerated } from "@/lib/trial";
+import { UI_STRINGS, useUiLocale } from "@/lib/ui-i18n";
 import {
   getActiveInstitute,
   getBranding,
@@ -270,9 +271,14 @@ const SAMPLE_PROMPTS = [
 ];
 
 export default function CreatePage() {
+  const [locale] = useUiLocale();
+  const tNav = UI_STRINGS[locale].nav;
   const [studioMode, setStudioMode] = useState<"lightning" | "segregate">(
     "lightning"
   );
+  const [mobileStudioTab, setMobileStudioTab] = useState<
+    "setup" | "questions" | "preview"
+  >("setup");
   const [inputMode, setInputMode] = useState<"image" | "text">("image");
   const [paperTitle, setPaperTitle] = useState("");
   const [rawText, setRawText] = useState("");
@@ -992,6 +998,7 @@ export default function CreatePage() {
     saveActivePaper(loadedPaper);
     void syncPaperToFirestore(loadedPaper, getBranding());
     setGeneratedPaper(loadedPaper);
+    setMobileStudioTab("preview");
   };
 
   const runGeneration = async () => {
@@ -1346,6 +1353,7 @@ export default function CreatePage() {
       markTrialPaperGenerated(activeInstitute);
       void syncPaperToFirestore(newPaper, getBranding());
       setGeneratedPaper(newPaper);
+      setMobileStudioTab("preview");
     } catch (err) {
       setCanRegenerate(true);
       const message =
@@ -1411,44 +1419,45 @@ export default function CreatePage() {
     : 1;
 
   return (
-    <AppShell pageTitle="Create Paper">
+    <AppShell pageTitle={tNav.createPaper}>
       <div className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6">
         {/* Header */}
         <div className="mb-6 flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
           <div>
-            <h1 className="text-xl font-semibold tracking-tight text-[#0F172A] dark:text-slate-100">
-              Create Paper
+            <h1 className="text-xl font-bold tracking-tight text-[#1E2240] dark:text-white">
+              {tNav.createPaper}
             </h1>
-            <p className="mt-0.5 text-sm text-slate-500 dark:text-slate-100">
-              Upload textbook pages, handwritten notes, or syllabus topics to
-              build structured question papers.
+            <p className="mt-0.5 text-sm text-slate-600 dark:text-slate-200">
+              {locale === "ml"
+                ? "പാഠപുസ്തക പേജുകളുടെ ഫോട്ടോയോ നോട്ടുകളോ നൽകി മിനിറ്റുകൾക്കുള്ളിൽ ചോദ്യപേപ്പർ തയ്യാറാക്കാം."
+                : "Upload textbook pages, handwritten notes, or syllabus topics to build structured question papers."}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={() => handleLoadSamplePaper("scert")}
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-md border border-[#2563EB]/30 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-[#2563EB] transition hover:bg-blue-100 dark:border-sky-400/40 dark:bg-blue-950/60 dark:text-sky-200 dark:hover:bg-blue-900/60"
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-100 dark:border-indigo-400/40 dark:bg-indigo-950/60 dark:text-indigo-200 dark:hover:bg-indigo-900/60"
             >
               <BookOpen className="h-3.5 w-3.5" />
-              Try Sample Paper
+              {locale === "ml" ? "സാമ്പിൾ പേപ്പർ നോക്കുക" : "Try Sample Paper"}
             </button>
             <Link
               href="/paper"
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-md border border-[#E2E8F0] bg-white px-3.5 py-2 text-xs font-medium text-[#0F172A] hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:hover:bg-slate-800"
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[#E5E7F5] bg-white px-3.5 py-2 text-xs font-semibold text-[#1E2240] hover:bg-indigo-50 dark:border-[#2A305C] dark:bg-[#1E2346] dark:text-white dark:hover:bg-white/10"
             >
-              <FileText className="h-4 w-4 text-slate-500 dark:text-slate-100" />
-              View Active Paper
+              <FileText className="h-4 w-4 text-indigo-600 dark:text-indigo-300" />
+              {tNav.printablePapers}
             </Link>
           </div>
         </div>
 
         {/* Simple 3-Step Indicator */}
-        <div className="mb-5 flex flex-wrap items-center gap-2 rounded-lg border border-[#E2E8F0] bg-white px-4 py-2.5 text-xs dark:border-slate-800 dark:bg-slate-900">
+        <div className="mb-5 flex flex-wrap items-center gap-2 rounded-2xl border border-[#E5E7F5] bg-white px-4 py-2.5 text-xs shadow-xs dark:border-[#2A305C] dark:bg-[#171B36]">
           {[
-            { num: 1, label: "1. Crop Area" },
-            { num: 2, label: "2. Check Text" },
-            { num: 3, label: "3. Create Paper" },
+            { num: 1, label: locale === "ml" ? "1. ഭാഗം തിരഞ്ഞെടുക്കുക" : "1. Crop Area" },
+            { num: 2, label: locale === "ml" ? "2. ടെക്സ്റ്റ് പരിശോധിക്കുക" : "2. Check Text" },
+            { num: 3, label: locale === "ml" ? "3. പേപ്പർ നിർമ്മിക്കുക" : "3. Create Paper" },
           ].map((step, idx) => {
             const isCurrent = activeStep === step.num;
             const isDone = activeStep > step.num;
@@ -1457,7 +1466,7 @@ export default function CreatePage() {
                 <span
                   className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-semibold transition ${
                     isCurrent
-                      ? "bg-[#0F172A] text-white dark:bg-[#2563EB]"
+                      ? "bg-gradient-to-r from-indigo-600 to-violet-600 text-white"
                       : isDone
                       ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300"
                       : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-200"
@@ -1602,11 +1611,45 @@ export default function CreatePage() {
         {studioMode === "segregate" ? (
           <SegregateNotesPanel />
         ) : (
+        <div className="space-y-4">
+          {/* Mobile Step Switcher (< lg) */}
+          <div className="grid grid-cols-3 gap-1.5 rounded-2xl border border-[#E5E7F5] bg-white p-1.5 lg:hidden dark:border-[#2A305C] dark:bg-[#171B36]">
+            {[
+              {
+                id: "setup" as const,
+                label: locale === "ml" ? "1. സെറ്റപ്പ്" : "1. Setup",
+              },
+              {
+                id: "questions" as const,
+                label: locale === "ml" ? "2. ചോദ്യങ്ങൾ" : "2. Questions",
+              },
+              {
+                id: "preview" as const,
+                label: locale === "ml" ? "3. പ്രിവ്യൂ" : "3. Preview & Export",
+              },
+            ].map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setMobileStudioTab(tab.id)}
+                className={`min-h-[38px] rounded-xl px-2 py-1 text-[11px] font-semibold transition ${
+                  mobileStudioTab === tab.id
+                    ? "bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-xs"
+                    : "text-slate-600 hover:bg-indigo-50 dark:text-slate-200 dark:hover:bg-white/5"
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
           {/* Builder Form */}
           <form
             onSubmit={handleGenerate}
-            className="space-y-5 rounded-lg border border-[#E2E8F0] bg-white p-5 dark:border-slate-800 dark:bg-slate-900 lg:col-span-5"
+            className={`${
+              mobileStudioTab === "setup" ? "block" : "hidden lg:block"
+            } space-y-5 rounded-2xl border border-[#E5E7F5] bg-white p-5 dark:border-[#2A305C] dark:bg-[#171B36] lg:col-span-5`}
           >
             {/* Input Mode Tabs */}
             <div>
@@ -2762,7 +2805,7 @@ export default function CreatePage() {
                   trialStatus.isLocked ||
                   !subCheck.active
                 }
-                className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-md bg-[#0F172A] px-4 py-3 text-sm sm:text-xs font-semibold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60 dark:bg-[#2563EB] dark:hover:bg-blue-600"
+                className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-indigo-600 via-violet-600 to-purple-600 px-4 py-3 text-sm sm:text-xs font-semibold text-white shadow-sm transition hover:from-indigo-700 hover:to-purple-700 disabled:cursor-not-allowed disabled:opacity-60"
               >
                 {readingArea ? (
                   <>
@@ -2798,7 +2841,11 @@ export default function CreatePage() {
           </form>
 
           {/* Output Preview Panel */}
-          <div className="lg:col-span-7">
+          <div
+            className={`${
+              mobileStudioTab !== "setup" ? "block" : "hidden lg:block"
+            } lg:col-span-7`}
+          >
             {!generatedPaper ? (
               <div className="flex h-full min-h-[420px] flex-col items-center justify-center rounded-lg border border-dashed border-[#E2E8F0] bg-white p-8 text-center dark:border-slate-700 dark:bg-slate-900">
                 <div className="mb-3 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-3 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100">
@@ -3100,6 +3147,7 @@ export default function CreatePage() {
             )}
           </div>
         </div>
+        </div>
         )}
       </div>
 
@@ -3141,8 +3189,8 @@ export default function CreatePage() {
 
       {/* Desktop Live Camera Capture Modal */}
       {cameraModalOpen && (
-        <div className="no-print fixed inset-0 z-50 flex items-center justify-center bg-[#0F172A]/60 p-4">
-          <div className="w-full max-w-lg overflow-hidden rounded-lg border border-[#E2E8F0] bg-white dark:border-slate-700 dark:bg-slate-900">
+        <div className="no-print fixed inset-0 z-50 flex items-end justify-center bg-[#0F172A]/60 p-0 sm:items-center sm:p-4">
+          <div className="max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-t-3xl border border-[#E2E8F0] bg-white pb-[env(safe-area-inset-bottom)] sm:rounded-2xl sm:pb-0 dark:border-slate-700 dark:bg-slate-900">
             <div className="flex items-center justify-between border-b border-[#E2E8F0] px-4 py-3 dark:border-slate-800">
               <div className="flex items-center gap-2">
                 <Camera className="h-4 w-4 text-[#0F172A] dark:text-white" />

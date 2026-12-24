@@ -24,10 +24,16 @@ import {
   Settings,
   ShieldAlert,
   ShieldCheck,
+  Sliders,
   TrendingUp,
   Unlock,
   X,
 } from "lucide-react";
+import OwnerInspectDrawer from "@/components/OwnerInspectDrawer";
+import {
+  buildOwnerReminderWhatsAppUrl,
+  resolveInstituteEntitlements,
+} from "@/lib/plan-entitlements";
 import {
   buildAdminReplyWhatsAppUrl,
   fetchAllAdminRequests,
@@ -36,7 +42,6 @@ import {
 import { getErrorMessage, isFirebaseConfigured } from "@/lib/firebase";
 import {
   fetchAllInstitutes,
-  upsertInstituteWithResult,
 } from "@/lib/firestore-service";
 import { toInstituteTitleCase } from "@/lib/format";
 import {
@@ -53,6 +58,7 @@ import {
   AdminRequestStatus,
   Institute,
   LicenseRecord,
+  OwnerAuditLogEntry,
   SubscriptionPlan,
   SubscriptionStatus,
 } from "@/types/schema";
@@ -67,6 +73,7 @@ type ConsoleView =
   | "settings";
 
 type InboxFilter = "all" | "open" | "registrations" | "support";
+type InstituteFilter = "all" | "trial" | "expiring3d" | "expired" | "near_quota";
 
 function addDaysToIso(baseIso: string, days: number): string {
   const now = Date.now();
@@ -83,9 +90,11 @@ export default function OwnerConsolePage() {
   const [pinInput, setPinInput] = useState("");
   const [pinError, setPinError] = useState("");
   const [verifyingPin, setVerifyingPin] = useState(false);
+  const [cooldownSeconds, setCooldownSeconds] = useState(0);
 
   const [activeView, setActiveView] = useState<ConsoleView>("home");
   const [inboxFilter, setInboxFilter] = useState<InboxFilter>("all");
+  const [instituteFilter, setInstituteFilter] = useState<InstituteFilter>("all");
   const [nowDate, setNowDate] = useState<Date | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -94,6 +103,8 @@ export default function OwnerConsolePage() {
     DEFAULT_INSTITUTES_SEED
   );
   const [licenses, setLicenses] = useState<LicenseRecord[]>([]);
+  const [auditLogs, setAuditLogs] = useState<OwnerAuditLogEntry[]>([]);
+  const [inspectingInstituteId, setInspectingInstituteId] = useState<string | null>(null);
 
   // License generator state
   const [newName, setNewName] = useState("");
@@ -114,14 +125,20 @@ export default function OwnerConsolePage() {
   const loadWorkspaceData = useCallback(async () => {
     setRefreshing(true);
     try {
-      const [reqList, instList, licList] = await Promise.all([
+      const [reqList, instList, licList, auditRes] = await Promise.all([
         fetchAllAdminRequests(),
         fetchAllInstitutes(),
         fetchAllLicenses(),
+        fetch("/api/owner/actions", { cache: "no-store" })
+          .then((r) => (r.ok ? r.json() : { logs: [] }))
+          .catch(() => ({ logs: [] })),
       ]);
       setRequests(reqList);
       setInstitutes(instList);
       setLicenses(licList);
+      if (Array.isArray(auditRes?.logs)) {
+        setAuditLogs(auditRes.logs);
+      }
       setNowDate(new Date());
     } catch (err) {
       setActionError(`Sync error: ${getErrorMessage(err)}`);
@@ -138,9 +155,14 @@ export default function OwnerConsolePage() {
         const data = (await res.json()) as {
           authenticated?: boolean;
           configured?: boolean;
+          locked?: boolean;
+          retryAfterSeconds?: number;
         };
         if (!active) return;
         setServerConfigured(data.configured !== false);
+        if (data.locked && typeof data.retryAfterSeconds === "number") {
+          setCooldownSeconds(data.retryAfterSeconds);
+        }
         if (data.authenticated) {
           setAuthenticated(true);
           void loadWorkspaceData();
@@ -170,8 +192,17 @@ export default function OwnerConsolePage() {
     };
   }, [loadWorkspaceData]);
 
+  useEffect(() => {
+    if (cooldownSeconds <= 0) return;
+    const timer = window.setInterval(() => {
+      setCooldownSeconds((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [cooldownSeconds]);
+
   const handlePinSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (cooldownSeconds > 0) return;
     setPinError("");
     setVerifyingPin(true);
     try {
@@ -183,12 +214,19 @@ export default function OwnerConsolePage() {
       const data = (await res.json()) as {
         authenticated?: boolean;
         error?: string;
+        retryAfterSeconds?: number;
       };
+      if (res.status === 429 && typeof data.retryAfterSeconds === "number") {
+        setCooldownSeconds(data.retryAfterSeconds);
+        setPinError(data.error || "Too many failed attempts.");
+        return;
+      }
       if (!res.ok || !data.authenticated) {
         setPinError(data.error || "Invalid credentials.");
         return;
       }
       setAuthenticated(true);
+      setCooldownSeconds(0);
       setPinInput("");
       await loadWorkspaceData();
     } catch {
@@ -199,7 +237,7 @@ export default function OwnerConsolePage() {
   };
 
   const handleSignOut = async () => {
-    await fetch("/api/admin/verify", { method: "DELETE" }).catch(() => {});
+    await fetch("/api/owner/logout", { method: "POST" }).catch(() => {});
     setAuthenticated(false);
     setPinInput("");
     setActiveView("home");
@@ -243,17 +281,31 @@ export default function OwnerConsolePage() {
     let annualCount = 0;
     let onTrial = 0;
     let expiringSoon = 0;
+    let expiring3d = 0;
     let expiredOrLocked = 0;
+    let totalAiPapersMonth = 0;
+    let totalAiAuditsMonth = 0;
 
     const nowMs = nowDate ? nowDate.getTime() : 0;
 
     for (const inst of institutes) {
+      const ent = resolveInstituteEntitlements(inst, nowDate);
+      totalAiPapersMonth += ent.usage.aiPapersGenerated;
+      totalAiAuditsMonth += ent.usage.aiAuditsRun;
+
       const trial = getTrialStatus(inst, nowDate);
-      if (inst.subscription.status === "suspended" || trial.isLocked) {
+      if (inst.subscription.status === "suspended" || ent.readOnlyGrace || trial.isLocked) {
         expiredOrLocked++;
       } else if (inst.subscription.plan === "trial") {
         onTrial++;
         expiringSoon++;
+        if (nowMs > 0) {
+          const validMs = new Date(ent.effectiveEndIso || inst.subscription.validUntil).getTime();
+          if (!Number.isNaN(validMs)) {
+            const daysLeft = (validMs - nowMs) / (1000 * 60 * 60 * 24);
+            if (daysLeft >= 0 && daysLeft <= 3) expiring3d++;
+          }
+        }
       } else {
         activePaid++;
         if (inst.subscription.plan === "annual") annualCount++;
@@ -263,9 +315,8 @@ export default function OwnerConsolePage() {
           const validMs = new Date(inst.subscription.validUntil).getTime();
           if (!Number.isNaN(validMs)) {
             const daysLeft = (validMs - nowMs) / (1000 * 60 * 60 * 24);
-            if (daysLeft >= 0 && daysLeft <= 7) {
-              expiringSoon++;
-            }
+            if (daysLeft >= 0 && daysLeft <= 7) expiringSoon++;
+            if (daysLeft >= 0 && daysLeft <= 3) expiring3d++;
           }
         }
       }
@@ -281,7 +332,10 @@ export default function OwnerConsolePage() {
       annualCount,
       onTrial,
       expiringSoon,
+      expiring3d,
       expiredOrLocked,
+      totalAiPapersMonth,
+      totalAiAuditsMonth,
       estimatedMonthly,
       estimatedAnnualized,
     };
@@ -304,13 +358,48 @@ export default function OwnerConsolePage() {
 
   const filteredInstitutes = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return institutes;
+    const nowRef = nowDate;
+    const nowMs = nowRef ? nowRef.getTime() : 0;
+
     return institutes.filter((inst) => {
+      const ent = resolveInstituteEntitlements(inst, nowRef);
+      const trial = getTrialStatus(inst, nowRef);
+      const isExpiredOrGrace =
+        inst.subscription.status === "suspended" || ent.readOnlyGrace || trial.isLocked;
+      const validMs = new Date(ent.effectiveEndIso || inst.subscription.validUntil).getTime();
+      const daysLeft =
+        nowMs > 0 && !Number.isNaN(validMs)
+          ? (validMs - nowMs) / (1000 * 60 * 60 * 24)
+          : 999;
+      const paperPct =
+        ent.quotas.maxAiPapersPerMonth > 0
+          ? ent.usage.aiPapersGenerated / ent.quotas.maxAiPapersPerMonth
+          : 0;
+      const auditPct =
+        ent.quotas.maxAiAuditsPerMonth > 0
+          ? ent.usage.aiAuditsRun / ent.quotas.maxAiAuditsPerMonth
+          : 0;
+
+      if (instituteFilter === "trial" && inst.subscription.plan !== "trial") {
+        return false;
+      }
+      if (instituteFilter === "expiring3d" && (isExpiredOrGrace || daysLeft > 3 || daysLeft < 0)) {
+        return false;
+      }
+      if (instituteFilter === "expired" && !isExpiredOrGrace) {
+        return false;
+      }
+      if (instituteFilter === "near_quota" && Math.max(paperPct, auditPct) < 0.8) {
+        return false;
+      }
+
+      if (!q) return true;
       const lic = findLicenseForInstitute(inst);
       const hay = [
         inst.instituteName,
         inst.email || "",
         inst.phone || "",
+        inst.planTier || "",
         inst.subscription.licenseKey || "",
         lic?.licenseKey || "",
       ]
@@ -319,7 +408,7 @@ export default function OwnerConsolePage() {
       return hay.includes(q);
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [institutes, licenses, searchQuery]);
+  }, [institutes, licenses, searchQuery, instituteFilter, nowDate]);
 
   const handleApproveRegistration = async (req: AdminRequest) => {
     setActionError(null);
@@ -473,13 +562,29 @@ export default function OwnerConsolePage() {
       prev.map((item) => (item.id === inst.id ? updated : item))
     );
     try {
-      const res = await upsertInstituteWithResult(updated);
+      const serverRes = await fetch("/api/owner/actions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "update_trial_and_status",
+          instituteId: inst.id,
+          instituteName: inst.instituteName,
+          instituteSnapshot: updated,
+          plan: targetPlan,
+          status: "active",
+          validUntil: nextValidUntil,
+        }),
+      });
+      const serverData = await serverRes.json().catch(() => ({}));
+      if (serverData.auditEntry) {
+        setAuditLogs((prev) => [serverData.auditEntry, ...prev]);
+      }
       await syncLicenseFromInstituteAction(updated, {
         upgradePaidPlan: targetPlan,
       });
       setLicenses(await fetchAllLicenses());
-      if (!res.ok && res.error) {
-        setActionError(`Updated locally, but Firestore sync failed: ${res.error}`);
+      if (!serverRes.ok && serverData.message) {
+        setActionError(`Updated locally, but server sync failed: ${serverData.message}`);
       }
     } catch (err) {
       setActionError(`Failed to extend subscription: ${getErrorMessage(err)}`);
@@ -502,11 +607,25 @@ export default function OwnerConsolePage() {
       prev.map((item) => (item.id === inst.id ? updated : item))
     );
     try {
-      const res = await upsertInstituteWithResult(updated);
+      const serverRes = await fetch("/api/owner/actions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "update_trial_and_status",
+          instituteId: inst.id,
+          instituteName: inst.instituteName,
+          instituteSnapshot: updated,
+          status: nextStatus,
+        }),
+      });
+      const serverData = await serverRes.json().catch(() => ({}));
+      if (serverData.auditEntry) {
+        setAuditLogs((prev) => [serverData.auditEntry, ...prev]);
+      }
       await syncLicenseFromInstituteAction(updated);
       setLicenses(await fetchAllLicenses());
-      if (!res.ok && res.error) {
-        setActionError(`Updated locally, but Firestore sync failed: ${res.error}`);
+      if (!serverRes.ok && serverData.message) {
+        setActionError(`Updated locally, but server sync failed: ${serverData.message}`);
       }
     } catch (err) {
       setActionError(`Failed to update status: ${getErrorMessage(err)}`);
@@ -740,21 +859,35 @@ export default function OwnerConsolePage() {
             {pinError && (
               <div className="flex items-start gap-2 rounded-md border border-red-500/30 bg-red-500/10 p-2.5 text-xs text-red-300">
                 <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-                <span>{pinError}</span>
+                <div>
+                  <span>{pinError}</span>
+                  {cooldownSeconds > 0 && (
+                    <p className="mt-1 font-mono text-[11px] font-bold text-amber-300">
+                      Lockout active: retry in {Math.floor(cooldownSeconds / 60)}:
+                      {String(cooldownSeconds % 60).padStart(2, "0")}
+                    </p>
+                  )}
+                </div>
               </div>
             )}
 
             <button
               type="submit"
-              disabled={verifyingPin}
+              disabled={verifyingPin || cooldownSeconds > 0}
               className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-lg bg-[#2563EB] px-4 py-3 text-xs font-semibold text-white transition hover:bg-blue-600 disabled:opacity-50"
             >
               {verifyingPin ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
+              ) : cooldownSeconds > 0 ? (
+                <Lock className="h-4 w-4" />
               ) : (
                 <Unlock className="h-4 w-4" />
               )}
-              {verifyingPin ? "Verifying..." : "Unlock Console"}
+              {cooldownSeconds > 0
+                ? `Locked (${cooldownSeconds}s)`
+                : verifyingPin
+                ? "Verifying..."
+                : "Unlock Console"}
             </button>
           </form>
         </div>
@@ -1018,6 +1151,58 @@ export default function OwnerConsolePage() {
                 <span className="rounded-md border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-amber-300">
                   {openRequestsCount} Unread
                 </span>
+              </div>
+            </div>
+
+            {/* Summary KPI Strip */}
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+              <div className="rounded-xl border border-slate-800 bg-[#111827] p-3.5">
+                <span className="text-[10px] font-medium uppercase text-slate-400">
+                  Total Institutes
+                </span>
+                <p className="mt-1 text-xl font-bold text-white">
+                  {summary.total}
+                </p>
+              </div>
+              <div className="rounded-xl border border-slate-800 bg-[#111827] p-3.5">
+                <span className="text-[10px] font-medium uppercase text-slate-400">
+                  Active Trials
+                </span>
+                <p className="mt-1 text-xl font-bold text-[#60A5FA]">
+                  {summary.onTrial}
+                </p>
+              </div>
+              <div className="rounded-xl border border-slate-800 bg-[#111827] p-3.5">
+                <span className="text-[10px] font-medium uppercase text-slate-400">
+                  Expiring ≤ 3d
+                </span>
+                <p className="mt-1 text-xl font-bold text-[#F59E0B]">
+                  {summary.expiring3d}
+                </p>
+              </div>
+              <div className="rounded-xl border border-slate-800 bg-[#111827] p-3.5">
+                <span className="text-[10px] font-medium uppercase text-slate-400">
+                  Expired / Grace
+                </span>
+                <p className="mt-1 text-xl font-bold text-red-400">
+                  {summary.expiredOrLocked}
+                </p>
+              </div>
+              <div className="rounded-xl border border-slate-800 bg-[#111827] p-3.5">
+                <span className="text-[10px] font-medium uppercase text-slate-400">
+                  AI Papers (Mo)
+                </span>
+                <p className="mt-1 text-xl font-bold text-emerald-400">
+                  {summary.totalAiPapersMonth}
+                </p>
+              </div>
+              <div className="rounded-xl border border-slate-800 bg-[#111827] p-3.5">
+                <span className="text-[10px] font-medium uppercase text-slate-400">
+                  AI Audits (Mo)
+                </span>
+                <p className="mt-1 text-xl font-bold text-indigo-300">
+                  {summary.totalAiAuditsMonth}
+                </p>
               </div>
             </div>
 
@@ -1435,42 +1620,93 @@ export default function OwnerConsolePage() {
         {activeView === "institutes" && (
           <div className="space-y-4">
             <div className="rounded-xl border border-slate-800 bg-[#111827] overflow-hidden">
-              <div className="flex flex-col justify-between gap-3 border-b border-slate-800 px-5 py-3.5 sm:flex-row sm:items-center">
-                <h2 className="text-sm font-semibold text-white">
-                  Coaching Centers ({filteredInstitutes.length})
-                </h2>
+              <div className="flex flex-col gap-3 border-b border-slate-800 px-5 py-3.5">
+                <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+                  <h2 className="text-sm font-semibold text-white">
+                    Coaching Centers ({filteredInstitutes.length})
+                  </h2>
 
-                <div className="relative w-full sm:w-72">
-                  <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-slate-500" />
-                  <input
-                    type="search"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Search institute, email, or key..."
-                    className="min-h-[44px] w-full rounded-lg border border-slate-700 bg-[#0B1120] pl-9 pr-3 py-2 text-base sm:text-xs text-white focus:border-[#2563EB] focus:outline-none"
-                  />
+                  <div className="relative w-full sm:w-72">
+                    <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-slate-500" />
+                    <input
+                      type="search"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="Search institute, email, or key..."
+                      className="min-h-[44px] w-full rounded-lg border border-slate-700 bg-[#0B1120] pl-9 pr-3 py-2 text-base sm:text-xs text-white focus:border-[#2563EB] focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                {/* Filter Pills */}
+                <div className="flex flex-wrap gap-1.5">
+                  {(
+                    [
+                      { id: "all", label: "All" },
+                      { id: "trial", label: "Active Trials" },
+                      { id: "expiring3d", label: "Expiring ≤3d" },
+                      { id: "expired", label: "Expired / Grace" },
+                      { id: "near_quota", label: "Near Quota (≥80%)" },
+                    ] as const
+                  ).map((pill) => (
+                    <button
+                      key={pill.id}
+                      type="button"
+                      onClick={() => setInstituteFilter(pill.id)}
+                      className={`min-h-[34px] rounded-md border px-2.5 py-1 text-[11px] font-medium transition ${
+                        instituteFilter === pill.id
+                          ? "border-[#F59E0B] bg-[#F59E0B] font-semibold text-[#0F172A]"
+                          : "border-slate-700 bg-[#0B1120] text-slate-300 hover:border-slate-600"
+                      }`}
+                    >
+                      {pill.label}
+                    </button>
+                  ))}
                 </div>
               </div>
 
               <div className="divide-y divide-slate-800">
                 {filteredInstitutes.map((inst) => {
+                  const nowRef = nowDate;
+                  const ent = resolveInstituteEntitlements(inst, nowRef);
                   const trial = getTrialStatus(inst, nowDate);
                   const lic = findLicenseForInstitute(inst);
                   const licenseKey =
                     inst.subscription.licenseKey || lic?.licenseKey;
+                  const endIso = ent.effectiveEndIso || inst.subscription.validUntil;
+                  const endMs = new Date(endIso).getTime();
+                  const daysLeft =
+                    nowRef && !Number.isNaN(endMs)
+                      ? (endMs - nowRef.getTime()) / (1000 * 60 * 60 * 24)
+                      : 99;
+
                   const effectiveStatus =
                     inst.subscription.status === "suspended"
                       ? "suspended"
-                      : !trial.isLocked
-                      ? "active"
-                      : "expired";
+                      : inst.subscription.status === "read_only_grace"
+                      ? "read_only_grace"
+                      : trial.isLocked
+                      ? "expired"
+                      : daysLeft <= 3 && daysLeft >= 0
+                      ? "expiring_soon"
+                      : "active";
+
+                  const papersLimit = ent.quotas.maxAiPapersPerMonth;
+                  const papersUsed = ent.usage.aiPapersGenerated;
+                  const paperRatio =
+                    papersLimit > 0 ? Math.min(1, papersUsed / papersLimit) : 0;
+
+                  const auditsLimit = ent.quotas.maxAiAuditsPerMonth;
+                  const auditsUsed = ent.usage.aiAuditsRun;
+                  const auditRatio =
+                    auditsLimit > 0 ? Math.min(1, auditsUsed / auditsLimit) : 0;
 
                   return (
                     <div
                       key={inst.id}
-                      className="flex flex-col justify-between gap-3 p-4 lg:flex-row lg:items-center"
+                      className="flex flex-col justify-between gap-4 p-4 lg:flex-row lg:items-center"
                     >
-                      <div className="space-y-1">
+                      <div className="space-y-1.5 min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="text-sm font-bold text-white">
                             {toInstituteTitleCase(inst.instituteName)}
@@ -1479,6 +1715,10 @@ export default function OwnerConsolePage() {
                             className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[10px] font-bold uppercase ${
                               effectiveStatus === "active"
                                 ? "border-emerald-500/30 bg-emerald-500/15 text-emerald-300"
+                                : effectiveStatus === "expiring_soon"
+                                ? "border-amber-500/30 bg-amber-500/15 text-amber-300"
+                                : effectiveStatus === "read_only_grace"
+                                ? "border-orange-500/30 bg-orange-500/15 text-orange-300"
                                 : effectiveStatus === "suspended"
                                 ? "border-red-500/30 bg-red-500/15 text-red-300"
                                 : "border-amber-500/30 bg-amber-500/15 text-amber-300"
@@ -1489,19 +1729,25 @@ export default function OwnerConsolePage() {
                             ) : (
                               <ShieldAlert className="h-3 w-3" />
                             )}
-                            {effectiveStatus}
+                            {effectiveStatus.replace("_", " ")}
                           </span>
-                          <span className="rounded border border-slate-700 bg-slate-800 px-2 py-0.5 text-[10px] font-semibold uppercase text-slate-300">
-                            {inst.subscription.plan}
+                          <span className="rounded border border-slate-700 bg-slate-800 px-2 py-0.5 text-[10px] font-semibold uppercase text-slate-200">
+                            {ent.planTier}
                           </span>
+                          {!ent.hasExplicitPlan && (
+                            <span className="rounded bg-amber-500/20 px-2 py-0.5 text-[10px] font-bold text-amber-300">
+                              Assign Plan
+                            </span>
+                          )}
                         </div>
                         <p className="text-[11px] text-slate-400">
                           {inst.email || inst.subtitle || inst.id} • Valid until{" "}
                           <span className="font-mono text-slate-300">
-                            {new Date(
-                              inst.subscription.validUntil
-                            ).toLocaleDateString()}
-                          </span>
+                            {new Date(endIso).toLocaleDateString()}
+                          </span>{" "}
+                          • {(inst.enabledExamIds || []).length} courses •{" "}
+                          {ent.usage.activeStudentsCount || inst.activeStudentsCount || 0}/
+                          {ent.quotas.maxStudents || "∞"} students
                           {licenseKey && (
                             <>
                               {" "}
@@ -1512,44 +1758,112 @@ export default function OwnerConsolePage() {
                             </>
                           )}
                         </p>
+
+                        {/* Compact AI Quota Bars */}
+                        <div className="flex flex-wrap gap-4 pt-1">
+                          <div className="w-44 space-y-1">
+                            <div className="flex justify-between text-[10px] text-slate-400">
+                              <span>AI Papers ({ent.usage.periodKey})</span>
+                              <span
+                                className={`font-mono font-bold ${
+                                  paperRatio >= 1
+                                    ? "text-red-400"
+                                    : paperRatio >= 0.8
+                                    ? "text-[#F59E0B]"
+                                    : "text-slate-200"
+                                }`}
+                              >
+                                {papersUsed}/{papersLimit || "∞"}
+                              </span>
+                            </div>
+                            <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                              <div
+                                className={`h-full rounded-full ${
+                                  paperRatio >= 1
+                                    ? "bg-red-500"
+                                    : paperRatio >= 0.8
+                                    ? "bg-[#F59E0B]"
+                                    : "bg-[#2563EB]"
+                                }`}
+                                style={{
+                                  width: `${papersLimit > 0 ? Math.round(paperRatio * 100) : 10}%`,
+                                }}
+                              />
+                            </div>
+                          </div>
+
+                          <div className="w-44 space-y-1">
+                            <div className="flex justify-between text-[10px] text-slate-400">
+                              <span>AI Audits</span>
+                              <span
+                                className={`font-mono font-bold ${
+                                  auditRatio >= 1
+                                    ? "text-red-400"
+                                    : auditRatio >= 0.8
+                                    ? "text-[#F59E0B]"
+                                    : "text-slate-200"
+                                }`}
+                              >
+                                {auditsUsed}/{auditsLimit || "∞"}
+                              </span>
+                            </div>
+                            <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                              <div
+                                className={`h-full rounded-full ${
+                                  auditRatio >= 1
+                                    ? "bg-red-500"
+                                    : auditRatio >= 0.8
+                                    ? "bg-[#F59E0B]"
+                                    : "bg-emerald-500"
+                                }`}
+                                style={{
+                                  width: `${auditsLimit > 0 ? Math.round(auditRatio * 100) : 10}%`,
+                                }}
+                              />
+                            </div>
+                          </div>
+                        </div>
                       </div>
 
-                      <div className="flex flex-wrap gap-2">
+                      <div className="flex flex-wrap gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setInspectingInstituteId(inst.id)}
+                          className="inline-flex min-h-[42px] items-center gap-1.5 rounded-lg bg-[#2563EB] px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-600"
+                        >
+                          <Sliders className="h-3.5 w-3.5" />
+                          Inspect &amp; Manage
+                        </button>
                         <button
                           type="button"
                           onClick={() => void handlePaidExtension(inst, 30)}
-                          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-slate-700 bg-[#1E293B] px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-700"
+                          className="inline-flex min-h-[42px] items-center gap-1.5 rounded-lg border border-slate-700 bg-[#1E293B] px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-700"
                         >
                           <CalendarPlus className="h-3.5 w-3.5 text-[#60A5FA]" />
-                          +30 Days (Paid)
+                          +30d
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => void handlePaidExtension(inst, 365)}
-                          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-slate-700 bg-[#1E293B] px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-700"
+                        <a
+                          href={buildOwnerReminderWhatsAppUrl(inst, "en")}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex min-h-[42px] items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/25"
                         >
-                          <CalendarPlus className="h-3.5 w-3.5 text-[#F59E0B]" />
-                          +365 Days (Paid)
-                        </button>
+                          <MessageCircle className="h-3.5 w-3.5" />
+                          Remind
+                        </a>
                         <button
                           type="button"
                           onClick={() => void handleToggleLock(inst)}
-                          className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold ${
+                          className={`inline-flex min-h-[42px] items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold ${
                             inst.subscription.status === "suspended"
                               ? "border-emerald-500/30 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25"
                               : "border-red-500/30 bg-red-500/15 text-red-300 hover:bg-red-500/25"
                           }`}
                         >
                           {inst.subscription.status === "suspended" ? (
-                            <>
-                              <Unlock className="h-3.5 w-3.5" />
-                              Unlock / Activate
-                            </>
+                            <Unlock className="h-3.5 w-3.5" />
                           ) : (
-                            <>
-                              <Lock className="h-3.5 w-3.5" />
-                              Suspend / Lock
-                            </>
+                            <Lock className="h-3.5 w-3.5" />
                           )}
                         </button>
                       </div>
@@ -1725,6 +2039,25 @@ export default function OwnerConsolePage() {
           </div>
         )}
       </main>
+
+      {/* Read-Only Inspect & Manage Institute Drawer */}
+      <OwnerInspectDrawer
+        institute={
+          inspectingInstituteId
+            ? institutes.find((i) => i.id === inspectingInstituteId) || null
+            : null
+        }
+        auditLogs={auditLogs}
+        onClose={() => setInspectingInstituteId(null)}
+        onInstituteMutated={(updatedInst, auditEntry) => {
+          setInstitutes((prev) =>
+            prev.map((item) => (item.id === updatedInst.id ? updatedInst : item))
+          );
+          if (auditEntry) {
+            setAuditLogs((prev) => [auditEntry, ...prev]);
+          }
+        }}
+      />
 
       {/* Mobile & Tablet Fixed Bottom Navigation Bar (Home Grid, Inbox, Licenses, Institutes) */}
       <nav

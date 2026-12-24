@@ -34,10 +34,12 @@ import {
   X,
 } from "lucide-react";
 import AppShell from "@/components/AppShell";
+import UpgradeFeatureCard from "@/components/UpgradeFeatureCard";
 import {
   getEffectiveEnabledExamIds,
   paperMatchesCourseFilter,
 } from "@/lib/course-scope";
+import { evaluateFeatureAccess } from "@/lib/plan-entitlements";
 import { resolvePresetIdAlias } from "@/lib/exam-presets";
 import {
   fetchPaperFromFirestore,
@@ -63,7 +65,7 @@ import {
   getSavedPapers,
   normalizeRegisterNumber,
 } from "@/lib/storage";
-import { useUiLocale } from "@/lib/ui-i18n";
+import { UI_STRINGS, useUiLocale } from "@/lib/ui-i18n";
 import { Institute, OptionKey, Paper, Submission } from "@/types/schema";
 
 interface BatchQueueItem {
@@ -156,7 +158,7 @@ function OmrScannerContent() {
   // Queue + Active Review state
   const [queue, setQueue] = useState<BatchQueueItem[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
-  const [reviewTab, setReviewTab] = useState<"overlay" | "corners">("overlay");
+  const [reviewTab, setReviewTab] = useState<"overlay" | "corners" | "answers">("overlay");
   const [gradingBusy, setGradingBusy] = useState<boolean>(false);
   const [savingBusy, setSavingBusy] = useState<boolean>(false);
   const [duplicatePrompt, setDuplicatePrompt] = useState<{
@@ -922,28 +924,45 @@ function OmrScannerContent() {
     return `https://wa.me/${prefix}?text=${encodeURIComponent(text)}`;
   };
 
-  const tHeading =
-    locale === "ml"
-      ? "സീറോ-കോസ്റ്റ് OMR ക്യാമറ സ്കാനർ"
-      : "Zero-Cost Phone Camera OMR Scanner";
+  const omrAccess = evaluateFeatureAccess(institute, "omrScanner");
+  const tOmr = UI_STRINGS[locale].omr;
+  const tNav = UI_STRINGS[locale].nav;
+  const tHeading = tOmr.title;
+
+  if (!omrAccess.allowed) {
+    return (
+      <AppShell pageTitle={tOmr.title}>
+        <div className="py-8">
+          <UpgradeFeatureCard
+            feature="omrScanner"
+            institute={institute}
+            customReason={omrAccess.reason}
+          />
+        </div>
+      </AppShell>
+    );
+  }
 
   return (
-    <AppShell pageTitle={locale === "ml" ? "OMR സ്കാനർ" : "OMR Scanner"}>
+    <AppShell pageTitle={tOmr.title}>
       <div className="space-y-5">
         {/* Top Banner + Engine Status */}
-        <div className="flex flex-col gap-3 rounded-xl border border-[#E2E8F0] bg-white p-4 dark:border-slate-800 dark:bg-slate-900 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-col gap-3 rounded-2xl border border-[#E5E7F5] bg-white p-4 shadow-xs dark:border-[#2A305C] dark:bg-[#171B36] sm:flex-row sm:items-center sm:justify-between">
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-lg font-bold text-[#0F172A] dark:text-white">
+              <h1 className="text-lg font-bold text-[#1E2240] dark:text-white">
                 {tHeading}
               </h1>
-              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">
+              <span
+                title={tOmr.alignHint}
+                className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300"
+              >
                 <Sparkles className="h-3 w-3" />
-                ₹0 On-Device OpenCV
+                {tOmr.alignHint}
               </span>
             </div>
-            <p className="mt-1 text-xs text-slate-500 dark:text-slate-200">
-              {engineStatus}
+            <p className="mt-1 text-xs text-slate-600 dark:text-slate-200">
+              {engineStatus || tOmr.subtitle}
             </p>
           </div>
 
@@ -952,17 +971,17 @@ function OmrScannerContent() {
               <>
                 <Link
                   href={`/paper?view=omr`}
-                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-medium text-[#0F172A] hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:hover:bg-slate-700"
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[#E5E7F5] bg-white px-3 py-2 text-xs font-semibold text-[#1E2240] hover:bg-indigo-50 dark:border-[#2A305C] dark:bg-[#1E2346] dark:text-white dark:hover:bg-white/10"
                 >
-                  <Grid2x2Check className="h-3.5 w-3.5 text-[#2563EB]" />
-                  Print A4 OMR
+                  <Grid2x2Check className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-300" />
+                  {tNav.omrSheets}
                 </Link>
                 <Link
                   href={`/results/${encodeURIComponent(selectedPaper.id)}`}
-                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg bg-[#0F172A] px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-[#2563EB] dark:hover:bg-blue-600"
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-gradient-to-r from-indigo-600 via-violet-600 to-purple-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs hover:from-indigo-700 hover:to-purple-700"
                 >
                   <Microscope className="h-3.5 w-3.5" />
-                  Exam Forensics ({submissions.length})
+                  {tNav.reports} ({submissions.length})
                 </Link>
               </>
             )}
@@ -1089,8 +1108,8 @@ function OmrScannerContent() {
 
         {/* Live Camera Viewfinder with A4 4-Corner Fiducial Overlay */}
         {cameraActive && (
-          <div className="overflow-hidden rounded-xl border border-[#2563EB]/40 bg-slate-950 p-3 shadow-sm">
-            <div className="relative mx-auto aspect-[3/4] max-h-[68vh] w-full max-w-md overflow-hidden rounded-lg bg-black">
+          <div className="overflow-hidden rounded-2xl border border-[#2563EB]/40 bg-slate-950 p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] shadow-sm">
+            <div className="relative mx-auto aspect-[3/4] max-h-[60dvh] w-full max-w-md overflow-hidden rounded-xl bg-black">
               <video
                 ref={videoRef}
                 playsInline
@@ -1128,12 +1147,12 @@ function OmrScannerContent() {
               </div>
             </div>
 
-            <div className="mx-auto mt-3 flex max-w-md items-center justify-center gap-3">
+            <div className="mx-auto mt-3 flex max-w-md items-center justify-center gap-4">
               {torchSupported && (
                 <button
                   type="button"
                   onClick={() => void toggleTorch()}
-                  className={`inline-flex min-h-[48px] items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold ${
+                  className={`inline-flex min-h-[48px] items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold ${
                     torchOn
                       ? "bg-[#F59E0B] text-slate-950"
                       : "bg-slate-800 text-white hover:bg-slate-700"
@@ -1147,14 +1166,15 @@ function OmrScannerContent() {
                 type="button"
                 disabled={engineBusy}
                 onClick={() => void handleCameraSnap()}
-                className="inline-flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-lg bg-emerald-500 px-5 py-2.5 text-sm font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
+                aria-label="Capture and Check Sheet"
+                className="inline-flex h-16 min-w-[64px] items-center justify-center gap-2 rounded-full border-4 border-emerald-200/80 bg-emerald-500 px-6 text-sm font-bold text-slate-950 shadow-lg transition active:scale-95 hover:bg-emerald-400 disabled:opacity-50"
               >
                 {engineBusy ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <Loader2 className="h-6 w-6 animate-spin" />
                 ) : (
-                  <ScanLine className="h-4 w-4" />
+                  <Camera className="h-6 w-6" />
                 )}
-                Snap &amp; Grade Sheet
+                <span>{tOmr.snapGradeBtn}</span>
               </button>
             </div>
           </div>
@@ -1226,33 +1246,78 @@ function OmrScannerContent() {
 
         {/* Active Sheet Verification Workspace */}
         {activeItem && activeItem.result ? (
-          <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">
+          <div className="space-y-4">
+            {/* Mobile / Portrait Tablet Review Switcher (< xl) */}
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#E5E7F5] bg-white p-2.5 xl:hidden dark:border-[#2A305C] dark:bg-[#171B36]">
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setReviewTab("overlay")}
+                  className={`min-h-[38px] rounded-xl px-3 text-xs font-semibold transition ${
+                    reviewTab === "overlay"
+                      ? "bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-xs"
+                      : "bg-[#F5F7FF] text-slate-700 dark:bg-[#1E2346] dark:text-slate-200"
+                  }`}
+                >
+                  {tOmr.overlayTab}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setReviewTab("corners")}
+                  className={`inline-flex min-h-[38px] items-center gap-1 rounded-xl px-3 text-xs font-semibold transition ${
+                    reviewTab === "corners"
+                      ? "bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-xs"
+                      : "bg-[#F5F7FF] text-slate-700 dark:bg-[#1E2346] dark:text-slate-200"
+                  }`}
+                >
+                  <Move className="h-3.5 w-3.5" />
+                  {tOmr.cornersTab}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setReviewTab("answers")}
+                  className={`min-h-[38px] rounded-xl px-3 text-xs font-semibold transition ${
+                    reviewTab === "answers"
+                      ? "bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-xs"
+                      : "bg-[#F5F7FF] text-slate-700 dark:bg-[#1E2346] dark:text-slate-200"
+                  }`}
+                >
+                  {locale === "ml" ? "ഉത്തരങ്ങളുടെ പട്ടിക" : "Answers List"}
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">
             {/* Left: Interactive Graded Overlay OR 4-Corner Manual Adjust */}
-            <div className="rounded-xl border border-[#E2E8F0] bg-white p-4 dark:border-slate-800 dark:bg-slate-900 xl:col-span-6">
+            <div
+              className={`${
+                reviewTab === "answers" ? "hidden xl:block" : "block"
+              } rounded-2xl border border-[#E5E7F5] bg-white p-4 dark:border-[#2A305C] dark:bg-[#171B36] xl:col-span-6`}
+            >
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                <div className="inline-flex rounded-lg border border-[#E2E8F0] bg-slate-50 p-1 dark:border-slate-700 dark:bg-slate-800">
+                <div className="hidden xl:inline-flex rounded-xl border border-[#E5E7F5] bg-[#F5F7FF] p-1 dark:border-[#2A305C] dark:bg-[#131730]">
                   <button
                     type="button"
                     onClick={() => setReviewTab("overlay")}
-                    className={`min-h-[38px] rounded-md px-3 text-xs font-semibold transition ${
+                    className={`min-h-[38px] rounded-lg px-3 text-xs font-semibold transition ${
                       reviewTab === "overlay"
-                        ? "bg-white text-[#0F172A] shadow-sm dark:bg-slate-900 dark:text-white"
+                        ? "bg-white text-[#1E2240] shadow-xs dark:bg-[#1E2346] dark:text-white"
                         : "text-slate-600 dark:text-slate-300"
                     }`}
                   >
-                    Graded Overlay
+                    {tOmr.overlayTab}
                   </button>
                   <button
                     type="button"
                     onClick={() => setReviewTab("corners")}
-                    className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-md px-3 text-xs font-semibold transition ${
+                    className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition ${
                       reviewTab === "corners"
-                        ? "bg-white text-[#0F172A] shadow-sm dark:bg-slate-900 dark:text-white"
+                        ? "bg-white text-[#1E2240] shadow-xs dark:bg-[#1E2346] dark:text-white"
                         : "text-slate-600 dark:text-slate-300"
                     }`}
                   >
                     <Move className="h-3.5 w-3.5" />
-                    Adjust 4 Corners
+                    {tOmr.cornersTab}
                   </button>
                 </div>
 
@@ -1275,7 +1340,7 @@ function OmrScannerContent() {
                 </div>
               )}
 
-              {reviewTab === "overlay" ? (
+              {reviewTab !== "corners" ? (
                 <div>
                   <div className="relative mx-auto aspect-[1400/1980] w-full max-w-[520px] overflow-hidden rounded-lg border border-slate-300 bg-white">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -1449,7 +1514,7 @@ function OmrScannerContent() {
                               left: `${c.x * 100}%`,
                               top: `${c.y * 100}%`,
                             }}
-                            className="absolute -ml-5 -mt-5 flex h-10 w-10 cursor-grab items-center justify-center rounded-full border-2 border-white bg-[#2563EB]/90 text-[10px] font-bold text-white shadow-lg active:cursor-grabbing"
+                            className="absolute -ml-5 -mt-5 flex h-10 w-10 touch-none cursor-grab items-center justify-center rounded-full border-2 border-white bg-[#2563EB]/90 text-[10px] font-bold text-white shadow-lg active:cursor-grabbing"
                           >
                             {CORNER_LABELS[idx]}
                           </button>
@@ -1488,7 +1553,11 @@ function OmrScannerContent() {
             </div>
 
             {/* Right: Metadata, Duplicate Safeguard, Score Breakdown, & 1-Tap Override Grid */}
-            <div className="space-y-4 xl:col-span-6">
+            <div
+              className={`${
+                reviewTab === "answers" ? "block" : "hidden xl:block"
+              } space-y-4 xl:col-span-6`}
+            >
               <div className="rounded-xl border border-[#E2E8F0] bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
                 <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                   <h2 className="text-sm font-bold text-[#0F172A] dark:text-white">
@@ -1810,6 +1879,7 @@ function OmrScannerContent() {
                 </div>
               )}
             </div>
+            </div>
           </div>
         ) : activeItem && activeItem.status === "error" ? (
           <div className="rounded-xl border border-red-200 bg-red-50 p-5 text-xs text-red-900 dark:border-red-500/30 dark:bg-red-500/15 dark:text-red-200">
@@ -1885,72 +1955,105 @@ function OmrScannerContent() {
               to grade and add it to the rank list.
             </p>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead>
-                  <tr className="border-b border-[#E2E8F0] text-slate-500 dark:border-slate-800 dark:text-slate-200">
-                    <th className="py-2 pr-3 font-semibold">Rank</th>
-                    <th className="py-2 pr-3 font-semibold">Roll No</th>
-                    <th className="py-2 pr-3 font-semibold">Student</th>
-                    <th className="py-2 pr-3 font-semibold">Source / Set</th>
-                    <th className="py-2 pr-3 font-semibold">Score</th>
-                    <th className="py-2 pr-3 font-semibold">C / W / B</th>
-                    <th className="py-2 text-right font-semibold">Parent</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#E2E8F0] dark:divide-slate-800">
-                  {submissions.slice(0, 50).map((sub, idx) => (
-                    <tr key={sub.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
-                      <td className="py-2.5 pr-3 font-bold text-[#0F172A] dark:text-white">
-                        #{idx + 1}
-                      </td>
-                      <td className="py-2.5 pr-3 font-mono font-semibold text-slate-700 dark:text-slate-200">
-                        {sub.rollNo || sub.registerNumber}
-                      </td>
-                      <td className="py-2.5 pr-3 font-medium text-[#0F172A] dark:text-white">
-                        {sub.name}
-                      </td>
-                      <td className="py-2.5 pr-3">
-                        <span
-                          className={`inline-flex items-center rounded px-2 py-0.5 text-[10px] font-bold ${
-                            sub.source === "OMR_SCAN"
-                              ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-200"
-                              : "bg-blue-50 text-blue-700 dark:bg-blue-500/20 dark:text-blue-200"
-                          }`}
-                        >
-                          {sub.source === "OMR_SCAN" ? "OMR" : "Online"}
-                          {sub.setCode ? ` • Set ${sub.setCode}` : ""}
-                        </span>
-                      </td>
-                      <td className="py-2.5 pr-3 font-bold text-[#2563EB] dark:text-sky-300">
-                        {sub.score} / {sub.maxScore}
-                      </td>
-                      <td className="py-2.5 pr-3 text-slate-600 dark:text-slate-300">
-                        <span className="text-emerald-600 dark:text-emerald-300">
-                          {sub.correctCount}
-                        </span>{" "}
-                        /{" "}
-                        <span className="text-red-600 dark:text-red-300">
-                          {sub.wrongCount}
-                        </span>{" "}
-                        / {sub.skippedCount}
-                      </td>
-                      <td className="py-2.5 text-right">
-                        <a
-                          href={buildRowWhatsAppUrl(sub)}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100 dark:border-emerald-500/30 dark:bg-emerald-500/20 dark:text-emerald-200"
-                        >
-                          <MessageCircle className="h-3 w-3" />
-                          Share
-                        </a>
-                      </td>
+            <>
+              {/* Mobile Stacked OMR Ranklist Cards (< md) */}
+              <div className="divide-y divide-[#E5E7F5] md:hidden dark:divide-[#2A305C]">
+                {submissions.slice(0, 50).map((sub, idx) => (
+                  <div key={`m-${sub.id}`} className="flex items-center justify-between gap-3 py-3 text-xs">
+                    <div className="min-w-0">
+                      <p className="font-bold text-[#1E2240] dark:text-white truncate">
+                        #{idx + 1} • {sub.name}
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-300">
+                        {sub.rollNo || sub.registerNumber} •{" "}
+                        {sub.source === "OMR_SCAN" ? "OMR" : "Online"}
+                        {sub.setCode ? ` Set ${sub.setCode}` : ""} •{" "}
+                        <strong className="text-indigo-700 dark:text-indigo-300">
+                          {sub.score}/{sub.maxScore}
+                        </strong>
+                      </p>
+                    </div>
+                    <a
+                      href={buildRowWhatsAppUrl(sub)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-[11px] font-semibold text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/20 dark:text-emerald-200"
+                    >
+                      <MessageCircle className="h-3.5 w-3.5" />
+                      Share
+                    </a>
+                  </div>
+                ))}
+              </div>
+
+              {/* Desktop / Tablet Table (md+) */}
+              <div className="hidden overflow-x-auto md:block">
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-[#E2E8F0] text-slate-500 dark:border-slate-800 dark:text-slate-200">
+                      <th className="py-2 pr-3 font-semibold">Rank</th>
+                      <th className="py-2 pr-3 font-semibold">Roll No</th>
+                      <th className="py-2 pr-3 font-semibold">Student</th>
+                      <th className="py-2 pr-3 font-semibold">Source / Set</th>
+                      <th className="py-2 pr-3 font-semibold">Score</th>
+                      <th className="py-2 pr-3 font-semibold">C / W / B</th>
+                      <th className="py-2 text-right font-semibold">Parent</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody className="divide-y divide-[#E2E8F0] dark:divide-slate-800">
+                    {submissions.slice(0, 50).map((sub, idx) => (
+                      <tr key={sub.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                        <td className="py-2.5 pr-3 font-bold text-[#0F172A] dark:text-white">
+                          #{idx + 1}
+                        </td>
+                        <td className="py-2.5 pr-3 font-mono font-semibold text-slate-700 dark:text-slate-200">
+                          {sub.rollNo || sub.registerNumber}
+                        </td>
+                        <td className="py-2.5 pr-3 font-medium text-[#0F172A] dark:text-white">
+                          {sub.name}
+                        </td>
+                        <td className="py-2.5 pr-3">
+                          <span
+                            className={`inline-flex items-center rounded px-2 py-0.5 text-[10px] font-bold ${
+                              sub.source === "OMR_SCAN"
+                                ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-200"
+                                : "bg-blue-50 text-blue-700 dark:bg-blue-500/20 dark:text-blue-200"
+                            }`}
+                          >
+                            {sub.source === "OMR_SCAN" ? "OMR" : "Online"}
+                            {sub.setCode ? ` • Set ${sub.setCode}` : ""}
+                          </span>
+                        </td>
+                        <td className="py-2.5 pr-3 font-bold text-[#2563EB] dark:text-sky-300">
+                          {sub.score} / {sub.maxScore}
+                        </td>
+                        <td className="py-2.5 pr-3 text-slate-600 dark:text-slate-300">
+                          <span className="text-emerald-600 dark:text-emerald-300">
+                            {sub.correctCount}
+                          </span>{" "}
+                          /{" "}
+                          <span className="text-red-600 dark:text-red-300">
+                            {sub.wrongCount}
+                          </span>{" "}
+                          / {sub.skippedCount}
+                        </td>
+                        <td className="py-2.5 text-right">
+                          <a
+                            href={buildRowWhatsAppUrl(sub)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100 dark:border-emerald-500/30 dark:bg-emerald-500/20 dark:text-emerald-200"
+                          >
+                            <MessageCircle className="h-3 w-3" />
+                            Share
+                          </a>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
           )}
         </div>
       </div>

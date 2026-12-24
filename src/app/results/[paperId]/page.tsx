@@ -31,6 +31,7 @@ import {
 } from "@/lib/firestore-service";
 import { buildShareableQuizUrl } from "@/lib/share";
 import { DEFAULT_INSTITUTE, DEFAULT_SAMPLE_PAPER } from "@/lib/sample-data";
+import { useUiLocale } from "@/lib/ui-i18n";
 import { Institute, Paper, Submission } from "@/types/schema";
 
 function formatMmSs(seconds: number): string {
@@ -40,6 +41,7 @@ function formatMmSs(seconds: number): string {
 }
 
 function ResultsContent() {
+  const [locale] = useUiLocale();
   const params = useParams<{ paperId: string }>();
   const rawId = params?.paperId;
   const paperId = rawId ? decodeURIComponent(rawId) : "";
@@ -279,12 +281,12 @@ function ResultsContent() {
             onClick={() => setResultsTab("forensics")}
             className={`inline-flex items-center gap-2 border-b-2 pb-3 text-xs font-semibold transition ${
               resultsTab === "forensics"
-                ? "border-[#0F172A] text-[#0F172A] dark:border-[#2563EB] dark:text-white"
-                : "border-transparent text-slate-500 hover:text-[#0F172A] dark:text-slate-200 dark:hover:text-white"
+                ? "border-indigo-600 text-indigo-700 dark:border-indigo-400 dark:text-white"
+                : "border-transparent text-slate-500 hover:text-indigo-900 dark:text-slate-200 dark:hover:text-white"
             }`}
           >
-            <Microscope className="h-4 w-4 text-[#2563EB]" />
-            Item Forensics &amp; Insights
+            <Microscope className="h-4 w-4 text-indigo-600 dark:text-indigo-300" />
+            {locale === "ml" ? "ചോദ്യങ്ങളുടെ നിലവാരം" : "Question Quality Check"}
           </button>
         </nav>
       </div>

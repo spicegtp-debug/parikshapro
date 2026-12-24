@@ -2,19 +2,19 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
-  --background: #ffffff;
+  --background: #f5f7ff;
   --foreground: #0f172a;
   --navy: #0f172a;
-  --royal: #2563eb;
+  --royal: #4f46e5;
   --gold: #f59e0b;
-  --brand-primary: #0b132b;
+  --brand-primary: #4f46e5;
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-navy: #0f172a;
-  --color-royal: #2563eb;
+  --color-royal: #4f46e5;
   --color-gold: #f59e0b;
   --font-sans: var(--font-inter), var(--font-malayalam), var(--font-tamil), ui-sans-serif, system-ui, sans-serif;
   --font-malayalam: var(--font-malayalam), var(--font-tamil), var(--font-inter), sans-serif;
@@ -22,16 +22,27 @@
 
 html,
 body {
-  background-color: #ffffff;
+  background-color: #f5f7ff;
   color: #0f172a;
   font-family: var(--font-inter), var(--font-malayalam), var(--font-tamil), system-ui, -apple-system, sans-serif;
   -webkit-font-smoothing: antialiased;
+  overflow-x: clip;
 }
 
 html.dark,
 html.dark body {
-  background-color: #020617;
+  background-color: #0f1226;
   color: #f1f5f9;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }
 
 /* Prevent repeat splash flash in the same session before React mounts */
@@ -74,6 +85,7 @@ html[data-splash-seen="1"] #parikshapro-welcome-loader {
 .font-malayalam {
   font-family: var(--font-malayalam), var(--font-tamil), var(--font-inter), sans-serif;
   line-height: 1.65;
+  overflow-wrap: break-word;
 }
 
 /* KaTeX mixed Malayalam + English equation styling */

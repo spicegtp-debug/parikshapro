@@ -8,6 +8,8 @@ import OmrSheet from "@/components/OmrSheet";
 import { getOptionDisplayLines, getQuestionDisplayLines } from "@/lib/bilingual";
 import { buildShuffledClassroomSets } from "@/lib/exam-integrity";
 import { toInstituteTitleCase } from "@/lib/format";
+import { embedZeroWidthFingerprint } from "@/lib/forensic-watermark";
+import { getActiveInstitute } from "@/lib/storage";
 import { InstituteBranding, Paper } from "@/types/schema";
 
 interface ShuffledSetsPrintViewProps {
@@ -25,6 +27,36 @@ export default function ShuffledSetsPrintView({
     "all" | "A" | "B" | "C" | "D" | "key"
   >("all");
   const [includeOmrPerSet, setIncludeOmrPerSet] = useState(true);
+  const [traceToken, setTraceToken] = useState<string>("");
+
+  const handlePrintSets = async () => {
+    const inst = getActiveInstitute();
+    if (inst.leakTrackingEnabled !== false) {
+      try {
+        const res = await fetch("/api/security/fingerprints", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            role: "owner",
+            paperId: paper.id,
+            paperTitle: paper.title,
+            setCode: activeTab === "all" ? "A-D" : activeTab,
+            instituteId: inst.id,
+            recipientLabel: `${branding.instituteName} (Set ${activeTab.toUpperCase()})`,
+            exportedBy: branding.instituteName || "Institute Admin",
+            channel: "PDF_SET_ABCD",
+          }),
+        });
+        if (res.ok) {
+          const data = (await res.json()) as { tokenId?: string };
+          if (data.tokenId) setTraceToken(data.tokenId);
+        }
+      } catch {
+        // Non-blocking fallback
+      }
+    }
+    setTimeout(() => window.print(), 90);
+  };
 
   const { sets, masterKeyRows } = useMemo(
     () => buildShuffledClassroomSets(paper),
@@ -93,7 +125,7 @@ export default function ShuffledSetsPrintView({
           </Link>
           <button
             type="button"
-            onClick={() => window.print()}
+            onClick={() => void handlePrintSets()}
             className="inline-flex min-h-[38px] items-center gap-1.5 rounded-md bg-[#0F172A] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-[#2563EB]"
           >
             <Printer className="h-3.5 w-3.5" />
@@ -247,6 +279,22 @@ export default function ShuffledSetsPrintView({
                   </div>
                 );
               })}
+            </div>
+
+            <div className="mt-6 flex items-center justify-between border-t border-slate-200 pt-2 text-[10px] text-slate-400">
+              <span>
+                {traceToken
+                  ? embedZeroWidthFingerprint(
+                      `Set ${setObj.setCode} • Powered by ParikshaPro`,
+                      traceToken
+                    )
+                  : `Set ${setObj.setCode} • Powered by ParikshaPro`}
+              </span>
+              {traceToken && (
+                <span className="font-mono text-[9px] opacity-60">
+                  Ref:{traceToken}
+                </span>
+              )}
             </div>
           </div>
 

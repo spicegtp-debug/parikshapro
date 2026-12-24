@@ -39,65 +39,65 @@ import { Institute, Submission } from "@/types/schema";
 
 const COPY = {
   en: {
-    title: "Owner Control Tower",
-    subtitle: "Batch, branch & faculty velocity plus early dropout risk alerts.",
+    title: "Reports",
+    subtitle: "Track batch progress, attendance, and students who need extra help.",
     activeStudents: "Active Students",
-    avgVelocity: "Avg Velocity Delta",
-    highRiskAlerts: "High-Risk Dropouts",
-    avgParticipation: "Avg Participation",
-    avgTrust: "Avg Trust Score",
-    velocityBoard: "Improvement Velocity Board",
+    avgVelocity: "Avg Progress",
+    highRiskAlerts: "Need Extra Help",
+    avgParticipation: "Avg Attendance",
+    avgTrust: "Exam Fairness",
+    velocityBoard: "Batch Progress Board",
     branches: "Branches",
     batches: "Batches",
-    faculty: "Faculty",
-    allCourses: "All Enabled Courses",
-    cohortName: "Cohort",
-    exams: "Exams",
+    faculty: "Teachers",
+    allCourses: "All Courses",
+    cohortName: "Group",
+    exams: "Tests",
     students: "Students",
-    baseline: "Baseline",
-    latest: "Latest",
-    velocity: "Velocity",
-    participation: "Participation",
+    baseline: "First Avg",
+    latest: "Recent Avg",
+    velocity: "Change",
+    participation: "Attendance",
     trend: "Trend",
-    dropoutRadar: "Early Dropout Risk Radar",
-    exportCsv: "Export Risk CSV",
+    dropoutRadar: "Students Needing Support",
+    exportCsv: "Download CSV",
     allRisks: "All",
-    highRiskOnly: "High Risk",
+    highRiskOnly: "High Need",
     watchOnly: "Watchlist",
-    followUp: "WhatsApp Follow-up",
-    manageBranches: "Manage Branches & Batches",
-    noVelocityData: "Publish 2+ exams or record submissions in this window to compare cohort velocity.",
-    noDropoutData: "No student submissions found in this filter.",
+    followUp: "WhatsApp Message",
+    manageBranches: "Branches & Batches",
+    noVelocityData: "Give 2 or more tests in this period to compare batch progress.",
+    noDropoutData: "No student test results found in this filter.",
   },
   ml: {
-    title: "ഓണർ കൺട്രോൾ ടവർ",
-    subtitle: "ബാച്ച്, ബ്രാഞ്ച്, അധ്യാപക പുരോഗതിയും ഡ്രോപ്പ്ഔട്ട് മുന്നറിയിപ്പുകളും.",
+    title: "റിപ്പോർട്ടുകൾ",
+    subtitle: "ബാച്ചുകളുടെ പുരോഗതിയും കൂടുതൽ ശ്രദ്ധ ആവശ്യമുള്ള വിദ്യാർത്ഥികളെയും കാണാം.",
     activeStudents: "സജീവ വിദ്യാർത്ഥികൾ",
     avgVelocity: "ശരാശരി പുരോഗതി",
-    highRiskAlerts: "ഹൈ-റിസ്ക് മുന്നറിയിപ്പ്",
+    highRiskAlerts: "സഹായം വേണ്ടവർ",
     avgParticipation: "ശരാശരി പങ്കാളിത്തം",
-    avgTrust: "ട്രസ്റ്റ് സ്കോർ",
-    velocityBoard: "പുരോഗതി ബോർഡ് (Velocity)",
+    avgTrust: "പരീക്ഷാ വിശ്വാസ്യത",
+    velocityBoard: "ബാച്ച് പുരോഗതി",
     branches: "ബ്രാഞ്ചുകൾ",
     batches: "ബാച്ചുകൾ",
     faculty: "അധ്യാപകർ",
     allCourses: "എല്ലാ കോഴ്സുകളും",
     cohortName: "വിഭാഗം",
-    exams: "പരീക്ഷകൾ",
+    exams: "ടെസ്റ്റുകൾ",
     students: "വിദ്യാർത്ഥികൾ",
     baseline: "ആദ്യ ശരാശരി",
     latest: "ഇപ്പോഴത്തെ ശരാശരി",
-    velocity: "വ്യത്യാസം",
+    velocity: "മാറ്റം",
     participation: "പങ്കാളിത്തം",
-    trend: "ട്രെൻഡ്",
-    dropoutRadar: "ഡ്രോപ്പ്ഔട്ട് റിസ്ക് റഡാർ",
+    trend: "പുരോഗതി",
+    dropoutRadar: "ശ്രദ്ധ ആവശ്യമുള്ള വിദ്യാർത്ഥികൾ",
     exportCsv: "CSV ഡൗൺലോഡ്",
     allRisks: "എല്ലാം",
-    highRiskOnly: "ഹൈ റിസ്ക്",
+    highRiskOnly: "കൂടുതൽ ശ്രദ്ധ",
     watchOnly: "നിരീക്ഷണം",
     followUp: "WhatsApp സന്ദേശം",
     manageBranches: "ബ്രാഞ്ചുകളും ബാച്ചുകളും",
-    noVelocityData: "ഈ കാലയളവിൽ ബാച്ച് പുരോഗതി കാണാൻ മതിയായ പരീക്ഷകൾ ഇല്ല.",
+    noVelocityData: "പുരോഗതി കാണാൻ ഈ കാലയളവിൽ 2-ലധികം ടെസ്റ്റുകൾ നടത്തുക.",
     noDropoutData: "ഈ ഫിൽട്ടറിൽ വിദ്യാർത്ഥി ഫലങ്ങൾ കണ്ടെത്തിയില്ല.",
   },
 } as const;
@@ -479,70 +479,49 @@ export default function ControlTowerPage() {
                     {t.noVelocityData}
                   </div>
                 ) : (
-                  <div className="overflow-x-auto">
-                    <table className="w-full border-collapse text-left text-xs">
-                      <thead>
-                        <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:border-slate-800 dark:bg-slate-800 dark:text-slate-200">
-                          <th className="px-5 py-3">{t.cohortName}</th>
-                          <th className="px-3 py-3">{t.exams}</th>
-                          <th className="px-3 py-3">{t.students}</th>
-                          <th className="px-3 py-3">{t.baseline}</th>
-                          <th className="px-3 py-3">{t.latest}</th>
-                          <th className="px-3 py-3">{t.velocity}</th>
-                          <th className="px-3 py-3">{t.participation}</th>
-                          <th className="px-5 py-3 text-right">{t.trend}</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-[#E2E8F0] dark:divide-slate-800">
-                        {velocityRows.map((row) => (
-                          <tr
-                            key={row.groupId}
-                            className="hover:bg-slate-50/70 dark:hover:bg-slate-800/50"
-                          >
-                            <td className="px-5 py-3 font-semibold text-[#0F172A] dark:text-white">
+                  <>
+                    {/* Mobile Stacked Cohort Cards (< md) */}
+                    <div className="divide-y divide-[#E2E8F0] md:hidden dark:divide-slate-800">
+                      {velocityRows.map((row) => (
+                        <div key={row.groupId} className="space-y-2 p-4 text-xs">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-bold text-[#0F172A] dark:text-white">
                               {row.groupName}
-                            </td>
-                            <td className="px-3 py-3 text-slate-600 dark:text-slate-200">
-                              {row.examCount}
-                            </td>
-                            <td className="px-3 py-3 text-slate-600 dark:text-slate-200">
-                              {row.studentCount}
-                            </td>
-                            <td className="px-3 py-3 font-mono">
-                              {row.baselineAvgPct}%
-                            </td>
-                            <td className="px-3 py-3 font-mono font-semibold">
-                              {row.latestAvgPct}%
-                            </td>
-                            <td className="px-3 py-3">
-                              <span
-                                className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-bold ${
-                                  row.velocityDeltaPct > 0
-                                    ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300"
-                                    : row.velocityDeltaPct < 0
-                                    ? "bg-red-50 text-red-700 dark:bg-red-950/60 dark:text-red-300"
-                                    : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"
-                                }`}
-                              >
-                                {row.velocityDeltaPct >= 0 ? "+" : ""}
-                                {row.velocityDeltaPct}%
-                                {row.weeklySlopePct !== null && (
-                                  <span className="text-[9px] font-normal opacity-80">
-                                    ({row.weeklySlopePct >= 0 ? "+" : ""}
-                                    {row.weeklySlopePct}/wk)
-                                  </span>
-                                )}
+                            </span>
+                            <span
+                              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                                row.velocityDeltaPct > 0
+                                  ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300"
+                                  : row.velocityDeltaPct < 0
+                                  ? "bg-red-50 text-red-700 dark:bg-red-950/60 dark:text-red-300"
+                                  : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+                              }`}
+                            >
+                              {row.velocityDeltaPct >= 0 ? "+" : ""}
+                              {row.velocityDeltaPct}%
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-3 gap-2 rounded-xl bg-[#F5F7FF] p-2.5 text-[11px] dark:bg-slate-800/70">
+                            <div>
+                              <span className="block text-slate-500 dark:text-slate-300">
+                                {t.baseline} → {t.latest}
                               </span>
-                            </td>
-                            <td className="px-3 py-3 font-mono text-slate-600 dark:text-slate-200">
-                              {row.participationRatePct}%
-                            </td>
-                            <td className="px-5 py-3 text-right">
+                              <span className="font-mono font-semibold text-[#0F172A] dark:text-white">
+                                {row.baselineAvgPct}% → {row.latestAvgPct}%
+                              </span>
+                            </div>
+                            <div>
+                              <span className="block text-slate-500 dark:text-slate-300">
+                                {t.students}
+                              </span>
+                              <span className="font-semibold text-[#0F172A] dark:text-white">
+                                {row.studentCount} ({row.examCount} {t.exams})
+                              </span>
+                            </div>
+                            <div className="flex items-center justify-end">
                               <svg
-                                width="96"
-                                height="28"
                                 viewBox="0 0 96 28"
-                                className="inline-block"
+                                className="h-7 w-full max-w-[84px]"
                               >
                                 <polyline
                                   fill="none"
@@ -557,12 +536,96 @@ export default function ControlTowerPage() {
                                   )}
                                 />
                               </svg>
-                            </td>
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    {/* Desktop/Tablet Table (md+) */}
+                    <div className="hidden overflow-x-auto md:block">
+                      <table className="w-full border-collapse text-left text-xs">
+                        <thead>
+                          <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:border-slate-800 dark:bg-slate-800 dark:text-slate-200">
+                            <th className="px-5 py-3">{t.cohortName}</th>
+                            <th className="px-3 py-3">{t.exams}</th>
+                            <th className="px-3 py-3">{t.students}</th>
+                            <th className="px-3 py-3">{t.baseline}</th>
+                            <th className="px-3 py-3">{t.latest}</th>
+                            <th className="px-3 py-3">{t.velocity}</th>
+                            <th className="px-3 py-3">{t.participation}</th>
+                            <th className="px-5 py-3 text-right">{t.trend}</th>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
+                        </thead>
+                        <tbody className="divide-y divide-[#E2E8F0] dark:divide-slate-800">
+                          {velocityRows.map((row) => (
+                            <tr
+                              key={row.groupId}
+                              className="hover:bg-slate-50/70 dark:hover:bg-slate-800/50"
+                            >
+                              <td className="px-5 py-3 font-semibold text-[#0F172A] dark:text-white">
+                                {row.groupName}
+                              </td>
+                              <td className="px-3 py-3 text-slate-600 dark:text-slate-200">
+                                {row.examCount}
+                              </td>
+                              <td className="px-3 py-3 text-slate-600 dark:text-slate-200">
+                                {row.studentCount}
+                              </td>
+                              <td className="px-3 py-3 font-mono">
+                                {row.baselineAvgPct}%
+                              </td>
+                              <td className="px-3 py-3 font-mono font-semibold">
+                                {row.latestAvgPct}%
+                              </td>
+                              <td className="px-3 py-3">
+                                <span
+                                  className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                                    row.velocityDeltaPct > 0
+                                      ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300"
+                                      : row.velocityDeltaPct < 0
+                                      ? "bg-red-50 text-red-700 dark:bg-red-950/60 dark:text-red-300"
+                                      : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+                                  }`}
+                                >
+                                  {row.velocityDeltaPct >= 0 ? "+" : ""}
+                                  {row.velocityDeltaPct}%
+                                  {row.weeklySlopePct !== null && (
+                                    <span className="text-[9px] font-normal opacity-80">
+                                      ({row.weeklySlopePct >= 0 ? "+" : ""}
+                                      {row.weeklySlopePct}/wk)
+                                    </span>
+                                  )}
+                                </span>
+                              </td>
+                              <td className="px-3 py-3 font-mono text-slate-600 dark:text-slate-200">
+                                {row.participationRatePct}%
+                              </td>
+                              <td className="px-5 py-3 text-right">
+                                <svg
+                                  viewBox="0 0 96 28"
+                                  className="inline-block h-7 w-24"
+                                >
+                                  <polyline
+                                    fill="none"
+                                    stroke={
+                                      row.velocityDeltaPct >= 0
+                                        ? "#10B981"
+                                        : "#EF4444"
+                                    }
+                                    strokeWidth="2"
+                                    points={buildSparklinePoints(
+                                      row.sparkline.map((s) => s.avgPct)
+                                    )}
+                                  />
+                                </svg>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </>
                 )}
               </div>
 

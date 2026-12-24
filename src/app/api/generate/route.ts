@@ -18,6 +18,10 @@ import { assessOcrTextQuality } from "@/lib/ocr-quality";
 import { checkAndConsumeDemoQuota } from "@/lib/rate-limit";
 import { evaluateTrialSubscription } from "@/lib/trial";
 import {
+  assertCanMutateContent,
+  checkAndConsumeQuota,
+} from "@/lib/usage-quota-store";
+import {
   CbtQuestionType,
   ExamLanguage,
   ExamPattern,
@@ -1414,15 +1418,31 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  // Trial & Subscription Gate Check (authoritative Firestore check if configured, else payload subscription)
+  // Trial, Read-Only Grace & Monthly AI Paper Quota Gates
   let subscriptionToCheck = payload.subscription;
   let resolvedEmail = payload.email;
+  let cloudInstForQuota = null;
   if (payload.instituteId) {
-    const cloudInst = await fetchInstituteFromFirestore(payload.instituteId);
-    if (cloudInst?.subscription) {
-      subscriptionToCheck = cloudInst.subscription;
-      resolvedEmail = cloudInst.email || resolvedEmail;
+    cloudInstForQuota = await fetchInstituteFromFirestore(payload.instituteId);
+    if (cloudInstForQuota?.subscription) {
+      subscriptionToCheck = cloudInstForQuota.subscription;
+      resolvedEmail = cloudInstForQuota.email || resolvedEmail;
     }
+  }
+  const writeGate = await assertCanMutateContent(
+    payload.instituteId,
+    cloudInstForQuota ||
+      (subscriptionToCheck ? { subscription: subscriptionToCheck as InstituteSubscription } : null)
+  );
+  if (!writeGate.ok) {
+    return NextResponse.json(
+      {
+        error: writeGate.error,
+        message: writeGate.message,
+        subscriptionBlocked: true,
+      },
+      { status: writeGate.status }
+    );
   }
   if (subscriptionToCheck) {
     const gate = evaluateTrialSubscription(
@@ -1440,6 +1460,26 @@ export async function POST(request: NextRequest) {
           subscriptionBlocked: true,
         },
         { status: 403 }
+      );
+    }
+  }
+  if (payload.mode !== "ocr" && payload.instituteId) {
+    const quotaGate = await checkAndConsumeQuota(
+      payload.instituteId,
+      "aiPapersGenerated",
+      1,
+      cloudInstForQuota
+    );
+    if (!quotaGate.allowed) {
+      return NextResponse.json(
+        {
+          error: quotaGate.error,
+          metric: quotaGate.metric,
+          used: quotaGate.used,
+          limit: quotaGate.limit,
+          message: quotaGate.message,
+        },
+        { status: quotaGate.status }
       );
     }
   }

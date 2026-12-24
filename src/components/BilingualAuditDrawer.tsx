@@ -204,14 +204,14 @@ export default function BilingualAuditDrawer({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-end bg-[#0F172A]/70 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-end justify-end bg-[#0F172A]/70 sm:items-stretch backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
       aria-label="Bilingual Semantic Parity Auditor"
       onClick={onClose}
     >
       <div
-        className="flex h-full w-full max-w-2xl flex-col bg-white shadow-2xl dark:bg-slate-900"
+        className="flex max-h-[90dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-3xl bg-white pb-[env(safe-area-inset-bottom)] shadow-2xl sm:h-full sm:max-h-full sm:rounded-none sm:pb-0 dark:bg-slate-900"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}

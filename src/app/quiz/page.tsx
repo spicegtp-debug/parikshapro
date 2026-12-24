@@ -1,11 +1,15 @@
 "use client";
 
 import React, { Suspense, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
   ArrowRight,
   BookOpen,
+  CheckCircle2,
   Clock,
+  Download,
+  FileText,
   Filter,
   GraduationCap,
   Hash,
@@ -14,46 +18,89 @@ import {
 import AppShell from "@/components/AppShell";
 import QuizRunner from "@/components/QuizRunner";
 import {
+  isOfflineVaultSupported,
+  listCachedOfflineExams,
+  saveCachedOfflineExam,
+} from "@/lib/offline-vault";
+import {
   getVisiblePresetsForInstitute,
   paperMatchesCourseFilter,
 } from "@/lib/course-scope";
 import { getExamPresetById } from "@/lib/exam-presets";
 import { DEFAULT_INSTITUTE } from "@/lib/sample-data";
 import { getActiveInstitute, getSavedPapers } from "@/lib/storage";
+import { UI_STRINGS, useUiLocale } from "@/lib/ui-i18n";
 import { ExamPaper, Institute } from "@/types/schema";
 
 function StudentQuizPortalContent() {
+  const [locale] = useUiLocale();
+  const tNav = UI_STRINGS[locale].nav;
   const searchParams = useSearchParams();
   const initialCourse = searchParams.get("course")?.trim() || "";
   const initialBatch = searchParams.get("batch")?.trim() || "";
+  const initialPortal = searchParams.get("portal")?.trim() === "1";
 
   const [savedPapers, setSavedPapers] = useState<ExamPaper[]>([]);
   const [institute, setInstitute] = useState<Institute>(DEFAULT_INSTITUTE);
   const [selectedPaperId, setSelectedPaperId] = useState<string | null>(null);
   const [portalOpen, setPortalOpen] = useState<boolean>(
-    Boolean(initialCourse || initialBatch)
+    Boolean(initialCourse || initialBatch || initialPortal)
   );
   const [courseFilter, setCourseFilter] = useState<string>(
     initialCourse || "all"
   );
   const [batchCodeInput, setBatchCodeInput] = useState<string>(initialBatch);
   const [ready, setReady] = useState(false);
+  const [cachedIds, setCachedIds] = useState<Set<string>>(new Set());
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const [offlineSupported, setOfflineSupported] = useState(false);
 
   useEffect(() => {
     const sync = () => {
       setSavedPapers(getSavedPapers().filter((p) => p.isPublished !== false));
       setInstitute(getActiveInstitute());
+      setOfflineSupported(isOfflineVaultSupported());
+      void listCachedOfflineExams().then((items) =>
+        setCachedIds(new Set(items.map((i) => i.paperId)))
+      );
       setReady(true);
     };
     const raf = requestAnimationFrame(sync);
     window.addEventListener("parikshapro-papers-updated", sync);
     window.addEventListener("parikshapro-institutes-updated", sync);
+    window.addEventListener("parikshapro-offline-vault-updated", sync);
     return () => {
       cancelAnimationFrame(raf);
       window.removeEventListener("parikshapro-papers-updated", sync);
       window.removeEventListener("parikshapro-institutes-updated", sync);
+      window.removeEventListener("parikshapro-offline-vault-updated", sync);
     };
   }, []);
+
+  const handleDownloadOfflineCard = async (paper: ExamPaper) => {
+    if (!offlineSupported || downloadingId) return;
+    setDownloadingId(paper.id);
+    try {
+      const res = await fetch("/api/offline/prepare-attempt", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ paperId: paper.id, localPaper: paper }),
+      });
+      if (!res.ok) return;
+      const data = (await res.json()) as {
+        vaultSecret: string;
+        packEnvelope: string;
+        payload: Parameters<typeof saveCachedOfflineExam>[0];
+      };
+      await saveCachedOfflineExam(
+        data.payload,
+        data.vaultSecret,
+        data.packEnvelope
+      );
+    } finally {
+      setDownloadingId(null);
+    }
+  };
 
   const enabledPresets = useMemo(
     () => getVisiblePresetsForInstitute(institute, false),
@@ -110,17 +157,31 @@ function StudentQuizPortalContent() {
   if (!portalOpen) {
     return (
       <div>
-        <div className="mx-auto flex max-w-4xl items-center justify-between gap-2 px-4 pt-4 sm:px-6">
-          <span className="text-xs text-slate-500 dark:text-slate-300">
-            Running active mock test
-          </span>
+        <div className="mx-auto flex max-w-4xl flex-wrap items-center justify-between gap-2 px-4 pt-4 sm:px-6">
+          <div className="inline-flex rounded-xl border border-[#E5E7F5] bg-white p-1 shadow-xs dark:border-[#2A305C] dark:bg-[#171B36]">
+            <Link
+              href="/paper"
+              className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg px-3 py-1 text-xs font-semibold text-slate-600 transition hover:text-indigo-900 dark:text-slate-200 dark:hover:text-white"
+            >
+              <FileText className="h-3.5 w-3.5" />
+              {tNav.printablePapers}
+            </Link>
+            <button
+              type="button"
+              onClick={() => setPortalOpen(true)}
+              className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg bg-gradient-to-r from-indigo-600 to-violet-600 px-3 py-1 text-xs font-semibold text-white shadow-xs"
+            >
+              <GraduationCap className="h-3.5 w-3.5" />
+              {tNav.onlineTests}
+            </button>
+          </div>
           <button
             type="button"
             onClick={() => setPortalOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-md border border-[#E2E8F0] bg-white px-3 py-1.5 text-xs font-semibold text-[#2563EB] hover:bg-blue-50/50 dark:border-slate-700 dark:bg-slate-900 dark:text-sky-300"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-[#E5E7F5] bg-white px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-50 dark:border-[#2A305C] dark:bg-[#171B36] dark:text-indigo-300"
           >
             <Filter className="h-3.5 w-3.5" />
-            Filter by Course / Batch Code
+            {locale === "ml" ? "കോഴ്സ് / ബാച്ച് തിരഞ്ഞെടുക്കുക" : "Browse All Tests"}
           </button>
         </div>
         <QuizRunner />
@@ -131,30 +192,49 @@ function StudentQuizPortalContent() {
   const activePresetTitle =
     courseFilter !== "all"
       ? getExamPresetById(courseFilter).name
+      : locale === "ml"
+      ? "എല്ലാ കോഴ്സുകളും"
       : "All Enabled Courses";
 
   return (
     <div className="mx-auto max-w-4xl space-y-5 px-4 py-6 sm:px-6">
-      <div className="rounded-xl border border-[#E2E8F0] bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+      {!initialCourse && !initialBatch && (
+        <div className="inline-flex rounded-xl border border-[#E5E7F5] bg-white p-1 shadow-xs dark:border-[#2A305C] dark:bg-[#171B36]">
+          <Link
+            href="/paper"
+            className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg px-3 py-1 text-xs font-semibold text-slate-600 transition hover:text-indigo-900 dark:text-slate-200 dark:hover:text-white"
+          >
+            <FileText className="h-3.5 w-3.5" />
+            {tNav.printablePapers}
+          </Link>
+          <span className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg bg-gradient-to-r from-indigo-600 to-violet-600 px-3 py-1 text-xs font-semibold text-white shadow-xs">
+            <GraduationCap className="h-3.5 w-3.5" />
+            {tNav.onlineTests}
+          </span>
+        </div>
+      )}
+      <div className="rounded-2xl border border-[#E5E7F5] bg-white p-5 shadow-xs dark:border-[#2A305C] dark:bg-[#171B36]">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <p className="text-[11px] font-bold uppercase tracking-wider text-[#2563EB]">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-indigo-700 dark:text-indigo-300">
               {institute.instituteName}
             </p>
-            <h1 className="mt-0.5 text-lg font-bold text-[#0F172A] dark:text-white">
-              Mock Test Portal — {activePresetTitle}
+            <h1 className="mt-0.5 text-lg font-bold text-[#1E2240] dark:text-white">
+              {tNav.onlineTests} — {activePresetTitle}
             </h1>
-            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-300">
-              Select your course or enter a batch code to start an online exam.
+            <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-200">
+              {locale === "ml"
+                ? "ഓൺലൈൻ പരീക്ഷ തുടങ്ങാൻ നിങ്ങളുടെ കോഴ്സ് തിരഞ്ഞെടുക്കുക."
+                : "Select your course or enter a batch code to start an online test."}
             </p>
           </div>
           {!initialCourse && !initialBatch && (
             <button
               type="button"
               onClick={() => setPortalOpen(false)}
-              className="rounded-md border border-[#E2E8F0] px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200"
+              className="rounded-xl border border-[#E5E7F5] px-3 py-1.5 text-xs font-semibold text-[#1E2240] hover:bg-indigo-50 dark:border-[#2A305C] dark:text-white"
             >
-              Launch Default Quiz →
+              {locale === "ml" ? "നിലവിലെ ടെസ്റ്റ് തുടങ്ങുക →" : "Launch Default Test →"}
             </button>
           )}
         </div>
@@ -241,14 +321,36 @@ function StudentQuizPortalContent() {
                 </div>
               </div>
 
-              <button
-                type="button"
-                onClick={() => setSelectedPaperId(paper.id)}
-                className="mt-4 inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-lg bg-[#0F172A] px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-[#2563EB] dark:hover:bg-blue-600"
-              >
-                <span>Start Mock Test</span>
-                <ArrowRight className="h-3.5 w-3.5" />
-              </button>
+              <div className="mt-4 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSelectedPaperId(paper.id)}
+                  className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#0F172A] px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-[#2563EB] dark:hover:bg-blue-600"
+                >
+                  <span>Start Mock Test</span>
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  disabled={!offlineSupported || downloadingId === paper.id}
+                  onClick={() => void handleDownloadOfflineCard(paper)}
+                  title={
+                    offlineSupported
+                      ? "Download encrypted questions for offline exam"
+                      : "IndexedDB unavailable in this browser"
+                  }
+                  className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-slate-50 px-3 py-2 text-xs font-semibold text-[#0F172A] hover:bg-slate-100 disabled:opacity-45 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                >
+                  {downloadingId === paper.id ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : cachedIds.has(paper.id) ? (
+                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+                  ) : (
+                    <Download className="h-3.5 w-3.5 text-[#2563EB]" />
+                  )}
+                  {cachedIds.has(paper.id) ? "Offline Ready" : "Offline"}
+                </button>
+              </div>
             </div>
           ))}
         </div>
@@ -258,13 +360,14 @@ function StudentQuizPortalContent() {
 }
 
 export default function QuizPage() {
+  const [locale] = useUiLocale();
   return (
-    <AppShell pageTitle="Mock Tests">
+    <AppShell pageTitle={UI_STRINGS[locale].nav.onlineTests}>
       <Suspense
         fallback={
           <div className="flex min-h-[50vh] items-center justify-center text-xs text-slate-500">
             <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-            Loading Mock Tests...
+            {UI_STRINGS[locale].common.loadingWorkspace}
           </div>
         }
       >

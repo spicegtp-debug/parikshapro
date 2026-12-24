@@ -29,15 +29,15 @@ interface StudentAnalyticsCardProps {
 
 const LABELS = {
   en: {
-    heading: "Performance Intelligence",
+    heading: "Your Test Insights",
     whereMarksWent: "Where Your Marks Went",
-    positiveEarned: "Positive Earned",
-    lostNegative: "Lost to Negative",
-    leftUnattempted: "Left Unattempted",
+    positiveEarned: "Earned Marks",
+    lostNegative: "Lost to Wrong Answers",
+    leftUnattempted: "Skipped Questions",
     accuracy: "Accuracy",
-    attemptRate: "Attempt Rate",
-    breakEven: "Break-even Acc.",
-    youVsTopper: "You vs Topper Pacing",
+    attemptRate: "Attempted",
+    breakEven: "Target Accuracy",
+    youVsTopper: "You vs Topper Speed",
     byTime: "Time",
     byOrder: "Question Order",
     you: "You",
@@ -45,44 +45,44 @@ const LABELS = {
     batchAvg: "Batch Avg",
     avgSecCorrect: "Avg sec / Correct",
     avgSecWrong: "Avg sec / Wrong",
-    rushedWrong: "Rushed Wrong (<10s)",
-    noTimingNote: "Question timing unavailable on legacy attempts (showing cumulative curve).",
-    batchSpread: "Batch Score Spread & Percentile",
+    rushedWrong: "Answered Too Fast (<10s)",
+    noTimingNote: "Time per question was not recorded on older tests.",
+    batchSpread: "Batch Score Range & Percentile",
     percentile: "Percentile",
-    whatIfTitle: "What-if: Zero Wrong Guesses",
-    whatIfSub: "Hypothetical score & rank without negative penalties",
+    whatIfTitle: "If No Wrong Answers Were Penalized",
+    whatIfSub: "Expected score & rank without negative marks",
     currentRank: "Current Rank",
-    hypotheticalRank: "What-if Rank",
+    hypotheticalRank: "Expected Rank",
     printSummary: "Print Summary Card",
-    sectionMastery: "Section Mastery",
+    sectionMastery: "Subject-Wise Performance",
   },
   ml: {
-    heading: "പ്രകടന വിശകലനം (Analytics)",
-    whereMarksWent: "മാർക്കുകൾ എവിടെ പോയി?",
-    positiveEarned: "നേടിയ മാർക്ക്",
-    lostNegative: "നെഗറ്റീവ് നഷ്ടം",
-    leftUnattempted: "എഴുതാത്തത്",
+    heading: "നിങ്ങളുടെ പ്രകടന വിശകലനം",
+    whereMarksWent: "നിങ്ങളുടെ മാർക്ക് എങ്ങനെ വന്നു?",
+    positiveEarned: "ലഭിച്ച മാർക്ക്",
+    lostNegative: "തെറ്റുത്തരം കാരണം കുറഞ്ഞത്",
+    leftUnattempted: "വിട്ടുകളഞ്ഞ ചോദ്യങ്ങൾ",
     accuracy: "കൃത്യത",
-    attemptRate: "ശ്രമിച്ച ശതമാനം",
-    breakEven: "ബ്രേക്ക്-ഈവൻ കൃത്യത",
-    youVsTopper: "നിങ്ങളും ടോപ്പറും (Pacing)",
+    attemptRate: "ശ്രമിച്ചവ",
+    breakEven: "ആവശ്യമായ കൃത്യത",
+    youVsTopper: "നിങ്ങളും ടോപ്പറും തമ്മിലുള്ള വേഗത",
     byTime: "സമയം",
     byOrder: "ചോദ്യ ക്രമം",
     you: "നിങ്ങൾ",
     topper: "ടോപ്പർ",
     batchAvg: "ബാച്ച് ശരാശരി",
-    avgSecCorrect: "ശരിയുത്തരം / സെ.",
-    avgSecWrong: "തെറ്റുത്തരം / സെ.",
-    rushedWrong: "വേഗത്തിൽ തെറ്റിയത് (<10സെ)",
-    noTimingNote: "പഴയ ശ്രമങ്ങൾക്ക് സമയ വിവരം ലഭ്യമല്ല.",
-    batchSpread: "ബാച്ച് സ്കോർ വിതരണവും പെർസന്റൈലും",
+    avgSecCorrect: "ശരിയുത്തരത്തിന് എടുത്ത സമയം",
+    avgSecWrong: "തെറ്റുത്തരത്തിന് എടുത്ത സമയം",
+    rushedWrong: "വേഗത്തിൽ തെറ്റിയവ (<10 സെ.)",
+    noTimingNote: "പഴയ ടെസ്റ്റുകളിൽ ഓരോ ചോദ്യത്തിന്റെയും സമയം രേഖപ്പെടുത്തിയിട്ടില്ല.",
+    batchSpread: "ബാച്ച് സ്കോറും പെർസന്റൈലും",
     percentile: "പെർസന്റൈൽ",
-    whatIfTitle: "തെറ്റുകൾ ഇല്ലായിരുന്നെങ്കിൽ (What-if)",
-    whatIfSub: "നെഗറ്റീവ് മാർക്ക് ഇല്ലാതിരുന്നാലുള്ള സ്കോറും റാങ്കും",
-    currentRank: "നിലവിലെ റാങ്ക്",
-    hypotheticalRank: "സാധ്യതയുള്ള റാങ്ക്",
-    printSummary: "സംഗ്രഹ കാർഡ് പ്രിന്റ്",
-    sectionMastery: "വിഭാഗം തിരിച്ചുള്ള പ്രകടനം",
+    whatIfTitle: "തെറ്റുത്തരങ്ങൾക്ക് മാർക്ക് കുറഞ്ഞില്ലെങ്കിൽ",
+    whatIfSub: "നെഗറ്റീവ് മാർക്ക് ഇല്ലാത്തപക്ഷമുള്ള സ്കോറും റാങ്കും",
+    currentRank: "ഇപ്പോഴത്തെ റാങ്ക്",
+    hypotheticalRank: "സാധ്യമായ റാങ്ക്",
+    printSummary: "സംഗ്രഹ കാർഡ് പ്രിന്റ് ചെയ്യുക",
+    sectionMastery: "വിഷയം തിരിച്ചുള്ള പ്രകടനം",
   },
 } as const;
 
@@ -94,46 +94,46 @@ function getRiskMeta(
   switch (profile) {
     case "BLIND_GUESSER":
       return {
-        label: isMl ? "അമിത ഊഹക്കച്ചവടം (Blind Guesser)" : "High-Risk Guesser",
+        label: isMl ? "കൂടുതൽ ഊഹിച്ചു എഴുതുന്നു" : "Too Many Guesses",
         tip: isMl
           ? "ഉറപ്പില്ലാത്ത ചോദ്യങ്ങൾ ഒഴിവാക്കുന്നത് നെഗറ്റീവ് മാർക്ക് കുറയ്ക്കും."
-          : "Skip uncertain items on negative-marked exams to protect net score.",
+          : "Skip unsure questions on negative-marked tests to protect your score.",
         badgeClass:
-          "border-red-300 bg-red-50 text-red-800 dark:border-red-700 dark:bg-red-950/60 dark:text-red-200",
+          "border-rose-300 bg-rose-50 text-rose-800 dark:border-rose-700 dark:bg-rose-950/60 dark:text-rose-200",
       };
     case "OVER_CAUTIOUS":
       return {
-        label: isMl ? "അമിത ജാഗ്രത (Over-Cautious)" : "Over-Cautious",
+        label: isMl ? "വളരെ ശ്രദ്ധിച്ച് എഴുതുന്നു" : "Very Careful",
         tip: isMl
-          ? "നിങ്ങളുടെ കൃത്യത മികച്ചതാണ്; 50-50 ചോദ്യങ്ങൾ കൂടി ശ്രമിക്കാം."
-          : "High accuracy on attempted questions — safely attempt educated 50-50s.",
+          ? "നിങ്ങളുടെ കൃത്യത മികച്ചതാണ്; ഉറപ്പുള്ള 50-50 ചോദ്യങ്ങൾ കൂടി ശ്രമിക്കാം."
+          : "Great accuracy! You can safely try more 50-50 questions.",
         badgeClass:
           "border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-700 dark:bg-amber-950/60 dark:text-amber-200",
       };
     case "NEEDS_FOUNDATION":
       return {
-        label: isMl ? "അടിസ്ഥാന പഠനം ആവശ്യമാണ്" : "Needs Foundation",
+        label: isMl ? "അടിസ്ഥാന പഠനം ആവശ്യമാണ്" : "Needs Revision",
         tip: isMl
-          ? "പ്രധാന ടോപ്പിക്കുകൾ വീണ്ടും വായിച്ച് ചെറിയ മോക്ക് ടെസ്റ്റുകൾ ചെയ്യുക."
-          : "Focus on core concept revision before increasing attempt volume.",
+          ? "പ്രധാന പാഠങ്ങൾ വീണ്ടും വായിച്ച് ചെറിയ പ്രാക്ടീസ് ടെസ്റ്റുകൾ ചെയ്യുക."
+          : "Revise key lessons first and practice smaller tests.",
         badgeClass:
           "border-orange-300 bg-orange-50 text-orange-800 dark:border-orange-700 dark:bg-orange-950/60 dark:text-orange-200",
       };
     case "NO_NEG_EXAM":
       return {
-        label: isMl ? "നെഗറ്റീവ് ഇല്ലാത്ത പരീക്ഷ" : "No-Negative Exam",
+        label: isMl ? "നെഗറ്റീവ് മാർക്ക് ഇല്ലാത്ത പരീക്ഷ" : "No Negative Marks",
         tip: isMl
           ? "നെഗറ്റീവ് മാർക്ക് ഇല്ലാത്തതിനാൽ എല്ലാ ചോദ്യങ്ങളും ശ്രമിക്കുക."
-          : "Zero negative penalty — always attempt every question cleanly.",
+          : "No marks are cut for wrong answers — try all questions.",
         badgeClass:
-          "border-blue-300 bg-blue-50 text-[#2563EB] dark:border-sky-700 dark:bg-blue-950/60 dark:text-sky-200",
+          "border-indigo-300 bg-indigo-50 text-indigo-700 dark:border-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-200",
       };
     default:
       return {
-        label: isMl ? "സന്തുലിത പ്രകടനം (Optimal Risk)" : "Optimal Risk Balance",
+        label: isMl ? "മികച്ച സന്തുലിത പ്രകടനം" : "Well Balanced",
         tip: isMl
-          ? "ശ്രമവും കൃത്യതയും തമ്മിലുള്ള മികച്ച സന്തുലനം നിലനിർത്തുക."
-          : "Balanced attempt volume and accuracy relative to negative penalty.",
+          ? "വേഗതയും കൃത്യതയും തമ്മിലുള്ള മികച്ച ബാലൻസ് നിലനിർത്തുക."
+          : "Great balance between speed and accuracy!",
         badgeClass:
           "border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-200",
       };
@@ -477,7 +477,7 @@ export default function StudentAnalyticsCard({
           <div className="w-full overflow-x-auto">
             <svg
               viewBox={`0 0 ${svgW} ${svgH}`}
-              className="w-full h-44 select-none"
+              className="h-auto max-h-48 w-full select-none"
               role="img"
               aria-label="You vs Topper Cumulative Score Curve"
             >

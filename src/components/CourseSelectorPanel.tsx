@@ -18,6 +18,7 @@ import {
   UNIVERSAL_EXAM_PRESETS,
 } from "@/lib/exam-presets";
 import { upsertInstitute } from "@/lib/firestore-service";
+import { resolveInstituteEntitlements } from "@/lib/plan-entitlements";
 import {
   Institute,
   PresetDeliveryMode,
@@ -54,6 +55,9 @@ export default function CourseSelectorPanel({
   );
   const [saving, setSaving] = useState(false);
   const [savedMsg, setSavedMsg] = useState("");
+  const [capError, setCapError] = useState("");
+
+  const maxCoursesCap = resolveInstituteEntitlements(institute).quotas.maxCourses;
 
   // Custom Exam builder state
   const [showCustomForm, setShowCustomForm] = useState(false);
@@ -74,17 +78,33 @@ export default function CourseSelectorPanel({
   const [staffCourses, setStaffCourses] = useState<string[]>([]);
 
   const toggleCourse = (id: string) => {
-    setEnabledIds((prev) =>
-      prev.includes(id)
-        ? prev.length === 1
-          ? prev
-          : prev.filter((x) => x !== id)
-        : [...prev, id]
-    );
+    setCapError("");
+    setEnabledIds((prev) => {
+      if (prev.includes(id)) {
+        return prev.length === 1 ? prev : prev.filter((x) => x !== id);
+      }
+      if (maxCoursesCap > 0 && prev.length >= maxCoursesCap) {
+        setCapError(
+          `Your current plan allows up to ${maxCoursesCap} active courses. Deselect one or upgrade to add more.`
+        );
+        return prev;
+      }
+      return [...prev, id];
+    });
   };
 
   const applyQuickPack = (packIds: string[]) => {
-    setEnabledIds((prev) => Array.from(new Set([...prev, ...packIds])));
+    setCapError("");
+    setEnabledIds((prev) => {
+      const merged = Array.from(new Set([...prev, ...packIds]));
+      if (maxCoursesCap > 0 && merged.length > maxCoursesCap) {
+        setCapError(
+          `Your plan caps active courses at ${maxCoursesCap}. Added the first ${maxCoursesCap} courses without removing existing selections.`
+        );
+        return merged.slice(0, Math.max(prev.length, maxCoursesCap));
+      }
+      return merged;
+    });
   };
 
   const filteredCategories = useMemo(() => {
@@ -189,6 +209,11 @@ export default function CourseSelectorPanel({
 
   return (
     <div className="space-y-5 text-xs">
+      {capError && (
+        <div className="rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs font-medium text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-200">
+          {capError}
+        </div>
+      )}
       {/* Quick Course Packs */}
       <div className="rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-4 dark:border-slate-700 dark:bg-slate-800/70">
         <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">

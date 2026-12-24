@@ -35,13 +35,32 @@ service cloud.firestore {
     }
 
     // Multi-tenant institute branding, active course scope, branches, batches, and staffMembers
+    // Protect privileged entitlement/quota/usage fields from direct client tampering
     match /institutes/{instituteId} {
       allow read: if true;
-      allow write: if request.resource.data.keys().hasAll(['id', 'instituteName']);
+      allow create: if request.resource.data.keys().hasAll(['id', 'instituteName'])
+                    && !request.resource.data.keys().hasAny(['planTier', 'featureFlags', 'quotas', 'usage']);
+      allow update: if request.resource.data.keys().hasAll(['id', 'instituteName'])
+                    && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['planTier', 'featureFlags', 'quotas', 'usage', 'trialEndsAt'])
+                    && request.resource.data.subscription.status == resource.data.subscription.status;
 
       match /notes/{noteId} {
         allow read, write: if true;
       }
+
+      match /usage/{periodKey} {
+        allow read: if true;
+        allow write: if false;
+      }
+    }
+
+    // Super-Admin auth brute-force rate limit & immutable audit log (server-only)
+    match /ownerAuthLimits/{clientKey} {
+      allow read, write: if false;
+    }
+
+    match /ownerAuditLog/{entryId} {
+      allow read, write: if false;
     }
 
     // Segregated multi-page notes & knowledge vault
@@ -56,6 +75,28 @@ service cloud.firestore {
 
     match /admin_requests/{requestId} {
       allow read, write: if true;
+    }
+
+    // Anti-leak forensic fingerprints (institute Owner/Admin read; server writes)
+    match /downloadFingerprints/{tokenId} {
+      allow read: if request.auth != null;
+      allow write: if false;
+    }
+
+    // WebAuthn Passkey hardware credentials (strictly server-managed; zero public read)
+    match /webauthnCredentials/{userKey}/devices/{credId} {
+      allow read, write: if false;
+    }
+
+    // Adaptive BKT mastery & FSRS-5 forgetting-curve review cards
+    match /studentMastery/{studentKey}/topics/{topicId} {
+      allow get: if true;
+      allow write: if false;
+    }
+
+    match /reviewCards/{studentKey}/items/{itemId} {
+      allow get: if true;
+      allow write: if false;
     }
   }
 }

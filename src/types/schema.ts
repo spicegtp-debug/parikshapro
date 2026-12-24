@@ -207,7 +207,56 @@ export interface QuestionItem {
 }
 
 export type SubscriptionPlan = "trial" | "monthly" | "annual";
-export type SubscriptionStatus = "active" | "expired" | "suspended";
+export type SubscriptionStatus =
+  | "active"
+  | "expired"
+  | "suspended"
+  | "read_only_grace";
+
+export type PlanTier =
+  | "trial"
+  | "founding"
+  | "basic"
+  | "pro"
+  | "enterprise"
+  | "custom";
+
+export type FeatureFlagKey =
+  | "omrScanner"
+  | "lmsExport"
+  | "bilingualDeepAudit"
+  | "adaptivePractice"
+  | "leakTracer"
+  | "webauthnDeviceLock"
+  | "whiteLabel";
+
+export type InstituteFeatureFlags = Record<FeatureFlagKey, boolean>;
+
+export interface InstituteQuotas {
+  maxStudents: number; // 0 = unlimited
+  maxCourses: number; // 0 = unlimited
+  maxAiPapersPerMonth: number; // 0 = unlimited
+  maxAiAuditsPerMonth: number; // 0 = unlimited
+}
+
+export interface InstituteUsageCounters {
+  periodKey: string; // e.g. "2026-12" (IST)
+  aiPapersGenerated: number;
+  aiAuditsRun: number;
+  omrScansGraded: number;
+  activeStudentsCount?: number;
+  updatedAt?: string;
+}
+
+export interface OwnerAuditLogEntry {
+  id: string;
+  action: string;
+  instituteId?: string;
+  instituteName?: string;
+  detail: string;
+  actor: "super_admin";
+  createdAt: string;
+}
 
 export interface InstituteSubscription {
   plan: SubscriptionPlan;
@@ -288,6 +337,15 @@ export interface Institute extends InstituteBranding {
   batches?: InstituteBatch[];
   lmsExportProfiles?: LmsExportProfile[];
   bilingualParityPolicy?: BilingualParityPolicy;
+  singleDevicePasskeyMode?: "OPTIONAL" | "REQUIRED";
+  leakTrackingEnabled?: boolean;
+  planTier?: PlanTier;
+  featureFlags?: Partial<InstituteFeatureFlags>;
+  quotas?: Partial<InstituteQuotas>;
+  usage?: Partial<InstituteUsageCounters>;
+  trialEndsAt?: string;
+  activeStudentsCount?: number;
+  lastActivityAt?: string;
   createdAt: string;
   updatedAt?: string;
 }

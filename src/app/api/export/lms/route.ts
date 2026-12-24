@@ -21,6 +21,7 @@ import {
   loadInstituteOnServer,
   registerServerLocalPaper,
 } from "@/lib/server-paper-store";
+import { assertFeatureEnabled } from "@/lib/usage-quota-store";
 import {
   Institute,
   LmsExportProfile,
@@ -104,6 +105,23 @@ export async function POST(request: NextRequest) {
     : null;
 
   const examCourseId = sourcePaper?.courseId || serverExam?.courseId;
+  const exportGate = await assertFeatureEnabled(
+    instituteId || undefined,
+    "lmsExport",
+    scopedInst,
+    true
+  );
+  if (!exportGate.ok) {
+    return NextResponse.json(
+      {
+        error: exportGate.error,
+        feature: "lmsExport",
+        upgradeHint: exportGate.upgradeHint,
+        message: exportGate.message,
+      },
+      { status: exportGate.status }
+    );
+  }
   if (scopedInst && examCourseId) {
     const allowedIds = new Set(
       getEffectiveEnabledExamIds(scopedInst, false).map((id) =>

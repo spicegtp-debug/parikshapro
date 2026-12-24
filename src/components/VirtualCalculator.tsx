@@ -132,8 +132,8 @@ export default function VirtualCalculator({
   };
 
   return (
-    <div className="fixed bottom-20 right-4 z-50 w-72 rounded-xl border border-slate-300 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900">
-      <div className="flex items-center justify-between border-b border-slate-200 bg-[#0F172A] px-3.5 py-2.5 text-white rounded-t-xl">
+    <div className="fixed inset-x-0 bottom-0 z-50 w-full rounded-t-3xl border border-[#E5E7F5] bg-white pb-[env(safe-area-inset-bottom)] shadow-2xl sm:inset-x-auto sm:bottom-20 sm:right-4 sm:w-72 sm:rounded-xl sm:pb-0 dark:border-[#2A305C] dark:bg-[#171B36]">
+      <div className="flex items-center justify-between border-b border-[#E5E7F5] bg-[#0F172A] px-4 py-3 text-white rounded-t-3xl sm:rounded-t-xl">
         <div className="flex items-center gap-1.5 text-xs font-bold">
           <Calculator className="h-3.5 w-3.5 text-[#F59E0B]" />
           On-Screen Calculator

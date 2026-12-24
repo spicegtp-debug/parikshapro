@@ -21,6 +21,10 @@ import {
   registerServerLocalPaper,
   upsertServerSubmission,
 } from "@/lib/server-paper-store";
+import {
+  assertFeatureEnabled,
+  checkAndConsumeQuota,
+} from "@/lib/usage-quota-store";
 import { normalizeRegisterNumber } from "@/lib/storage";
 import {
   Institute,
@@ -126,6 +130,24 @@ export async function POST(request: NextRequest) {
         ...(body.activeStaffId ? { activeStaffId: body.activeStaffId } : {}),
       }
     : null;
+
+  const omrGate = await assertFeatureEnabled(
+    exam.instituteId,
+    "omrScanner",
+    instituteForScope,
+    Boolean(body.saveToSubmissions)
+  );
+  if (!omrGate.ok) {
+    return NextResponse.json(
+      {
+        error: omrGate.error,
+        feature: "omrScanner",
+        upgradeHint: omrGate.upgradeHint,
+        message: omrGate.message,
+      },
+      { status: omrGate.status }
+    );
+  }
 
   if (instituteForScope && exam.courseId) {
     const allowedIds = new Set(
@@ -436,6 +458,13 @@ export async function POST(request: NextRequest) {
     savedToCloud = saveRes.savedToCloud;
     updatedExisting = saveRes.updatedExisting;
     savedSubmission = submission;
+
+    await checkAndConsumeQuota(
+      exam.instituteId,
+      "omrScansGraded",
+      1,
+      instituteForScope
+    );
   }
 
   return NextResponse.json({

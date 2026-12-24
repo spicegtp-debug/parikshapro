@@ -3,19 +3,17 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import {
-  ArrowRight,
   BookOpen,
   Building2,
   Check,
   CheckCircle2,
   CreditCard,
   FileSpreadsheet,
-  FileText,
-  GraduationCap,
   Landmark,
   Languages,
   LifeBuoy,
   Receipt,
+  ShieldCheck,
   Users,
 } from "lucide-react";
 import AppShell from "@/components/AppShell";
@@ -159,36 +157,34 @@ export default function SettingsPage() {
   const isCoursesTab = activeTab === "courses";
   const isLmsTab = activeTab === "lms";
   const pageHeading = isBillingTab
-    ? locale === "ml"
-      ? "ബില്ലിംഗും സബ്‌സ്‌ക്രിപ്ഷനും"
-      : "Billing & Subscription"
+    ? t.billingTitle
     : isCoursesTab
-    ? locale === "ml"
-      ? "സജീവ കോഴ്സുകളും പരീക്ഷകളും"
-      : "Active Courses & Exams"
+    ? t.tabMyCourses
     : isLmsTab
-    ? "LMS Export Profiles & Parity Guard"
+    ? t.tabAppExports
     : t.title;
   const pageSubtitle = isBillingTab
-    ? locale === "ml"
-      ? "നിങ്ങളുടെ ഇൻസ്റ്റിറ്റ്യൂട്ട് പ്ലാനും പേയ്‌മെന്റും പരീക്ഷാ പരിധികളും കൈകാര്യം ചെയ്യുക."
-      : "Manage your institute subscription plan, paper limits, and payment options."
+    ? t.billingSubtitle
     : isCoursesTab
-    ? "Choose only the exams your coaching center teaches, create custom patterns, and scope staff access."
+    ? locale === "ml"
+      ? "നിങ്ങളുടെ സെന്ററിൽ പഠിപ്പിക്കുന്ന പരീക്ഷകൾ മാത്രം തിരഞ്ഞെടുക്കുക."
+      : "Pick only the exams your center teaches."
     : isLmsTab
-    ? "Configure custom LMS CSV/Excel column mappers and bilingual ML/EN parity publish rules."
+    ? locale === "ml"
+      ? "മറ്റ് ആപ്പുകളിലേക്കും Excel-ലേക്കും എളുപ്പത്തിൽ എക്സ്പോർട്ട് ചെയ്യുക."
+      : "Set up easy exports for Excel, Word, or your institute app."
     : t.subtitle;
 
   return (
     <AppShell pageTitle={pageHeading}>
       <div className="mx-auto w-full max-w-6xl space-y-6 px-4 py-6 sm:px-6">
-        {/* Page Header */}
+        {/* Page Header (Clean & Focused — only Need Help? in top right) */}
         <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
           <div>
-            <h1 className="text-xl font-semibold tracking-tight text-[#0F172A] dark:text-slate-100">
+            <h1 className="text-xl font-bold tracking-tight text-[#1E2240] dark:text-white">
               {pageHeading}
             </h1>
-            <p className="mt-0.5 text-sm text-slate-500 dark:text-slate-100">
+            <p className="mt-0.5 text-sm text-slate-600 dark:text-slate-200">
               {pageSubtitle}
             </p>
           </div>
@@ -197,58 +193,43 @@ export default function SettingsPage() {
             <button
               type="button"
               onClick={() => setSupportModalOpen(true)}
-              className="inline-flex min-h-[40px] sm:min-h-0 items-center gap-1.5 rounded-md border border-[#E2E8F0] bg-white px-3.5 py-2 text-xs font-medium text-[#2563EB] hover:bg-blue-50/50 dark:border-slate-700 dark:bg-slate-900 dark:text-sky-300 dark:hover:bg-slate-800"
+              className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-[#E5E7F5] bg-white px-4 py-2 text-xs font-semibold text-indigo-700 shadow-xs transition hover:bg-indigo-50 dark:border-[#2A305C] dark:bg-[#171B36] dark:text-indigo-300 dark:hover:bg-white/10"
             >
               <LifeBuoy className="h-4 w-4" />
-              Help / Support
+              {t.needHelp}
             </button>
-            <Link
-              href="/paper"
-              className="inline-flex min-h-[40px] sm:min-h-0 items-center gap-1.5 rounded-md border border-[#E2E8F0] bg-white px-3.5 py-2 text-xs font-medium text-[#0F172A] hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:hover:bg-slate-800"
-            >
-              <FileText className="h-4 w-4 text-slate-500 dark:text-slate-100" />
-              {t.previewPaper}
-            </Link>
-            <Link
-              href="/quiz"
-              className="inline-flex items-center gap-1.5 rounded-md bg-[#0F172A] px-3.5 py-2 text-xs font-medium text-white hover:bg-slate-800 dark:bg-[#2563EB] dark:hover:bg-blue-600"
-            >
-              <GraduationCap className="h-4 w-4" />
-              {t.previewQuiz}
-              <ArrowRight className="h-3.5 w-3.5" />
-            </Link>
           </div>
         </div>
 
-        {/* Clean Top Tabs */}
-        <div className="border-b border-[#E2E8F0] dark:border-slate-800">
-          <nav className="-mb-px flex gap-6" aria-label="Settings sections">
+        {/* Clean Top Tabs (Horizontally Scrollable on Mobile) */}
+        <div className="-mx-4 overflow-x-auto border-b border-[#E5E7F5] px-4 sm:mx-0 sm:px-0 dark:border-[#2A305C]">
+          <nav className="-mb-px flex flex-nowrap gap-5 sm:gap-6" aria-label="Settings sections">
             <button
               type="button"
               onClick={() => switchTab("profile")}
-              className={`inline-flex items-center gap-2 border-b-2 pb-3 text-xs font-semibold transition ${
+              className={`inline-flex shrink-0 whitespace-nowrap items-center gap-2 border-b-2 pb-3 text-xs font-semibold transition ${
                 activeTab === "profile"
-                  ? "border-[#0F172A] text-[#0F172A] dark:border-[#2563EB] dark:text-slate-100"
-                  : "border-transparent text-slate-500 hover:text-[#0F172A] dark:text-slate-100 dark:hover:text-white"
+                  ? "border-indigo-600 text-indigo-700 dark:border-indigo-400 dark:text-white"
+                  : "border-transparent text-slate-600 hover:text-indigo-900 dark:text-slate-200 dark:hover:text-white"
               }`}
             >
               <Building2 className="h-4 w-4" />
-              Institute Profile
+              {t.tabCenterInfo}
             </button>
             <button
               type="button"
               onClick={() => switchTab("courses")}
-              className={`inline-flex items-center gap-2 border-b-2 pb-3 text-xs font-semibold transition ${
+              className={`inline-flex shrink-0 whitespace-nowrap items-center gap-2 border-b-2 pb-3 text-xs font-semibold transition ${
                 activeTab === "courses"
-                  ? "border-[#0F172A] text-[#0F172A] dark:border-[#2563EB] dark:text-slate-100"
-                  : "border-transparent text-slate-500 hover:text-[#0F172A] dark:text-slate-100 dark:hover:text-white"
+                  ? "border-indigo-600 text-indigo-700 dark:border-indigo-400 dark:text-white"
+                  : "border-transparent text-slate-600 hover:text-indigo-900 dark:text-slate-200 dark:hover:text-white"
               }`}
             >
               <BookOpen className="h-4 w-4" />
-              Active Courses
+              {t.tabMyCourses}
               {Array.isArray(institute.enabledExamIds) &&
                 institute.enabledExamIds.length > 0 && (
-                  <span className="rounded bg-blue-100 px-1.5 py-0.5 text-[10px] font-bold text-[#2563EB] dark:bg-blue-950/60 dark:text-sky-300">
+                  <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] font-bold text-indigo-700 dark:bg-indigo-500/25 dark:text-indigo-200">
                     {institute.enabledExamIds.length}
                   </span>
                 )}
@@ -256,37 +237,44 @@ export default function SettingsPage() {
             <button
               type="button"
               onClick={() => switchTab("lms")}
-              className={`inline-flex items-center gap-2 border-b-2 pb-3 text-xs font-semibold transition ${
+              className={`inline-flex shrink-0 whitespace-nowrap items-center gap-2 border-b-2 pb-3 text-xs font-semibold transition ${
                 activeTab === "lms"
-                  ? "border-[#0F172A] text-[#0F172A] dark:border-[#2563EB] dark:text-slate-100"
-                  : "border-transparent text-slate-500 hover:text-[#0F172A] dark:text-slate-100 dark:hover:text-white"
+                  ? "border-indigo-600 text-indigo-700 dark:border-indigo-400 dark:text-white"
+                  : "border-transparent text-slate-600 hover:text-indigo-900 dark:text-slate-200 dark:hover:text-white"
               }`}
             >
               <FileSpreadsheet className="h-4 w-4" />
-              LMS Export Profiles
+              {t.tabAppExports}
             </button>
             <button
               type="button"
               onClick={() => switchTab("billing")}
-              className={`inline-flex items-center gap-2 border-b-2 pb-3 text-xs font-semibold transition ${
+              className={`inline-flex shrink-0 whitespace-nowrap items-center gap-2 border-b-2 pb-3 text-xs font-semibold transition ${
                 activeTab === "billing"
-                  ? "border-[#0F172A] text-[#0F172A] dark:border-[#2563EB] dark:text-slate-100"
-                  : "border-transparent text-slate-500 hover:text-[#0F172A] dark:text-slate-100 dark:hover:text-white"
+                  ? "border-indigo-600 text-indigo-700 dark:border-indigo-400 dark:text-white"
+                  : "border-transparent text-slate-600 hover:text-indigo-900 dark:text-slate-200 dark:hover:text-white"
               }`}
             >
               <CreditCard className="h-4 w-4" />
-              Subscription &amp; Billing
+              {t.tabMyPlan}
               {trialStatus.state === "trial" && !trialStatus.isLocked && (
-                <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
-                  Trial
+                <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900">
+                  {locale === "ml" ? "ട്രയൽ" : "Trial"}
                 </span>
               )}
               {trialStatus.isLocked && (
-                <span className="rounded bg-red-100 px-1.5 py-0.5 text-[10px] font-bold text-red-700">
-                  Action Needed
+                <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-700">
+                  {locale === "ml" ? "പുതുക്കണം" : "Action Needed"}
                 </span>
               )}
             </button>
+            <Link
+              href="/settings/security"
+              className="inline-flex shrink-0 whitespace-nowrap items-center gap-2 border-b-2 border-transparent pb-3 text-xs font-semibold text-slate-600 transition hover:text-indigo-900 dark:text-slate-200 dark:hover:text-white"
+            >
+              <ShieldCheck className="h-4 w-4 text-emerald-600" />
+              {t.tabPaperSafety}
+            </Link>
           </nav>
         </div>
 
@@ -309,85 +297,91 @@ export default function SettingsPage() {
         ) : activeTab === "profile" ? (
           <>
             {/* UI Language Switcher Card */}
-            <div className="flex flex-col justify-between gap-4 rounded-lg border border-[#E2E8F0] bg-white p-5 dark:border-slate-800 dark:bg-slate-900 sm:flex-row sm:items-center">
+            <div className="flex flex-col justify-between gap-4 rounded-2xl border border-[#E5E7F5] bg-white p-5 shadow-xs dark:border-[#2A305C] dark:bg-[#171B36] sm:flex-row sm:items-center">
               <div className="flex items-start gap-3">
-                <div className="rounded-md border border-[#E2E8F0] bg-[#F8FAFC] p-2 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100">
+                <div className="rounded-xl border border-[#E5E7F5] bg-[#F5F7FF] p-2.5 text-indigo-700 dark:border-[#2A305C] dark:bg-[#1E2346] dark:text-indigo-300">
                   <Languages className="h-4 w-4" />
                 </div>
                 <div>
-                  <h2 className="text-sm font-semibold text-[#0F172A] dark:text-slate-100">
+                  <h2 className="text-sm font-semibold text-[#1E2240] dark:text-white">
                     {t.uiLangTitle}
                   </h2>
-                  <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-100">
+                  <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-200">
                     {t.uiLangDesc}
                   </p>
                 </div>
               </div>
-              <div className="inline-flex shrink-0 rounded-md border border-[#E2E8F0] bg-[#F8FAFC] p-0.5 dark:border-slate-700 dark:bg-slate-800">
+              <div className="inline-flex shrink-0 rounded-xl border border-[#E5E7F5] bg-[#F5F7FF] p-1 dark:border-[#2A305C] dark:bg-[#131730]">
                 <button
                   type="button"
                   onClick={() => setLocale("en")}
-                  className={`rounded px-3.5 py-1.5 text-xs font-medium transition ${
+                  className={`min-h-[36px] rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
                     locale === "en"
-                      ? "bg-[#0F172A] text-white dark:bg-[#2563EB]"
-                      : "text-slate-600 hover:text-[#0F172A] dark:text-slate-100 dark:hover:text-white"
+                      ? "bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-xs"
+                      : "text-slate-600 hover:text-indigo-950 dark:text-slate-200 dark:hover:text-white"
                   }`}
                 >
-                  English (EN)
+                  {t.langEnglish}
                 </button>
                 <button
                   type="button"
                   onClick={() => setLocale("ml")}
-                  className={`rounded px-3.5 py-1.5 text-xs font-medium transition ${
+                  className={`min-h-[36px] rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
                     locale === "ml"
-                      ? "bg-[#0F172A] text-white dark:bg-[#2563EB]"
-                      : "text-slate-600 hover:text-[#0F172A] dark:text-slate-100 dark:hover:text-white"
+                      ? "bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-xs"
+                      : "text-slate-600 hover:text-indigo-950 dark:text-slate-200 dark:hover:text-white"
                   }`}
                 >
-                  മലയാളം (ML)
+                  {t.langMalayalam}
                 </button>
               </div>
             </div>
 
-            <div className="rounded-lg border border-[#E2E8F0] bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
+            <div className="rounded-2xl border border-[#E5E7F5] bg-white p-6 shadow-xs dark:border-[#2A305C] dark:bg-[#171B36]">
               <BrandingForm />
             </div>
           </>
         ) : (
           <div className="space-y-6">
             {planNotice && (
-              <div className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-200">
+              <div className="flex items-center gap-2 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-900 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-200">
                 <CheckCircle2 className="h-4 w-4 shrink-0" />
                 <span>{planNotice}</span>
               </div>
             )}
 
             {/* Current Status Card */}
-            <div className="rounded-lg border border-[#E2E8F0] bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
-              <div className="flex flex-col justify-between gap-4 border-b border-[#E2E8F0] pb-4 dark:border-slate-800 sm:flex-row sm:items-center">
+            <div className="rounded-2xl border border-[#E5E7F5] bg-white p-6 shadow-xs dark:border-[#2A305C] dark:bg-[#171B36]">
+              <div className="flex flex-col justify-between gap-4 border-b border-[#E5E7F5] pb-4 dark:border-[#2A305C] sm:flex-row sm:items-center">
                 <div>
-                  <span className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-100">
-                    Current Subscription
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-200">
+                    {t.currentPlan}
                   </span>
                   <div className="mt-1 flex flex-wrap items-center gap-2.5">
-                    <h2 className="text-lg font-semibold text-[#0F172A] dark:text-slate-100">
+                    <h2 className="text-lg font-bold text-[#1E2240] dark:text-white">
                       {currentPlanLabel}
                     </h2>
                     {trialStatus.state === "active" && (
-                      <span className="inline-flex items-center gap-1.5 rounded border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300">
+                      <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300">
                         <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                        Active
+                        {t.activeStatus}
                       </span>
                     )}
                     {trialStatus.state === "trial" && (
-                      <span className="inline-flex items-center rounded border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/15 dark:text-amber-300">
-                        Free Trial • {trialStatus.hoursLeft} hrs Left
+                      <span className="inline-flex items-center rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/15 dark:text-amber-300">
+                        {locale === "ml"
+                          ? `സൗജന്യ ട്രയൽ • ${trialStatus.hoursLeft} മണിക്കൂർ ബാക്കി`
+                          : `Free Trial • ${trialStatus.hoursLeft} hrs Left`}
                       </span>
                     )}
                     {trialStatus.state === "expired" && (
-                      <span className="inline-flex items-center rounded border border-red-200 bg-red-50 px-2 py-0.5 text-[11px] font-semibold text-red-700 uppercase dark:border-red-500/30 dark:bg-red-500/15 dark:text-red-300">
+                      <span className="inline-flex items-center rounded-full border border-rose-200 bg-rose-50 px-2.5 py-0.5 text-[11px] font-semibold text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/15 dark:text-rose-300">
                         {institute.subscription.status === "suspended"
-                          ? "Suspended"
+                          ? locale === "ml"
+                            ? "താൽക്കാലികമായി നിർത്തി"
+                            : "Suspended"
+                          : locale === "ml"
+                          ? "ട്രയൽ അവസാനിച്ചു"
                           : "Trial Ended"}
                       </span>
                     )}
@@ -395,10 +389,10 @@ export default function SettingsPage() {
                 </div>
 
                 <div className="text-left sm:text-right">
-                  <span className="block text-[11px] font-medium text-slate-500 dark:text-slate-100">
-                    Valid Until
+                  <span className="block text-[11px] font-medium text-slate-500 dark:text-slate-200">
+                    {t.validUntil}
                   </span>
-                  <span className="font-mono text-sm font-semibold text-[#0F172A] dark:text-slate-100">
+                  <span className="font-mono text-sm font-semibold text-[#1E2240] dark:text-white">
                     {subState.validUntilLabel}
                   </span>
                 </div>
@@ -406,20 +400,28 @@ export default function SettingsPage() {
 
               <div className="mt-5 grid grid-cols-1 gap-6 sm:grid-cols-2">
                 <div>
-                  <div className="flex items-center justify-between text-xs mb-2">
+                  <div className="mb-2 flex items-center justify-between text-xs">
                     <span className="font-medium text-slate-700 dark:text-slate-100">
-                      {isTrial ? "Free Trial Papers Used" : "Papers Generated This Month"}
+                      {isTrial
+                        ? locale === "ml"
+                          ? "സൗജന്യ ട്രയലിൽ ഉപയോഗിച്ച പേപ്പറുകൾ"
+                          : "Free Trial Papers Used"
+                        : t.papersGeneratedMonth}
                     </span>
-                    <span className="font-semibold text-[#0F172A] dark:text-slate-100">
+                    <span className="font-semibold text-[#1E2240] dark:text-white">
                       {displayedPaperCount} /{" "}
                       {isTrial ? (
                         trialPaperLimit
                       ) : (
                         <span
-                          title="Fair usage policy applies"
+                          title={
+                            locale === "ml"
+                              ? "മിതമായ ഉപയോഗ നയം ബാധകം"
+                              : "Fair usage policy applies"
+                          }
                           className="cursor-help underline decoration-dotted underline-offset-2"
                         >
-                          Unlimited
+                          {t.unlimited}
                         </span>
                       )}
                     </span>
@@ -427,37 +429,40 @@ export default function SettingsPage() {
                   <div
                     className={`h-2 w-full overflow-hidden rounded-full border ${
                       isTrial
-                        ? "border-[#E2E8F0] bg-slate-100 dark:border-slate-700 dark:bg-slate-800"
+                        ? "border-[#E5E7F5] bg-slate-100 dark:border-[#2A305C] dark:bg-[#1E2346]"
                         : "border-emerald-200 bg-emerald-50 dark:border-emerald-800/60 dark:bg-emerald-950/50"
                     }`}
                   >
                     <div
                       className={`h-full transition-all ${
                         isTrial && trialStatus.isLocked
-                          ? "bg-red-600"
+                          ? "bg-rose-600"
                           : isTrial
-                          ? "bg-[#0F172A] dark:bg-[#2563EB]"
-                          : "bg-emerald-500/35 dark:bg-emerald-400/35"
+                          ? "bg-gradient-to-r from-indigo-600 to-violet-600"
+                          : "bg-emerald-500/40 dark:bg-emerald-400/40"
                       }`}
                       style={{ width: `${progressPercent}%` }}
                     />
                   </div>
                   {!isTrial && (
                     <p className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-200">
-                      Fair usage policy applies
+                      {locale === "ml"
+                        ? "മിതമായ ഉപയോഗ നയം ബാധകം"
+                        : "Fair usage policy applies"}
                     </p>
                   )}
                 </div>
 
-                <div className="flex items-center justify-between rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-4 py-3 dark:border-slate-700 dark:bg-slate-800">
+                <div className="flex items-center justify-between rounded-xl border border-[#E5E7F5] bg-[#F5F7FF] px-4 py-3 dark:border-[#2A305C] dark:bg-[#1E2346]">
                   <div className="flex items-center gap-2.5">
-                    <Users className="h-4 w-4 text-slate-500 dark:text-slate-100" />
+                    <Users className="h-4 w-4 text-indigo-600 dark:text-indigo-300" />
                     <span className="text-xs font-medium text-slate-700 dark:text-white">
-                      Max Students per Quiz
+                      {t.maxStudentsQuiz}
                     </span>
                   </div>
-                  <span className="text-sm font-semibold text-[#0F172A] dark:text-slate-100">
-                    {institute.subscription.maxStudentsPerExam} Students
+                  <span className="text-sm font-semibold text-[#1E2240] dark:text-white">
+                    {institute.subscription.maxStudentsPerExam}{" "}
+                    {locale === "ml" ? "വിദ്യാർത്ഥികൾ" : "Students"}
                   </span>
                 </div>
               </div>
@@ -466,42 +471,52 @@ export default function SettingsPage() {
             {/* Plan Selection Grid (2 Cards) */}
             <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
               {/* Monthly Plan */}
-              <div className="flex flex-col justify-between rounded-lg border border-[#E2E8F0] bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
+              <div className="flex flex-col justify-between rounded-2xl border border-[#E5E7F5] bg-white p-6 shadow-xs dark:border-[#2A305C] dark:bg-[#171B36]">
                 <div>
                   <div className="flex items-center justify-between">
-                    <h3 className="text-base font-semibold text-[#0F172A] dark:text-slate-100">
-                      Monthly Plan
+                    <h3 className="text-base font-bold text-[#1E2240] dark:text-white">
+                      {t.monthlyPlan}
                     </h3>
                     {institute.subscription.plan === "monthly" &&
                       subState.category === "active" && (
-                        <span className="rounded bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-[#2563EB] border border-blue-200 dark:border-blue-500/30 dark:bg-blue-500/15 dark:text-blue-300">
-                          Current Plan
+                        <span className="rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-700 dark:border-indigo-500/30 dark:bg-indigo-500/15 dark:text-indigo-300">
+                          {t.currentPlanBtn}
                         </span>
                       )}
                   </div>
                   <div className="mt-3 flex items-baseline gap-1">
-                    <span className="text-3xl font-bold tracking-tight text-[#0F172A] dark:text-slate-100">
+                    <span className="text-3xl font-bold tracking-tight text-[#1E2240] dark:text-white">
                       ₹1,500
                     </span>
-                    <span className="text-xs text-slate-500 dark:text-slate-100">/ month</span>
+                    <span className="text-xs text-slate-500 dark:text-slate-200">
+                      {locale === "ml" ? "/ മാസം" : "/ month"}
+                    </span>
                   </div>
 
                   <ul className="mt-5 space-y-2.5 text-xs text-slate-600 dark:text-slate-100">
                     <li className="flex items-center gap-2">
-                      <Check className="h-4 w-4 shrink-0 text-[#2563EB] dark:text-sky-300" />
-                      Unlimited question papers &amp; bilingual exports
+                      <Check className="h-4 w-4 shrink-0 text-indigo-600 dark:text-indigo-300" />
+                      {locale === "ml"
+                        ? "പരിധിയില്ലാതെ ചോദ്യപേപ്പറുകൾ"
+                        : "Unlimited question papers & exports"}
                     </li>
                     <li className="flex items-center gap-2">
-                      <Check className="h-4 w-4 shrink-0 text-[#2563EB] dark:text-sky-300" />
-                      Live student rank lists &amp; CSV downloads
+                      <Check className="h-4 w-4 shrink-0 text-indigo-600 dark:text-indigo-300" />
+                      {locale === "ml"
+                        ? "തത്സമയ റാങ്ക് ലിസ്റ്റും CSV ഡൗൺലോഡും"
+                        : "Live student rank lists & CSV downloads"}
                     </li>
                     <li className="flex items-center gap-2">
-                      <Check className="h-4 w-4 shrink-0 text-[#2563EB] dark:text-sky-300" />
-                      A4 PDF &amp; 1-page printable OMR sheets
+                      <Check className="h-4 w-4 shrink-0 text-indigo-600 dark:text-indigo-300" />
+                      {locale === "ml"
+                        ? "A4 പ്രിന്റ് പേപ്പറും OMR ഷീറ്റുകളും"
+                        : "A4 PDF & printable OMR sheets"}
                     </li>
                     <li className="flex items-center gap-2">
-                      <Check className="h-4 w-4 shrink-0 text-[#2563EB] dark:text-sky-300" />
-                      Up to 250 students per quiz + white-labeling
+                      <Check className="h-4 w-4 shrink-0 text-indigo-600 dark:text-indigo-300" />
+                      {locale === "ml"
+                        ? "ഒരു ടെസ്റ്റിൽ 250 വിദ്യാർത്ഥികൾ വരെ + സ്വന്തം ലോഗോ"
+                        : "Up to 250 students per test + your center logo"}
                     </li>
                   </ul>
                 </div>
@@ -509,49 +524,59 @@ export default function SettingsPage() {
                 <button
                   type="button"
                   onClick={() => void handleSelectPlan("monthly")}
-                  className="mt-6 w-full rounded-md bg-[#2563EB] px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-blue-700"
+                  className="mt-6 min-h-[44px] w-full rounded-xl bg-gradient-to-r from-indigo-600 via-violet-600 to-purple-600 px-4 py-2.5 text-xs font-semibold text-white shadow-xs transition hover:from-indigo-700 hover:to-purple-700"
                 >
-                  Subscribe Monthly
+                  {t.subscribeMonthly}
                 </button>
               </div>
 
               {/* Annual Plan */}
-              <div className="flex flex-col justify-between rounded-lg border-2 border-[#0F172A] bg-white p-6 dark:border-[#F59E0B] dark:bg-slate-900">
+              <div className="flex flex-col justify-between rounded-2xl border-2 border-indigo-600 bg-white p-6 shadow-xs dark:border-amber-400 dark:bg-[#171B36]">
                 <div>
                   <div className="flex items-center justify-between gap-2">
-                    <h3 className="text-base font-semibold text-[#0F172A] dark:text-slate-100">
-                      Annual Plan
+                    <h3 className="text-base font-bold text-[#1E2240] dark:text-white">
+                      {t.annualPlan}
                     </h3>
-                    <span className="rounded bg-[#F59E0B] px-2.5 py-0.5 text-[11px] font-bold text-[#0F172A]">
-                      Best Value
+                    <span className="rounded-full bg-amber-400 px-2.5 py-0.5 text-[11px] font-bold text-slate-950">
+                      {t.bestValue}
                     </span>
                   </div>
                   <div className="mt-3 flex items-baseline gap-1">
-                    <span className="text-3xl font-bold tracking-tight text-[#0F172A] dark:text-slate-100">
+                    <span className="text-3xl font-bold tracking-tight text-[#1E2240] dark:text-white">
                       ₹12,000
                     </span>
-                    <span className="text-xs text-slate-500 dark:text-slate-100">/ year</span>
+                    <span className="text-xs text-slate-500 dark:text-slate-200">
+                      {locale === "ml" ? "/ വർഷം" : "/ year"}
+                    </span>
                     <span className="ml-2 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
-                      Save 33%
+                      {locale === "ml" ? "33% ലാഭം" : "Save 33%"}
                     </span>
                   </div>
 
                   <ul className="mt-5 space-y-2.5 text-xs text-slate-600 dark:text-slate-100">
                     <li className="flex items-center gap-2">
-                      <Check className="h-4 w-4 shrink-0 text-[#0F172A] dark:text-[#F59E0B]" />
-                      Everything in Monthly Plan included
+                      <Check className="h-4 w-4 shrink-0 text-indigo-600 dark:text-amber-400" />
+                      {locale === "ml"
+                        ? "പ്രതിമാസ പ്ലാനിലെ എല്ലാ സൗകര്യങ്ങളും"
+                        : "Everything in Monthly Plan included"}
                     </li>
                     <li className="flex items-center gap-2">
-                      <Check className="h-4 w-4 shrink-0 text-[#0F172A] dark:text-[#F59E0B]" />
-                      Up to 500 students per quiz with live rank sync
+                      <Check className="h-4 w-4 shrink-0 text-indigo-600 dark:text-amber-400" />
+                      {locale === "ml"
+                        ? "ഒരു ടെസ്റ്റിൽ 500 വിദ്യാർത്ഥികൾ വരെ"
+                        : "Up to 500 students per test with live ranks"}
                     </li>
                     <li className="flex items-center gap-2">
-                      <Check className="h-4 w-4 shrink-0 text-[#0F172A] dark:text-[#F59E0B]" />
-                      Priority onboarding &amp; custom academy support
+                      <Check className="h-4 w-4 shrink-0 text-indigo-600 dark:text-amber-400" />
+                      {locale === "ml"
+                        ? "മുൻഗണനാ സഹായവും ഗൈഡൻസും"
+                        : "Priority onboarding & center support"}
                     </li>
                     <li className="flex items-center gap-2">
-                      <Check className="h-4 w-4 shrink-0 text-[#0F172A] dark:text-[#F59E0B]" />
-                      Full white-label institute header &amp; OMR branding
+                      <Check className="h-4 w-4 shrink-0 text-indigo-600 dark:text-amber-400" />
+                      {locale === "ml"
+                        ? "നിങ്ങളുടെ സ്ഥാപനത്തിന്റെ ലോഗോയും പേരും എല്ലാ പേപ്പറിലും"
+                        : "Your center logo & name across papers & OMR"}
                     </li>
                   </ul>
                 </div>
@@ -560,45 +585,44 @@ export default function SettingsPage() {
                   <button
                     type="button"
                     disabled
-                    className="mt-6 w-full cursor-default rounded-md border border-[#E2E8F0] bg-slate-100 px-4 py-2.5 text-xs font-semibold text-slate-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                    className="mt-6 min-h-[44px] w-full cursor-default rounded-xl border border-[#E5E7F5] bg-slate-100 px-4 py-2.5 text-xs font-semibold text-slate-500 dark:border-[#2A305C] dark:bg-[#1E2346] dark:text-slate-300"
                   >
-                    Current Plan
+                    {t.currentPlanBtn}
                   </button>
                 ) : (
                   <button
                     type="button"
                     onClick={() => void handleSelectPlan("annual")}
-                    className="mt-6 w-full rounded-md bg-[#F59E0B] px-4 py-2.5 text-xs font-bold text-[#0F172A] transition hover:bg-amber-400"
+                    className="mt-6 min-h-[44px] w-full rounded-xl bg-amber-400 px-4 py-2.5 text-xs font-bold text-slate-950 transition hover:bg-amber-300"
                   >
-                    Upgrade &amp; Save (Annual)
+                    {t.upgradeAnnual}
                   </button>
                 )}
               </div>
             </div>
 
             {/* Offline Payment Section */}
-            <div className="flex flex-col justify-between gap-3 rounded-lg border border-[#E2E8F0] bg-white px-5 py-4 dark:border-slate-800 dark:bg-slate-900 sm:flex-row sm:items-center">
+            <div className="flex flex-col justify-between gap-3 rounded-2xl border border-[#E5E7F5] bg-white px-5 py-4 shadow-xs dark:border-[#2A305C] dark:bg-[#171B36] sm:flex-row sm:items-center">
               <div className="flex items-center gap-3">
-                <div className="rounded-md border border-[#E2E8F0] bg-[#F8FAFC] p-2 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100">
+                <div className="rounded-xl border border-[#E5E7F5] bg-[#F5F7FF] p-2.5 text-indigo-700 dark:border-[#2A305C] dark:bg-[#1E2346] dark:text-indigo-300">
                   <Landmark className="h-4 w-4" />
                 </div>
                 <div>
-                  <p className="text-xs font-semibold text-[#0F172A] dark:text-slate-100">
-                    Offline Payment: Direct UPI / Bank Transfer
+                  <p className="text-xs font-semibold text-[#1E2240] dark:text-white">
+                    {t.offlinePayTitle}
                   </p>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-100">
-                    Pay via academy bank account or UPI and get payment receipt /
-                    invoice activation.
+                  <p className="text-[11px] text-slate-600 dark:text-slate-200">
+                    {t.offlinePayDesc}
                   </p>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setInvoiceModalOpen(true)}
-                className="inline-flex items-center gap-1.5 rounded-md border border-[#E2E8F0] bg-white px-3.5 py-2 text-xs font-semibold text-[#0F172A] hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#E5E7F5] bg-white px-3.5 py-2 text-xs font-semibold text-[#1E2240] hover:bg-indigo-50 dark:border-[#2A305C] dark:bg-[#1E2346] dark:text-white dark:hover:bg-white/10"
               >
-                <Receipt className="h-3.5 w-3.5 text-slate-500 dark:text-slate-100" />
-                Request Invoice
+                <Receipt className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-300" />
+                {t.requestInvoice}
               </button>
             </div>
           </div>
