@@ -15,6 +15,7 @@ import {
   LogOut,
   Menu,
   Plus,
+  ScanLine,
   Trophy,
   X,
 } from "lucide-react";
@@ -347,6 +348,7 @@ export default function AppShell({ children, pageTitle }: AppShellProps) {
     { href: "/create", label: t.createPaper, icon: FilePlus2 },
     { href: "/notes", label: t.knowledgeVault, icon: FolderOpen },
     { href: "/paper", label: t.questionPapers, icon: FileText },
+    { href: "/omr-scan", label: t.omrScan, icon: ScanLine },
     { href: "/quiz", label: t.mockTests, icon: ClipboardCheck },
     { href: "/control-tower", label: t.controlTower, icon: Activity },
     { href: "/settings", label: t.branding, icon: Building2 },
@@ -534,6 +536,7 @@ export default function AppShell({ children, pageTitle }: AppShellProps) {
             <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-4">
               {[
                 { href: "/notes", label: t.knowledgeVault, icon: FolderOpen },
+                { href: "/omr-scan", label: t.omrScan, icon: ScanLine },
                 { href: "/quiz", label: t.mockTests, icon: ClipboardCheck },
                 { href: "/results", label: t.results, icon: Trophy },
                 { href: "/control-tower", label: t.controlTower, icon: Activity },

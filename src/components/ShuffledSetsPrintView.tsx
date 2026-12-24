@@ -1,7 +1,8 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
-import { Building2, Grid2x2Check, KeyRound, Printer, X } from "lucide-react";
+import Link from "next/link";
+import { Building2, Grid2x2Check, KeyRound, Printer, ScanLine, X } from "lucide-react";
 import MathText from "@/components/MathText";
 import OmrSheet from "@/components/OmrSheet";
 import { getOptionDisplayLines, getQuestionDisplayLines } from "@/lib/bilingual";
@@ -83,6 +84,13 @@ export default function ShuffledSetsPrintView({
             <Grid2x2Check className="h-3.5 w-3.5 text-[#2563EB]" />
             OMR per Set
           </label>
+          <Link
+            href={`/omr-scan?paperId=${encodeURIComponent(paper.id)}`}
+            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-md border border-[#2563EB]/30 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-[#2563EB] hover:bg-blue-100"
+          >
+            <ScanLine className="h-3.5 w-3.5" />
+            Scan OMR Sheets
+          </Link>
           <button
             type="button"
             onClick={() => window.print()}
@@ -245,15 +253,12 @@ export default function ShuffledSetsPrintView({
           {includeOmrPerSet && (
             <div className="mx-auto max-w-[210mm] print:break-after-page">
               <OmrSheet
-                paper={{
-                  ...paper,
-                  title: `${paper.title} — SET ${setObj.setCode}`,
-                  questions: setObj.questions,
-                }}
+                paper={paper}
                 branding={{
                   ...branding,
-                  examTitle: `${branding.examTitle || paper.title} — SET ${setObj.setCode}`,
+                  examTitle: `${branding.examTitle || paper.title}`,
                 }}
+                setCode={setObj.setCode}
               />
             </div>
           )}

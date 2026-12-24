@@ -815,6 +815,15 @@ function PaperPageContent() {
               Export LMS
             </button>
 
+            <Link
+              href={`/omr-scan?paperId=${encodeURIComponent(paper.id)}`}
+              className="inline-flex items-center gap-1.5 rounded-md border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-xs font-semibold text-[#1D4ED8] hover:bg-blue-100 dark:border-blue-500/30 dark:bg-blue-500/15 dark:text-blue-200 dark:hover:bg-blue-500/25"
+              title="Open Zero-Cost OpenCV Phone Camera OMR Scanner"
+            >
+              <ScanLine className="h-3.5 w-3.5" />
+              Scan OMR
+            </Link>
+
             <a
               href={whatsAppUrl}
               target="_blank"

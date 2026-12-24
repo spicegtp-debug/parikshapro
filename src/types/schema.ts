@@ -490,6 +490,9 @@ export interface Submission {
   skippedCount: number;
   timeTakenSeconds: number;
   submittedAt: string;
+  source?: "ONLINE_QUIZ" | "OMR_SCAN" | "MANUAL";
+  setCode?: "A" | "B" | "C" | "D";
+  rollNo?: string;
   pattern?: ExamPattern;
   courseId?: string;
   batchId?: string;

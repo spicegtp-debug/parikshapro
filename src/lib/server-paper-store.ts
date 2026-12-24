@@ -606,6 +606,76 @@ export async function saveServerSubmission(
   return { savedToCloud: false };
 }
 
+/**
+ * Authoritative OMR / teacher-confirmed upsert by normalized Roll No / Register Number.
+ * Rejects duplicate entries with `duplicateError` unless `overwriteConfirmed === true`.
+ */
+export async function upsertServerSubmission(
+  paperId: string,
+  submission: Submission,
+  overwriteConfirmed = false
+): Promise<{
+  savedToCloud: boolean;
+  updatedExisting: boolean;
+  duplicateError?: string;
+}> {
+  const norm = normalizeRegisterNumber(submission.registerNumber);
+  const memKey = `${paperId}::${norm}`;
+  const existsInMemory = getServerSubmissionMap().has(memKey);
+
+  if (existsInMemory && !overwriteConfirmed) {
+    return {
+      savedToCloud: false,
+      updatedExisting: false,
+      duplicateError: `Roll No "${submission.registerNumber}" already has a graded sheet for this exam. Confirm overwrite to replace it.`,
+    };
+  }
+
+  let updatedExisting = existsInMemory;
+  const db = getFirestoreDb();
+  if (db) {
+    try {
+      const subRef = doc(db, "papers", paperId, "submissions", submission.id);
+      const existingSnap = await withFirestoreTimeout(
+        getDoc(subRef),
+        4000,
+        "Check existing submission"
+      );
+      if (existingSnap.exists()) {
+        if (!overwriteConfirmed) {
+          return {
+            savedToCloud: false,
+            updatedExisting: false,
+            duplicateError: `Roll No "${submission.registerNumber}" already has a graded sheet for this exam. Confirm overwrite to replace it.`,
+          };
+        }
+        updatedExisting = true;
+      }
+
+      await withFirestoreTimeout(
+        setDoc(
+          subRef,
+          stripUndefined({
+            ...submission,
+            registerNumberNormalized: norm,
+            timestamp: serverTimestamp(),
+          }) as Record<string, unknown>,
+          { merge: true }
+        ),
+        5000,
+        "Upsert OMR submission"
+      );
+      getServerSubmissionMap().set(memKey, submission);
+      return { savedToCloud: true, updatedExisting };
+    } catch {
+      // Fall through to in-memory update if Firestore is unreachable in local mode
+    }
+  }
+
+  getServerSubmissionMap().set(memKey, submission);
+  return { savedToCloud: false, updatedExisting };
+}
+
 export async function loadSubmissionsForPaperOnServer(
   paperId: string
 ): Promise<Submission[]> {

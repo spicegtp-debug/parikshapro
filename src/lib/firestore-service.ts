@@ -726,11 +726,12 @@ export async function upsertSubmissionForPaper(
     try {
       await setDoc(
         doc(db, "papers", paperId, "submissions", docId),
-        {
+        stripUndefined({
           paperId,
           instituteId: entry.instituteId || "",
           registerNumber: entry.registerNumber.trim().toUpperCase(),
           registerNumberNormalized: norm,
+          rollNo: entry.rollNo || entry.registerNumber.trim().toUpperCase(),
           name: entry.name,
           phone: entry.phone,
           maskedPhone: entry.maskedPhone || maskPhoneNumber(entry.phone),
@@ -740,10 +741,20 @@ export async function upsertSubmissionForPaper(
           wrongCount: entry.wrongCount,
           skippedCount: entry.skippedCount,
           timeTakenSeconds: entry.timeTakenSeconds,
+          source: entry.source || "MANUAL",
+          setCode: entry.setCode,
           pattern: entry.pattern || "",
+          courseId: entry.courseId,
+          batchId: entry.batchId,
+          branchId: entry.branchId,
+          facultyId: entry.facultyId,
+          facultyName: entry.facultyName,
+          passedQualifying: entry.passedQualifying,
+          sectionBreakdown: entry.sectionBreakdown,
+          questionAttempts: entry.questionAttempts,
           submittedAt: entry.submittedAt,
           timestamp: serverTimestamp(),
-        },
+        }),
         { merge: true }
       );
       return { savedToCloud: true, updatedExisting, submissionId: docId };
@@ -802,6 +813,20 @@ export function subscribeToPaperSubmissions(
           skippedCount: Number(data.skippedCount ?? 0),
           timeTakenSeconds: Number(data.timeTakenSeconds ?? 0),
           submittedAt: String(data.submittedAt || new Date().toISOString()),
+          source:
+            data.source === "ONLINE_QUIZ" ||
+            data.source === "OMR_SCAN" ||
+            data.source === "MANUAL"
+              ? data.source
+              : undefined,
+          setCode:
+            data.setCode === "A" ||
+            data.setCode === "B" ||
+            data.setCode === "C" ||
+            data.setCode === "D"
+              ? data.setCode
+              : undefined,
+          rollNo: typeof data.rollNo === "string" ? data.rollNo : undefined,
           pattern: typeof data.pattern === "string" ? data.pattern : "",
           courseId:
             typeof data.courseId === "string" ? data.courseId : undefined,
