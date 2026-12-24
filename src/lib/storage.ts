@@ -208,7 +208,19 @@ function hydratePaper(raw: Partial<Paper>): Paper {
     createdAt: raw.createdAt || new Date().toISOString(),
     ...raw,
     isPublished: raw.isPublished ?? true,
-    markingScheme: { positiveMark: pos, negativeMark: neg },
+    markingScheme: {
+      positiveMark: pos,
+      negativeMark: neg,
+      ...(typeof raw.markingScheme?.penaltyNum === "number"
+        ? { penaltyNum: raw.markingScheme.penaltyNum }
+        : {}),
+      ...(typeof raw.markingScheme?.penaltyDen === "number"
+        ? { penaltyDen: raw.markingScheme.penaltyDen }
+        : {}),
+      ...(raw.markingScheme?.msqScoring
+        ? { msqScoring: raw.markingScheme.msqScoring }
+        : {}),
+    },
     positiveMark: pos,
     negativeMark: neg,
     questions: Array.isArray(raw.questions) ? raw.questions : [],

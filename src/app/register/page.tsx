@@ -24,6 +24,7 @@ import {
 } from "lucide-react";
 import LiquidThemeToggle from "@/components/LiquidThemeToggle";
 import { submitAdminRequest } from "@/lib/admin-requests";
+import { COURSE_QUICK_PACKS } from "@/lib/exam-presets";
 import { getErrorMessage } from "@/lib/firebase";
 import {
   activateLicenseKey,
@@ -46,6 +47,7 @@ function RegisterContent() {
   const [trialEmail, setTrialEmail] = useState("");
   const [trialPhone, setTrialPhone] = useState("");
   const [planRequested, setPlanRequested] = useState<SubscriptionPlan>("trial");
+  const [selectedPackId, setSelectedPackId] = useState<string>("kerala-psc-tuition");
   const [trialLoading, setTrialLoading] = useState(false);
 
   // License activation state
@@ -99,10 +101,14 @@ function RegisterContent() {
       });
 
       if (planRequested === "trial") {
+        const chosenPack = COURSE_QUICK_PACKS.find(
+          (p) => p.id === selectedPackId
+        );
         const res = await registerFreeTrialInstitute({
           instituteName: trialName,
           email: trialEmail,
           phone: trialPhone,
+          enabledExamIds: chosenPack?.examIds,
         });
         if (!res.ok) {
           setErrorMsg(res.message);
@@ -127,11 +133,15 @@ function RegisterContent() {
     setSuccessMsg("");
     setActivateLoading(true);
     try {
+      const chosenPack = COURSE_QUICK_PACKS.find(
+        (p) => p.id === selectedPackId
+      );
       const res = await activateLicenseKey({
         licenseKey,
         email: activateEmail,
         instituteName: activateName,
         phone: activatePhone,
+        enabledExamIds: chosenPack?.examIds,
       });
       if (!res.ok) {
         setErrorMsg(res.message);
@@ -487,6 +497,25 @@ function RegisterContent() {
                       <option value="annual">
                         Annual Pro Plan (₹12,000 / yr)
                       </option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-100">
+                      {isMl
+                        ? "നിങ്ങളുടെ കോഴ്‌സ് പായ്ക്ക് തിരഞ്ഞെടുക്കുക"
+                        : "Institute Courses Taught"}
+                    </label>
+                    <select
+                      value={selectedPackId}
+                      onChange={(e) => setSelectedPackId(e.target.value)}
+                      className="min-h-[44px] w-full rounded-md border border-slate-300 bg-white px-3.5 py-2.5 text-base sm:text-sm font-medium text-[#0F172A] focus:border-[#0F172A] focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:border-[#2563EB]"
+                    >
+                      {COURSE_QUICK_PACKS.map((pack) => (
+                        <option key={pack.id} value={pack.id}>
+                          {pack.label} ({pack.examIds.length} presets)
+                        </option>
+                      ))}
                     </select>
                   </div>
 

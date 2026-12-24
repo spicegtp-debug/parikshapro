@@ -357,11 +357,13 @@ export async function activateLicenseKey({
   email,
   instituteName,
   phone,
+  enabledExamIds,
 }: {
   licenseKey: string;
   email: string;
   instituteName?: string;
   phone?: string;
+  enabledExamIds?: string[];
 }): Promise<{
   ok: boolean;
   message: string;
@@ -462,6 +464,9 @@ export async function activateLicenseKey({
     instituteName: resolvedName,
     email: updatedLicense.ownerEmail,
     phone: resolvedPhone,
+    ...(enabledExamIds && enabledExamIds.length > 0
+      ? { enabledExamIds, courseOnboardingDismissed: true }
+      : {}),
     subscription: {
       ...existingInst.subscription,
       plan: updatedLicense.plan,
@@ -502,10 +507,12 @@ export async function registerFreeTrialInstitute({
   instituteName,
   email,
   phone,
+  enabledExamIds,
 }: {
   instituteName: string;
   email: string;
   phone: string;
+  enabledExamIds?: string[];
 }): Promise<{
   ok: boolean;
   message: string;
@@ -568,6 +575,9 @@ export async function registerFreeTrialInstitute({
     email: normEmail,
     examTitle: `${cleanName} Mock Test`,
     whiteLabelMode: true,
+    ...(enabledExamIds && enabledExamIds.length > 0
+      ? { enabledExamIds, courseOnboardingDismissed: true }
+      : {}),
     subscription: {
       plan: "trial",
       status: "active",

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   AlertCircle,
+  BookOpen,
   Building2,
   Check,
   Columns2,
@@ -12,10 +13,12 @@ import {
   Edit3,
   Eye,
   FileKey2,
+  FileSpreadsheet,
   FolderOpen,
   GraduationCap,
   Grid2x2Check,
   ImagePlus,
+  Languages,
   Loader2,
   MessageCircle,
   Plus,
@@ -31,9 +34,11 @@ import {
   X,
 } from "lucide-react";
 import AppShell from "@/components/AppShell";
+import BilingualAuditDrawer from "@/components/BilingualAuditDrawer";
 import BrandingModal from "@/components/BrandingModal";
 import DiagramCropModal from "@/components/DiagramCropModal";
 import ExamIntegritySettingsModal from "@/components/ExamIntegritySettingsModal";
+import LmsExportModal from "@/components/LmsExportModal";
 import MathEditor from "@/components/MathEditor";
 import MathText from "@/components/MathText";
 import OmrSheet from "@/components/OmrSheet";
@@ -54,15 +59,17 @@ import {
   hasStructuredBilingualFields,
 } from "@/lib/bilingual";
 import { normalizeHexColor } from "@/lib/brand-color";
+import { auditPaperDeterministic } from "@/lib/bilingual-audit";
 import { toInstituteTitleCase } from "@/lib/format";
 import {
   buildShareableQuizUrl,
   buildWhatsAppShareUrl,
 } from "@/lib/share";
-import { DEFAULT_BRANDING, DEFAULT_SAMPLE_PAPER } from "@/lib/sample-data";
+import { DEFAULT_BRANDING, DEFAULT_INSTITUTE, DEFAULT_SAMPLE_PAPER } from "@/lib/sample-data";
 import {
   duplicateSavedPaper,
   findSavedPaperById,
+  getActiveInstitute,
   getActivePaperStrict,
   getBranding,
   getSavedPapers,
@@ -75,12 +82,16 @@ import {
   syncPaperToFirestore,
 } from "@/lib/firestore-service";
 import {
+  CbtQuestionType,
   ExamIntegrityConfig,
   ExamPaper,
+  ExamPassage,
+  Institute,
   InstituteBranding,
+  OptionKey,
   QuestionItem,
   QuestionType,
-} from "@/types/pariksha";
+} from "@/types/schema";
 
 function PaperPageContent() {
   const router = useRouter();
@@ -112,6 +123,14 @@ function PaperPageContent() {
   const [renameTarget, setRenameTarget] = useState<ExamPaper | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<ExamPaper | null>(null);
   const [deletingPaper, setDeletingPaper] = useState(false);
+  const [passageDrawerOpen, setPassageDrawerOpen] = useState(false);
+  const [editingPassageId, setEditingPassageId] = useState<string | null>(null);
+  const [passageTitleDraft, setPassageTitleDraft] = useState("");
+  const [passageContentDraft, setPassageContentDraft] = useState("");
+  const [lmsExportOpen, setLmsExportOpen] = useState(false);
+  const [auditDrawerOpen, setAuditDrawerOpen] = useState(false);
+  const [activeInstitute, setActiveInstitute] =
+    useState<Institute>(DEFAULT_INSTITUTE);
   const [toastMsg, setToastMsg] = useState("");
 
   const showToast = (msg: string) => {
@@ -128,6 +147,7 @@ function PaperPageContent() {
       const papers = getSavedPapers();
       setSavedPapers(papers);
       setBranding(getBranding());
+      setActiveInstitute(getActiveInstitute());
       if (requestedView === "omr") {
         setMode("omr");
       }
@@ -208,7 +228,53 @@ function PaperPageContent() {
     setDraftQuestion({
       ...q,
       options: { ...q.options },
+      ...(q.correctOptions ? { correctOptions: [...q.correctOptions] } : {}),
+      ...(q.numericalAnswer ? { numericalAnswer: { ...q.numericalAnswer } } : {}),
     });
+  };
+
+  const handleSavePassage = () => {
+    const content = passageContentDraft.trim();
+    if (!content) return;
+    const nextId = editingPassageId || `passage-${Date.now()}`;
+    const existing = paper.passages || {};
+    const nextPassages: Record<string, ExamPassage> = {
+      ...existing,
+      [nextId]: {
+        id: nextId,
+        title: passageTitleDraft.trim() || `Passage ${Object.keys(existing).length + 1}`,
+        content,
+      },
+    };
+    const updatedPaper: ExamPaper = { ...paper, passages: nextPassages };
+    setPaper(updatedPaper);
+    saveActivePaper(updatedPaper);
+    void syncPaperToFirestore(updatedPaper, branding);
+    setEditingPassageId(null);
+    setPassageTitleDraft("");
+    setPassageContentDraft("");
+    showToast("Passage saved");
+  };
+
+  const handleDeletePassage = (passageId: string) => {
+    const nextPassages = { ...(paper.passages || {}) };
+    delete nextPassages[passageId];
+    const updatedPaper: ExamPaper = {
+      ...paper,
+      passages: nextPassages,
+      questions: paper.questions.map((q) =>
+        q.passageId === passageId ? { ...q, passageId: undefined } : q
+      ),
+    };
+    setPaper(updatedPaper);
+    saveActivePaper(updatedPaper);
+    void syncPaperToFirestore(updatedPaper, branding);
+    if (editingPassageId === passageId) {
+      setEditingPassageId(null);
+      setPassageTitleDraft("");
+      setPassageContentDraft("");
+    }
+    showToast("Passage deleted");
   };
 
   const cancelEdit = () => {
@@ -629,14 +695,25 @@ function PaperPageContent() {
             </button>
 
             {mode !== "omr" && mode !== "sets" && (
-              <button
-                type="button"
-                onClick={addBlankQuestion}
-                className="inline-flex items-center gap-1.5 rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:hover:bg-slate-700"
-              >
-                <Plus className="h-3.5 w-3.5 text-slate-500 dark:text-slate-100" />
-                Add Q
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={addBlankQuestion}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:hover:bg-slate-700"
+                >
+                  <Plus className="h-3.5 w-3.5 text-slate-500 dark:text-slate-100" />
+                  Add Q
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPassageDrawerOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:hover:bg-slate-700"
+                  title="Manage Comprehension / Case Study Passages"
+                >
+                  <BookOpen className="h-3.5 w-3.5 text-[#2563EB]" />
+                  Passages ({Object.keys(paper.passages || {}).length})
+                </button>
+              </>
             )}
 
             <button
@@ -700,8 +777,43 @@ function PaperPageContent() {
                 downloadPaperAnswerKey(p);
                 showToast("Answer key downloaded");
               }}
+              onExportLms={() => setLmsExportOpen(true)}
               onRequestDelete={(p) => setDeleteTarget(p)}
             />
+
+            {(() => {
+              const audit = auditPaperDeterministic(paper.questions, false);
+              if (audit.bilingualQuestions === 0) return null;
+              return (
+                <button
+                  type="button"
+                  onClick={() => setAuditDrawerOpen(true)}
+                  className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-semibold transition ${
+                    audit.criticalCount > 0
+                      ? "border-red-300 bg-red-50 text-red-800 hover:bg-red-100"
+                      : audit.warningCount > 0
+                      ? "border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100"
+                      : "border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
+                  }`}
+                  title="Stage 1 + Stage 2 Bilingual Semantic Parity Auditor"
+                >
+                  <Languages className="h-3.5 w-3.5" />
+                  {audit.criticalCount === 0 && audit.warningCount === 0
+                    ? "Parity Verified"
+                    : `Parity: ${audit.criticalCount} Crit · ${audit.warningCount} Warn`}
+                </button>
+              );
+            })()}
+
+            <button
+              type="button"
+              onClick={() => setLmsExportOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-medium text-[#0F172A] hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:hover:bg-slate-700"
+              title="Export to Classplus, AppX, Moodle, EduGorilla, CSV or Excel"
+            >
+              <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-600" />
+              Export LMS
+            </button>
 
             <a
               href={whatsAppUrl}
@@ -1096,20 +1208,116 @@ function PaperPageContent() {
                             Format:
                             <select
                               value={draftQuestion.questionType || "mcq"}
-                              onChange={(e) =>
+                              onChange={(e) => {
+                                const nextFmt = e.target.value as QuestionType;
                                 setDraftQuestion({
                                   ...draftQuestion,
-                                  questionType: e.target.value as QuestionType,
-                                })
-                              }
+                                  questionType: nextFmt,
+                                  ...(nextFmt !== "mcq"
+                                    ? { cbtType: undefined }
+                                    : { cbtType: draftQuestion.cbtType || "MCQ" }),
+                                });
+                              }}
                               className="ml-1.5 rounded border border-slate-300 bg-white px-1.5 py-0.5 text-xs"
                             >
-                              <option value="mcq">MCQ</option>
+                              <option value="mcq">Objective / CBT</option>
                               <option value="fill_blank">Fill in the Blank</option>
                               <option value="short">Short Answer</option>
                               <option value="essay">Long / Essay</option>
                             </select>
                           </label>
+                          {(draftQuestion.questionType || "mcq") === "mcq" && (
+                            <label className="text-[11px] font-semibold text-slate-600">
+                              CBT Mode:
+                              <select
+                                value={draftQuestion.cbtType || "MCQ"}
+                                onChange={(e) => {
+                                  const nextCbt = e.target.value as CbtQuestionType;
+                                  setDraftQuestion({
+                                    ...draftQuestion,
+                                    cbtType: nextCbt,
+                                    ...(nextCbt === "MSQ" &&
+                                    (!draftQuestion.correctOptions ||
+                                      draftQuestion.correctOptions.length === 0)
+                                      ? {
+                                          correctOptions: [
+                                            (["A", "B", "C", "D"].includes(
+                                              draftQuestion.correctAnswer
+                                            )
+                                              ? draftQuestion.correctAnswer
+                                              : "A") as OptionKey,
+                                          ],
+                                        }
+                                      : {}),
+                                    ...(nextCbt === "NUMERICAL_VALUE" &&
+                                    !draftQuestion.numericalAnswer
+                                      ? {
+                                          numericalAnswer: {
+                                            value:
+                                              Number(draftQuestion.correctAnswer) ||
+                                              0,
+                                            tolerance: 0,
+                                            isIntegerOnly: false,
+                                          },
+                                        }
+                                      : {}),
+                                  });
+                                }}
+                                className="ml-1.5 rounded border border-slate-300 bg-white px-1.5 py-0.5 text-xs"
+                              >
+                                <option value="MCQ">MCQ (Single)</option>
+                                <option value="MSQ">MSQ (Multi-Key)</option>
+                                <option value="NUMERICAL_VALUE">
+                                  Numerical (NVT/TITA)
+                                </option>
+                              </select>
+                            </label>
+                          )}
+                          {Object.keys(paper.passages || {}).length > 0 && (
+                            <label className="text-[11px] font-semibold text-slate-600">
+                              Passage:
+                              <select
+                                value={draftQuestion.passageId || ""}
+                                onChange={(e) =>
+                                  setDraftQuestion({
+                                    ...draftQuestion,
+                                    passageId: e.target.value || undefined,
+                                  })
+                                }
+                                className="ml-1.5 max-w-[140px] rounded border border-slate-300 bg-white px-1.5 py-0.5 text-xs"
+                              >
+                                <option value="">None</option>
+                                {Object.values(paper.passages || {}).map((p) => (
+                                  <option key={p.id} value={p.id}>
+                                    {p.title || p.id}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                          )}
+                          {Array.isArray(paper.sections) &&
+                            paper.sections.length > 0 && (
+                              <label className="text-[11px] font-semibold text-slate-600">
+                                Section:
+                                <select
+                                  value={draftQuestion.sectionId || ""}
+                                  onChange={(e) =>
+                                    setDraftQuestion({
+                                      ...draftQuestion,
+                                      sectionId: e.target.value || undefined,
+                                    })
+                                  }
+                                  className="ml-1.5 max-w-[140px] rounded border border-slate-300 bg-white px-1.5 py-0.5 text-xs"
+                                >
+                                  <option value="">Auto</option>
+                                  {paper.sections.map((s) => (
+                                    <option key={s.id} value={s.id}>
+                                      {s.name}
+                                    </option>
+                                  ))}
+                                </select>
+                              </label>
+                            )}
                           <label className="text-[11px] font-semibold text-slate-600">
                             Marks:
                             <input
@@ -1204,27 +1412,123 @@ function PaperPageContent() {
                         </div>
                       </div>
 
-                      {(draftQuestion.questionType || "mcq") === "mcq" ? (
+                      {(draftQuestion.questionType || "mcq") === "mcq" &&
+                      draftQuestion.cbtType === "NUMERICAL_VALUE" ? (
+                        <div className="grid grid-cols-1 gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3 sm:grid-cols-3">
+                          <div>
+                            <label className="block text-[10px] font-semibold uppercase text-slate-600 mb-1">
+                              Exact Numeric Answer
+                            </label>
+                            <input
+                              type="number"
+                              step="any"
+                              value={draftQuestion.numericalAnswer?.value ?? 0}
+                              onChange={(e) => {
+                                const val = Number(e.target.value) || 0;
+                                setDraftQuestion({
+                                  ...draftQuestion,
+                                  correctAnswer: String(val),
+                                  numericalAnswer: {
+                                    ...(draftQuestion.numericalAnswer || {}),
+                                    value: val,
+                                  },
+                                });
+                              }}
+                              className="w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs font-mono"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[10px] font-semibold uppercase text-slate-600 mb-1">
+                              Tolerance (±)
+                            </label>
+                            <input
+                              type="number"
+                              step="any"
+                              min={0}
+                              value={draftQuestion.numericalAnswer?.tolerance ?? 0}
+                              onChange={(e) => {
+                                const tol = Math.max(0, Number(e.target.value) || 0);
+                                setDraftQuestion({
+                                  ...draftQuestion,
+                                  numericalAnswer: {
+                                    value:
+                                      draftQuestion.numericalAnswer?.value ?? 0,
+                                    ...(draftQuestion.numericalAnswer || {}),
+                                    tolerance: tol,
+                                  },
+                                });
+                              }}
+                              className="w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs font-mono"
+                            />
+                          </div>
+                          <div className="flex items-end pb-1">
+                            <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700">
+                              <input
+                                type="checkbox"
+                                checked={Boolean(
+                                  draftQuestion.numericalAnswer?.isIntegerOnly
+                                )}
+                                onChange={(e) =>
+                                  setDraftQuestion({
+                                    ...draftQuestion,
+                                    numericalAnswer: {
+                                      value:
+                                        draftQuestion.numericalAnswer?.value ?? 0,
+                                      ...(draftQuestion.numericalAnswer || {}),
+                                      isIntegerOnly: e.target.checked,
+                                    },
+                                  })
+                                }
+                              />
+                              Integer Only
+                            </label>
+                          </div>
+                        </div>
+                      ) : (draftQuestion.questionType || "mcq") === "mcq" ? (
                         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                          {(["A", "B", "C", "D"] as const).map((optKey, optIdx) => (
+                          {(["A", "B", "C", "D"] as const).map((optKey, optIdx) => {
+                            const isMsq = draftQuestion.cbtType === "MSQ";
+                            const msqArr = draftQuestion.correctOptions || [];
+                            const isSelectedKey = isMsq
+                              ? msqArr.includes(optKey)
+                              : draftQuestion.correctAnswer === optKey;
+                            return (
                             <div
                               key={optKey}
                               className="flex items-start gap-1.5"
                             >
                               <button
                                 type="button"
-                                onClick={() =>
-                                  setDraftQuestion({
-                                    ...draftQuestion,
-                                    correctAnswer: optKey,
-                                  })
-                                }
+                                onClick={() => {
+                                  if (isMsq) {
+                                    const exists = msqArr.includes(optKey);
+                                    const nextArr = exists
+                                      ? msqArr.length > 1
+                                        ? msqArr.filter((k) => k !== optKey)
+                                        : msqArr
+                                      : [...msqArr, optKey].sort();
+                                    setDraftQuestion({
+                                      ...draftQuestion,
+                                      correctOptions: nextArr as OptionKey[],
+                                      correctAnswer: nextArr[0] || "A",
+                                    });
+                                  } else {
+                                    setDraftQuestion({
+                                      ...draftQuestion,
+                                      correctAnswer: optKey,
+                                    });
+                                  }
+                                }}
                                 className={`mt-1 h-7 w-7 shrink-0 rounded-md text-xs font-bold ${
-                                  draftQuestion.correctAnswer === optKey
+                                  isSelectedKey
                                     ? "bg-emerald-600 text-white"
                                     : "bg-slate-200 text-slate-700"
                                 }`}
-                                title="Set as correct answer"
+                                title={
+                                  isMsq
+                                    ? "Toggle correct option (MSQ)"
+                                    : "Set as correct answer"
+                                }
                               >
                                 {optKey}
                               </button>
@@ -1281,7 +1585,7 @@ function PaperPageContent() {
                                 />
                               )}
                             </div>
-                          ))}
+                          );})}
                         </div>
                       ) : (
                         <MathEditor
@@ -1424,6 +1728,21 @@ function PaperPageContent() {
                         )}
                       </div>
 
+                      {/* Passage Block if linked and first question in consecutive group */}
+                      {q.passageId &&
+                        paper.passages?.[q.passageId] &&
+                        (idx === 0 ||
+                          paper.questions[idx - 1]?.passageId !== q.passageId) && (
+                          <div className="mb-3 rounded-lg border border-slate-300 bg-slate-50/90 p-3 text-xs text-slate-800 print:bg-transparent">
+                            <p className="mb-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                              {paper.passages[q.passageId].title || "Comprehension Passage"}
+                            </p>
+                            <div className="leading-relaxed">
+                              <MathText text={paper.passages[q.passageId].content} />
+                            </div>
+                          </div>
+                        )}
+
                       <div className="flex items-start gap-2.5">
                         <span
                           className="mt-0.5 inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded px-1 text-[11px] font-bold text-white"
@@ -1469,7 +1788,25 @@ function PaperPageContent() {
                             </div>
                           )}
 
-                          {qType === "mcq" ? (
+                          {qType === "mcq" && q.cbtType === "NUMERICAL_VALUE" ? (
+                            mode === "student" ? (
+                              <div className="mt-2 rounded border border-dashed border-slate-300 px-2.5 py-1.5 text-xs text-slate-600">
+                                Numerical Answer: [ ____________________ ]
+                              </div>
+                            ) : (
+                              <div className="mt-2 rounded border border-emerald-300 bg-emerald-50/70 px-2.5 py-1.5 text-xs text-emerald-950 font-mono">
+                                <strong>Numerical Answer:</strong>{" "}
+                                {q.numericalAnswer
+                                  ? `${q.numericalAnswer.value}${
+                                      q.numericalAnswer.tolerance &&
+                                      q.numericalAnswer.tolerance > 0
+                                        ? ` (± ${q.numericalAnswer.tolerance})`
+                                        : ""
+                                    }`
+                                  : q.correctAnswer}
+                              </div>
+                            )
+                          ) : qType === "mcq" ? (
                             <div
                               className={`mt-1.5 grid gap-x-4 gap-y-1 ${
                                 columns === 2
@@ -1480,7 +1817,10 @@ function PaperPageContent() {
                               {(["A", "B", "C", "D"] as const).map((optKey) => {
                                 const isAns =
                                   mode === "teacher" &&
-                                  q.correctAnswer === optKey;
+                                  (q.cbtType === "MSQ" &&
+                                  Array.isArray(q.correctOptions)
+                                    ? q.correctOptions.includes(optKey)
+                                    : q.correctAnswer === optKey);
                                 const optLines = getOptionDisplayLines(
                                   q,
                                   optKey
@@ -1703,6 +2043,141 @@ function PaperPageContent() {
       />
 
       <PaperToast message={toastMsg} />
+
+      <LmsExportModal
+        open={lmsExportOpen}
+        paper={paper}
+        institute={activeInstitute}
+        onClose={() => setLmsExportOpen(false)}
+      />
+
+      <BilingualAuditDrawer
+        open={auditDrawerOpen}
+        paper={paper}
+        institute={activeInstitute}
+        onUpdateQuestions={(nextQuestions) => {
+          const updatedPaper: ExamPaper = { ...paper, questions: nextQuestions };
+          setPaper(updatedPaper);
+          saveActivePaper(updatedPaper);
+          void syncPaperToFirestore(updatedPaper, branding);
+          showToast("Updated bilingual question parity");
+        }}
+        onClose={() => setAuditDrawerOpen(false)}
+      />
+
+      {passageDrawerOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0F172A]/70 p-4 backdrop-blur-xs">
+          <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-[#E2E8F0] bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900">
+            <div className="flex items-center justify-between border-b border-[#E2E8F0] px-5 py-3.5 dark:border-slate-800">
+              <div className="flex items-center gap-2">
+                <BookOpen className="h-4 w-4 text-[#2563EB]" />
+                <h3 className="text-sm font-bold text-[#0F172A] dark:text-white">
+                  Comprehension / Case Study Passages
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPassageDrawerOpen(false)}
+                className="rounded p-1 text-slate-500 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 space-y-4 overflow-y-auto p-5">
+              {/* Passage Editor */}
+              <div className="space-y-2.5 rounded-lg border border-slate-200 bg-slate-50 p-3.5 dark:border-slate-700 dark:bg-slate-800/70">
+                <p className="text-xs font-bold text-[#0F172A] dark:text-white">
+                  {editingPassageId ? "Edit Passage" : "Add New Passage"}
+                </p>
+                <input
+                  type="text"
+                  value={passageTitleDraft}
+                  onChange={(e) => setPassageTitleDraft(e.target.value)}
+                  placeholder="Passage Title (e.g., RC Passage 1 / CLAT Legal Case)"
+                  className="w-full rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs text-[#0F172A] dark:border-slate-600 dark:bg-slate-900 dark:text-white"
+                />
+                <MathEditor
+                  rows={4}
+                  label="Passage Content (Supports LaTeX & Malayalam)"
+                  value={passageContentDraft}
+                  onChange={setPassageContentDraft}
+                  placeholder="Paste reading comprehension, data interpretation notes, or legal scenario..."
+                />
+                <div className="flex items-center justify-end gap-2">
+                  {editingPassageId && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingPassageId(null);
+                        setPassageTitleDraft("");
+                        setPassageContentDraft("");
+                      }}
+                      className="rounded-md border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 dark:border-slate-600 dark:text-slate-200"
+                    >
+                      Cancel Edit
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleSavePassage}
+                    className="inline-flex items-center gap-1.5 rounded-md bg-[#2563EB] px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700"
+                  >
+                    <Save className="h-3.5 w-3.5" />
+                    {editingPassageId ? "Update Passage" : "Save Passage"}
+                  </button>
+                </div>
+              </div>
+
+              {/* Saved Passages */}
+              <div className="space-y-2">
+                {Object.values(paper.passages || {}).length === 0 ? (
+                  <p className="py-4 text-center text-xs text-slate-500 dark:text-slate-300">
+                    No passages added yet. Add a passage above, then link questions
+                    to it via inline question edit.
+                  </p>
+                ) : (
+                  Object.values(paper.passages || {}).map((p) => (
+                    <div
+                      key={p.id}
+                      className="rounded-lg border border-slate-200 bg-white p-3 dark:border-slate-700 dark:bg-slate-800"
+                    >
+                      <div className="flex items-center justify-between gap-2 mb-1.5">
+                        <span className="text-xs font-bold text-[#0F172A] dark:text-white">
+                          {p.title || p.id}
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingPassageId(p.id);
+                              setPassageTitleDraft(p.title || "");
+                              setPassageContentDraft(p.content);
+                            }}
+                            className="rounded border border-slate-200 px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-600 dark:text-slate-200"
+                          >
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeletePassage(p.id)}
+                            className="rounded border border-red-200 px-2 py-0.5 text-[11px] font-medium text-red-700 hover:bg-red-50 dark:border-red-800 dark:text-red-300"
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      </div>
+                      <div className="text-xs text-slate-700 dark:text-slate-200 max-h-28 overflow-y-auto">
+                        <MathText text={p.content} />
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </AppShell>
   );
 }

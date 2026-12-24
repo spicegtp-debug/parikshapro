@@ -1,10 +1,15 @@
 import crypto from "node:crypto";
 import {
+  collection,
   doc,
   getDoc,
+  getDocs,
+  limit,
+  query,
   runTransaction,
   serverTimestamp,
   setDoc,
+  where,
 } from "firebase/firestore";
 import {
   extractPaperAnswerKeys,
@@ -19,7 +24,12 @@ import {
 } from "@/lib/sample-data";
 import { normalizeRegisterNumber } from "@/lib/storage";
 import {
+  ExamDeliveryMode,
   ExamIntegrityConfig,
+  ExamPassage,
+  ExamPresetSection,
+  ExamTimerMode,
+  Institute,
   InstituteBranding,
   Paper,
   PublicQuizQuestion,
@@ -37,6 +47,7 @@ export interface ServerAttemptSession {
   durationSeconds: number;
   mode: ExamIntegrityConfig["mode"];
   questionIds: string[];
+  sectionDeadlines?: Record<string, string>;
 }
 
 declare global {
@@ -207,10 +218,23 @@ export interface LoadedExamForServer {
   maxMarks: number;
   language: Paper["language"];
   pattern: string;
+  courseId?: string;
   courseName?: string;
+  batchCode?: string;
+  batchId?: string;
+  branchId?: string;
+  facultyId?: string;
+  facultyName?: string;
   isPublished: boolean;
   positiveMark: number;
   negativeMark: number;
+  deliveryMode?: ExamDeliveryMode;
+  timerMode?: ExamTimerMode;
+  sections?: ExamPresetSection[];
+  passages?: Record<string, ExamPassage>;
+  virtualCalculator?: boolean;
+  conditionalBonusUnlock?: { baseCount: number; bonusCount: number };
+  qualifyingPercent?: number;
   integrityConfig: ExamIntegrityConfig;
   branding: InstituteBranding;
   publicQuestions: PublicQuizQuestion[];
@@ -268,6 +292,21 @@ export async function loadExamAuthoritativeOnServer(
                 correctAnswer: q.correctAnswer,
                 marks: q.marks || 1,
                 questionType: q.questionType || "mcq",
+                ...(q.cbtType ? { cbtType: q.cbtType } : {}),
+                ...(Array.isArray(q.correctOptions)
+                  ? { correctOptions: q.correctOptions }
+                  : {}),
+                ...(q.numericalAnswer
+                  ? { numericalAnswer: q.numericalAnswer }
+                  : {}),
+                ...(q.sectionId ? { sectionId: q.sectionId } : {}),
+                ...(typeof q.penaltyNum === "number"
+                  ? { penaltyNum: q.penaltyNum }
+                  : {}),
+                ...(typeof q.penaltyDen === "number"
+                  ? { penaltyDen: q.penaltyDen }
+                  : {}),
+                ...(q.msqScoring ? { msqScoring: q.msqScoring } : {}),
                 explanation: q.explanation || "",
                 ...(q.explanation_ml ? { explanation_ml: q.explanation_ml } : {}),
                 ...(q.explanation_en ? { explanation_en: q.explanation_en } : {}),
@@ -327,12 +366,49 @@ export async function loadExamAuthoritativeOnServer(
             maxMarks: branding.maxMarks,
             language: (data.language as Paper["language"]) || "Malayalam",
             pattern: String(data.pattern || "Kerala PSC"),
+            courseId:
+              typeof data.courseId === "string" ? data.courseId : undefined,
             courseName:
               typeof data.courseName === "string" ? data.courseName : undefined,
+            batchCode:
+              typeof data.batchCode === "string" ? data.batchCode : undefined,
+            batchId:
+              typeof data.batchId === "string" ? data.batchId : undefined,
+            branchId:
+              typeof data.branchId === "string" ? data.branchId : undefined,
+            facultyId:
+              typeof data.facultyId === "string" ? data.facultyId : undefined,
+            facultyName:
+              typeof data.facultyName === "string"
+                ? data.facultyName
+                : undefined,
             isPublished:
               typeof data.isPublished === "boolean" ? data.isPublished : true,
             positiveMark: pos,
             negativeMark: neg,
+            deliveryMode:
+              (data.deliveryMode as ExamDeliveryMode) || "OMR_PRINT",
+            timerMode: (data.timerMode as ExamTimerMode) || "GLOBAL",
+            sections: Array.isArray(data.sections)
+              ? (data.sections as ExamPresetSection[])
+              : undefined,
+            passages:
+              data.passages && typeof data.passages === "object"
+                ? (data.passages as Record<string, ExamPassage>)
+                : undefined,
+            virtualCalculator: Boolean(data.virtualCalculator),
+            conditionalBonusUnlock:
+              data.conditionalBonusUnlock &&
+              typeof data.conditionalBonusUnlock === "object"
+                ? (data.conditionalBonusUnlock as {
+                    baseCount: number;
+                    bonusCount: number;
+                  })
+                : undefined,
+            qualifyingPercent:
+              typeof data.qualifyingPercent === "number"
+                ? data.qualifyingPercent
+                : undefined,
             integrityConfig: normalizeIntegrityConfig(
               data.integrityConfig as Partial<ExamIntegrityConfig> | undefined
             ),
@@ -366,10 +442,23 @@ export async function loadExamAuthoritativeOnServer(
     maxMarks: localPaper.maxMarks || localPaper.questions.length,
     language: localPaper.language,
     pattern: localPaper.pattern,
+    courseId: localPaper.courseId,
     courseName: localPaper.courseName,
+    batchCode: localPaper.batchCode,
+    batchId: localPaper.batchId,
+    branchId: localPaper.branchId,
+    facultyId: localPaper.facultyId,
+    facultyName: localPaper.facultyName,
     isPublished: localPaper.isPublished ?? true,
     positiveMark: pos,
     negativeMark: neg,
+    deliveryMode: localPaper.deliveryMode || "OMR_PRINT",
+    timerMode: localPaper.timerMode || "GLOBAL",
+    sections: localPaper.sections,
+    passages: localPaper.passages,
+    virtualCalculator: Boolean(localPaper.virtualCalculator),
+    conditionalBonusUnlock: localPaper.conditionalBonusUnlock,
+    qualifyingPercent: localPaper.qualifyingPercent,
     integrityConfig: normalizeIntegrityConfig(localPaper.integrityConfig),
     branding: {
       ...DEFAULT_INSTITUTE,
@@ -515,4 +604,143 @@ export async function saveServerSubmission(
 
   getServerSubmissionMap().set(memKey, submission);
   return { savedToCloud: false };
+}
+
+export async function loadSubmissionsForPaperOnServer(
+  paperId: string
+): Promise<Submission[]> {
+  const byId = new Map<string, Submission>();
+
+  for (const [k, v] of getServerSubmissionMap().entries()) {
+    if (k.startsWith(`${paperId}::`)) {
+      byId.set(v.id, v);
+    }
+  }
+
+  const db = getFirestoreDb();
+  if (db) {
+    try {
+      const snap = await withFirestoreTimeout(
+        getDocs(query(collection(db, "papers", paperId, "submissions"), limit(500))),
+        5000,
+        "Load paper submissions"
+      );
+      snap.forEach((d) => {
+        const data = d.data() as Partial<Submission>;
+        byId.set(d.id, {
+          ...data,
+          id: d.id,
+          paperId,
+          registerNumber: String(data.registerNumber || d.id),
+          name: String(data.name || "Candidate"),
+          phone: String(data.phone || ""),
+          score: Number(data.score ?? 0),
+          maxScore: Number(data.maxScore ?? 0),
+          correctCount: Number(data.correctCount ?? 0),
+          wrongCount: Number(data.wrongCount ?? 0),
+          skippedCount: Number(data.skippedCount ?? 0),
+          timeTakenSeconds: Number(data.timeTakenSeconds ?? 0),
+          submittedAt: String(data.submittedAt || new Date().toISOString()),
+        });
+      });
+    } catch {
+      // Keep memory fallback
+    }
+  }
+
+  return Array.from(byId.values()).sort((a, b) => {
+    if (b.score !== a.score) return b.score - a.score;
+    return a.timeTakenSeconds - b.timeTakenSeconds;
+  });
+}
+
+export async function loadInstituteOnServer(
+  instituteId: string
+): Promise<Institute | null> {
+  if (!instituteId) return null;
+  const db = getFirestoreDb();
+  if (!db) return null;
+  try {
+    const snap = await withFirestoreTimeout(
+      getDoc(doc(db, "institutes", instituteId)),
+      4000,
+      "Load institute"
+    );
+    if (snap.exists()) {
+      const data = snap.data() as Partial<Institute>;
+      return {
+        ...DEFAULT_INSTITUTE,
+        ...data,
+        id: String(data.id || instituteId),
+        subscription: {
+          ...DEFAULT_INSTITUTE.subscription,
+          ...(data.subscription || {}),
+        },
+      };
+    }
+  } catch {
+    // Ignore
+  }
+  return null;
+}
+
+export async function loadInstituteDatasetOnServer(instituteId: string): Promise<{
+  institute: Institute | null;
+  papers: Paper[];
+  submissionsByPaper: Record<string, Submission[]>;
+}> {
+  const institute = await loadInstituteOnServer(instituteId);
+  const paperMap = new Map<string, Paper>();
+  for (const p of getServerPaperMap().values()) {
+    if (!instituteId || p.instituteId === instituteId) {
+      paperMap.set(p.id, p);
+    }
+  }
+
+  const db = getFirestoreDb();
+  if (db && instituteId) {
+    try {
+      const snap = await withFirestoreTimeout(
+        getDocs(
+          query(
+            collection(db, "papers"),
+            where("instituteId", "==", instituteId),
+            limit(100)
+          )
+        ),
+        5000,
+        "Load institute papers"
+      );
+      snap.forEach((d) => {
+        const data = d.data() as Partial<Paper>;
+        paperMap.set(d.id, {
+          ...data,
+          id: String(data.id || d.id),
+          instituteId: String(data.instituteId || instituteId),
+          title: String(data.title || "Untitled Exam"),
+          language: data.language || "Malayalam",
+          pattern: String(data.pattern || "Kerala PSC"),
+          isPublished: data.isPublished ?? true,
+          markingScheme: data.markingScheme || {
+            positiveMark: data.positiveMark ?? 1,
+            negativeMark: data.negativeMark ?? 0,
+          },
+          createdAt: String(data.createdAt || new Date().toISOString()),
+          questions: Array.isArray(data.questions) ? data.questions : [],
+        });
+      });
+    } catch {
+      // Fall back to in-memory server papers
+    }
+  }
+
+  const papers = Array.from(paperMap.values());
+  const submissionsByPaper: Record<string, Submission[]> = {};
+  await Promise.all(
+    papers.map(async (p) => {
+      submissionsByPaper[p.id] = await loadSubmissionsForPaperOnServer(p.id);
+    })
+  );
+
+  return { institute, papers, submissionsByPaper };
 }

@@ -28,9 +28,13 @@ export async function GET(request: NextRequest) {
     );
   }
 
-  const mcqCount = exam.publicQuestions.filter(
-    (q) => (q.questionType || "mcq") === "mcq"
-  ).length;
+  const mcqCount = exam.publicQuestions.filter((q) => {
+    return (
+      (q.questionType || "mcq") === "mcq" ||
+      q.cbtType === "MSQ" ||
+      q.cbtType === "NUMERICAL_VALUE"
+    );
+  }).length;
   const effectivePoolCount =
     typeof exam.integrityConfig.questionPoolSize === "number" &&
     exam.integrityConfig.questionPoolSize > 0
@@ -47,10 +51,18 @@ export async function GET(request: NextRequest) {
     maxMarks: exam.maxMarks,
     language: exam.language,
     pattern: exam.pattern,
+    courseId: exam.courseId,
     courseName: exam.courseName,
+    batchCode: exam.batchCode,
     isPublished: exam.isPublished,
     positiveMark: exam.positiveMark,
     negativeMark: exam.negativeMark,
+    deliveryMode: exam.deliveryMode || "OMR_PRINT",
+    timerMode: exam.timerMode || "GLOBAL",
+    sections: exam.sections,
+    virtualCalculator: Boolean(exam.virtualCalculator),
+    conditionalBonusUnlock: exam.conditionalBonusUnlock,
+    qualifyingPercent: exam.qualifyingPercent,
     questionCount: effectivePoolCount,
     integrityConfig: exam.integrityConfig,
     branding: exam.branding,
@@ -143,6 +155,28 @@ export async function POST(request: NextRequest) {
   const sessionToken = crypto.randomUUID();
   const attemptId = `reg_${normReg}`;
 
+  // Compute sequential section deadlines if SECTIONAL_LOCKED timer mode is enabled
+  let sectionDeadlines: Record<string, string> | undefined;
+  if (
+    exam.timerMode === "SECTIONAL_LOCKED" &&
+    Array.isArray(exam.sections) &&
+    exam.sections.length > 0
+  ) {
+    sectionDeadlines = {};
+    let cursorMs = nowMs;
+    const defaultPerSectionSecs = Math.max(
+      60,
+      Math.floor(durationSeconds / exam.sections.length)
+    );
+    for (const sec of exam.sections) {
+      const secSecs = sec.durationMinutes
+        ? sec.durationMinutes * 60
+        : defaultPerSectionSecs;
+      cursorMs += secSecs * 1000;
+      sectionDeadlines[sec.id] = new Date(cursorMs).toISOString();
+    }
+  }
+
   await saveServerAttemptSession({
     paperId,
     registerNumberNormalized: normReg,
@@ -152,9 +186,10 @@ export async function POST(request: NextRequest) {
     durationSeconds,
     mode: config.mode,
     questionIds: publicQuestions.map((q) => q.id),
+    ...(sectionDeadlines ? { sectionDeadlines } : {}),
   });
 
-  // Return publicQuestions ONLY — zero correctAnswer / explanation / solution_steps!
+  // Return publicQuestions ONLY — zero correctAnswer / correctOptions / numericalAnswer / explanation!
   return NextResponse.json({
     attemptId,
     sessionToken,
@@ -162,6 +197,14 @@ export async function POST(request: NextRequest) {
     expiresAt,
     durationSeconds,
     graceSeconds: 30,
+    deliveryMode: exam.deliveryMode || "OMR_PRINT",
+    timerMode: exam.timerMode || "GLOBAL",
+    sections: exam.sections,
+    passages: exam.passages,
+    sectionDeadlines,
+    virtualCalculator: Boolean(exam.virtualCalculator),
+    conditionalBonusUnlock: exam.conditionalBonusUnlock,
+    qualifyingPercent: exam.qualifyingPercent,
     integrityConfig: config,
     publicQuestions,
     positiveMark: exam.positiveMark,

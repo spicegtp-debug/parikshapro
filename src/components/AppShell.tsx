@@ -4,6 +4,7 @@ import React, { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
+  Activity,
   Building2,
   ClipboardCheck,
   CreditCard,
@@ -347,6 +348,7 @@ export default function AppShell({ children, pageTitle }: AppShellProps) {
     { href: "/notes", label: t.knowledgeVault, icon: FolderOpen },
     { href: "/paper", label: t.questionPapers, icon: FileText },
     { href: "/quiz", label: t.mockTests, icon: ClipboardCheck },
+    { href: "/control-tower", label: t.controlTower, icon: Activity },
     { href: "/settings", label: t.branding, icon: Building2 },
   ];
 
@@ -534,6 +536,7 @@ export default function AppShell({ children, pageTitle }: AppShellProps) {
                 { href: "/notes", label: t.knowledgeVault, icon: FolderOpen },
                 { href: "/quiz", label: t.mockTests, icon: ClipboardCheck },
                 { href: "/results", label: t.results, icon: Trophy },
+                { href: "/control-tower", label: t.controlTower, icon: Activity },
                 { href: "/settings", label: t.branding, icon: Building2 },
                 {
                   href: "/settings?tab=billing",

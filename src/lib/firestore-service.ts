@@ -213,7 +213,19 @@ export async function syncPaperToFirestore(
       pattern: paper.pattern,
       courseId: paper.courseId || "",
       courseName: paper.courseName || "",
+      batchCode: paper.batchCode || "",
+      batchId: paper.batchId || "",
+      branchId: paper.branchId || "",
+      facultyId: paper.facultyId || "",
+      facultyName: paper.facultyName || "",
       subjectMode: paper.subjectMode || "general",
+      deliveryMode: paper.deliveryMode || "OMR_PRINT",
+      timerMode: paper.timerMode || "GLOBAL",
+      sections: paper.sections,
+      passages: paper.passages,
+      virtualCalculator: Boolean(paper.virtualCalculator),
+      conditionalBonusUnlock: paper.conditionalBonusUnlock,
+      qualifyingPercent: paper.qualifyingPercent,
       integrityConfig,
       isPublished: paper.isPublished ?? true,
       markingScheme: paper.markingScheme || {
@@ -405,8 +417,40 @@ export async function fetchPaperFromFirestore(paperId: string): Promise<{
             typeof data.courseId === "string" ? data.courseId : undefined,
           courseName:
             typeof data.courseName === "string" ? data.courseName : undefined,
+          batchCode:
+            typeof data.batchCode === "string" ? data.batchCode : undefined,
+          batchId:
+            typeof data.batchId === "string" ? data.batchId : undefined,
+          branchId:
+            typeof data.branchId === "string" ? data.branchId : undefined,
+          facultyId:
+            typeof data.facultyId === "string" ? data.facultyId : undefined,
+          facultyName:
+            typeof data.facultyName === "string"
+              ? data.facultyName
+              : undefined,
           subjectMode:
             data.subjectMode === "pcm_numerical" ? "pcm_numerical" : "general",
+          deliveryMode:
+            (data.deliveryMode as Paper["deliveryMode"]) || "OMR_PRINT",
+          timerMode: (data.timerMode as Paper["timerMode"]) || "GLOBAL",
+          sections: Array.isArray(data.sections)
+            ? (data.sections as Paper["sections"])
+            : undefined,
+          passages:
+            data.passages && typeof data.passages === "object"
+              ? (data.passages as Paper["passages"])
+              : undefined,
+          virtualCalculator: Boolean(data.virtualCalculator),
+          conditionalBonusUnlock:
+            data.conditionalBonusUnlock &&
+            typeof data.conditionalBonusUnlock === "object"
+              ? (data.conditionalBonusUnlock as Paper["conditionalBonusUnlock"])
+              : undefined,
+          qualifyingPercent:
+            typeof data.qualifyingPercent === "number"
+              ? data.qualifyingPercent
+              : undefined,
           isPublished:
             typeof data.isPublished === "boolean" ? data.isPublished : true,
           markingScheme: { positiveMark: pos, negativeMark: neg },
@@ -438,6 +482,13 @@ export async function fetchPaperFromFirestore(paperId: string): Promise<{
                   string,
                   {
                     correctAnswer?: string;
+                    cbtType?: Paper["questions"][number]["cbtType"];
+                    correctOptions?: string[];
+                    numericalAnswer?: Paper["questions"][number]["numericalAnswer"];
+                    sectionId?: string;
+                    penaltyNum?: number;
+                    penaltyDen?: number;
+                    msqScoring?: Paper["questions"][number]["msqScoring"];
                     marks?: number;
                     explanation?: string;
                     explanation_ml?: string;
@@ -454,6 +505,21 @@ export async function fetchPaperFromFirestore(paperId: string): Promise<{
                 return {
                   ...q,
                   correctAnswer: k.correctAnswer || q.correctAnswer || "A",
+                  ...(k.cbtType ? { cbtType: k.cbtType } : {}),
+                  ...(Array.isArray(k.correctOptions)
+                    ? { correctOptions: k.correctOptions }
+                    : {}),
+                  ...(k.numericalAnswer
+                    ? { numericalAnswer: k.numericalAnswer }
+                    : {}),
+                  ...(k.sectionId ? { sectionId: k.sectionId } : {}),
+                  ...(typeof k.penaltyNum === "number"
+                    ? { penaltyNum: k.penaltyNum }
+                    : {}),
+                  ...(typeof k.penaltyDen === "number"
+                    ? { penaltyDen: k.penaltyDen }
+                    : {}),
+                  ...(k.msqScoring ? { msqScoring: k.msqScoring } : {}),
                   marks: k.marks ?? q.marks,
                   explanation: k.explanation ?? q.explanation ?? "",
                   ...(k.explanation_ml
@@ -604,6 +670,13 @@ export async function submitQuizToFirestore(
           skippedCount: submission.skippedCount,
           timeTakenSeconds: submission.timeTakenSeconds,
           pattern: submission.pattern || "",
+          courseId: submission.courseId || "",
+          batchId: submission.batchId || "",
+          branchId: submission.branchId || "",
+          facultyId: submission.facultyId || "",
+          facultyName: submission.facultyName || "",
+          sectionBreakdown: submission.sectionBreakdown,
+          questionAttempts: submission.questionAttempts,
           submittedAt: submission.submittedAt,
           timestamp: serverTimestamp(),
         });
@@ -730,12 +803,37 @@ export function subscribeToPaperSubmissions(
           timeTakenSeconds: Number(data.timeTakenSeconds ?? 0),
           submittedAt: String(data.submittedAt || new Date().toISOString()),
           pattern: typeof data.pattern === "string" ? data.pattern : "",
+          courseId:
+            typeof data.courseId === "string" ? data.courseId : undefined,
+          batchId:
+            typeof data.batchId === "string" ? data.batchId : undefined,
+          branchId:
+            typeof data.branchId === "string" ? data.branchId : undefined,
+          facultyId:
+            typeof data.facultyId === "string" ? data.facultyId : undefined,
+          facultyName:
+            typeof data.facultyName === "string"
+              ? data.facultyName
+              : undefined,
+          passedQualifying:
+            typeof data.passedQualifying === "boolean"
+              ? data.passedQualifying
+              : undefined,
+          sectionBreakdown: Array.isArray(data.sectionBreakdown)
+            ? (data.sectionBreakdown as Submission["sectionBreakdown"])
+            : undefined,
+          markedForReviewIds: Array.isArray(data.markedForReviewIds)
+            ? (data.markedForReviewIds as string[])
+            : undefined,
           integrityAudit:
             data.integrityAudit && typeof data.integrityAudit === "object"
               ? (data.integrityAudit as Submission["integrityAudit"])
               : undefined,
           questionTelemetry: Array.isArray(data.questionTelemetry)
             ? (data.questionTelemetry as Submission["questionTelemetry"])
+            : undefined,
+          questionAttempts: Array.isArray(data.questionAttempts)
+            ? (data.questionAttempts as Submission["questionAttempts"])
             : undefined,
         };
       });

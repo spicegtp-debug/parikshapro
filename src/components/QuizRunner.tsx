@@ -28,14 +28,17 @@ import {
   User,
   XCircle,
 } from "lucide-react";
+import CbtExamPlayer from "@/components/CbtExamPlayer";
 import ExamIntegrityGuard from "@/components/ExamIntegrityGuard";
 import MathText from "@/components/MathText";
+import StudentAnalyticsCard from "@/components/StudentAnalyticsCard";
 import {
   getExplanationDisplayLines,
   getOptionDisplayLines,
   getQuestionDisplayLines,
 } from "@/lib/bilingual";
 import { normalizeIntegrityConfig } from "@/lib/exam-integrity";
+import { StudentAnswerValue } from "@/lib/scoring-engine";
 import { toInstituteTitleCase } from "@/lib/format";
 import {
   subscribeToAttemptSessionLock,
@@ -52,7 +55,11 @@ import {
 } from "@/lib/storage";
 import { UI_STRINGS, useUiLocale } from "@/lib/ui-i18n";
 import {
+  ExamDeliveryMode,
   ExamIntegrityConfig,
+  ExamPassage,
+  ExamPresetSection,
+  ExamTimerMode,
   InstituteBranding,
   IntegrityViolationEvent,
   IntegrityViolationType,
@@ -78,10 +85,18 @@ interface PublicExamMeta {
   maxMarks: number;
   language: Paper["language"];
   pattern: string;
+  courseId?: string;
   courseName?: string;
+  batchCode?: string;
   isPublished: boolean;
   positiveMark: number;
   negativeMark: number;
+  deliveryMode?: ExamDeliveryMode;
+  timerMode?: ExamTimerMode;
+  sections?: ExamPresetSection[];
+  virtualCalculator?: boolean;
+  conditionalBonusUnlock?: { baseCount: number; bonusCount: number };
+  qualifyingPercent?: number;
   questionCount: number;
   integrityConfig: ExamIntegrityConfig;
   branding: InstituteBranding;
@@ -89,9 +104,14 @@ interface PublicExamMeta {
 
 interface GradedSolutionItem {
   id: string;
+  cbtType?: string;
   chosenDisplayOption?: string;
   correctDisplayOption: string;
+  correctDisplayOptions?: string[];
+  correctNumericAnswer?: { value: number; tolerance?: number };
   isCorrect: boolean;
+  isPartial?: boolean;
+  earnedScore?: number;
   marks: number;
   explanation: string;
   explanation_ml?: string;
@@ -145,11 +165,19 @@ export default function QuizRunner({
   const [startedAtMs, setStartedAtMs] = useState<number>(0);
 
   const [currentIdx, setCurrentIdx] = useState(0);
-  const [answers, setAnswers] = useState<Record<string, string>>({});
+  const [answers, setAnswers] = useState<Record<string, StudentAnswerValue>>({});
   const [lockedQuestionIds, setLockedQuestionIds] = useState<string[]>([]);
   const [secondsLeft, setSecondsLeft] = useState(15 * 60);
   const [perQSecondsLeft, setPerQSecondsLeft] = useState<number | null>(null);
   const [totalDurationSeconds, setTotalDurationSeconds] = useState(15 * 60);
+  const [attemptSections, setAttemptSections] = useState<ExamPresetSection[] | undefined>(undefined);
+  const [attemptPassages, setAttemptPassages] = useState<Record<string, ExamPassage> | undefined>(undefined);
+  const [attemptDeliveryMode, setAttemptDeliveryMode] = useState<ExamDeliveryMode>("OMR_PRINT");
+  const [attemptTimerMode, setAttemptTimerMode] = useState<ExamTimerMode>("GLOBAL");
+  const [sectionDeadlines, setSectionDeadlines] = useState<Record<string, string> | undefined>(undefined);
+  const [attemptVirtualCalc, setAttemptVirtualCalc] = useState(false);
+  const [attemptBonusUnlock, setAttemptBonusUnlock] = useState<{ baseCount: number; bonusCount: number } | undefined>(undefined);
+  const sectionSubmittedAtRef = useRef<Record<string, string>>({});
 
   // Integrity telemetry & violations
   const [violations, setViolations] = useState<IntegrityViolationEvent[]>([]);
@@ -341,7 +369,7 @@ export default function QuizRunner({
   );
 
   const finalizeQuiz = useCallback(
-    async (triggeredByViolation = false) => {
+    async (triggeredByViolation = false, markedIds: string[] = []) => {
       if (submitting || !meta?.paperId) return;
       setSubmitting(true);
 
@@ -373,6 +401,8 @@ export default function QuizRunner({
             registerNumber: registerNumber.trim().toUpperCase(),
             phone: phone.trim(),
             answers,
+            sectionSubmittedAt: sectionSubmittedAtRef.current,
+            markedForReviewIds: markedIds,
             questionTelemetry: telemetry,
             violations,
             autoSubmittedByViolation: triggeredByViolation,
@@ -520,6 +550,13 @@ export default function QuizRunner({
         attemptId?: string;
         sessionToken?: string;
         durationSeconds?: number;
+        deliveryMode?: ExamDeliveryMode;
+        timerMode?: ExamTimerMode;
+        sections?: ExamPresetSection[];
+        passages?: Record<string, ExamPassage>;
+        sectionDeadlines?: Record<string, string>;
+        virtualCalculator?: boolean;
+        conditionalBonusUnlock?: { baseCount: number; bonusCount: number };
         integrityConfig?: ExamIntegrityConfig;
         publicQuestions?: PublicQuizQuestion[];
         message?: string;
@@ -549,6 +586,14 @@ export default function QuizRunner({
       setActiveConfig(resolvedConfig);
       setAttemptId(data.attemptId || "");
       setSessionToken(data.sessionToken || "");
+      setAttemptDeliveryMode(data.deliveryMode || "OMR_PRINT");
+      setAttemptTimerMode(data.timerMode || "GLOBAL");
+      setAttemptSections(data.sections);
+      setAttemptPassages(data.passages);
+      setSectionDeadlines(data.sectionDeadlines);
+      setAttemptVirtualCalc(Boolean(data.virtualCalculator));
+      setAttemptBonusUnlock(data.conditionalBonusUnlock);
+      sectionSubmittedAtRef.current = {};
       const dur = data.durationSeconds || (meta.durationMinutes || 15) * 60;
       setTotalDurationSeconds(dur);
       setSecondsLeft(dur);
@@ -658,11 +703,14 @@ export default function QuizRunner({
     [activeQuestions, currentIdx]
   );
 
-  const handleSelectOption = (qId: string, optKey: string) => {
+  const handleSelectOption = (qId: string, val: StudentAnswerValue) => {
     if (lockedQuestionIds.includes(qId)) return;
     setAnswers((prev) => {
       const previousChoice = prev[qId];
-      if (previousChoice && previousChoice !== optKey) {
+      if (
+        previousChoice !== undefined &&
+        JSON.stringify(previousChoice) !== JSON.stringify(val)
+      ) {
         const existing = telemetryRef.current.get(qId) || {
           questionId: qId,
           timeSpentMs: 0,
@@ -673,7 +721,12 @@ export default function QuizRunner({
           answerChanges: existing.answerChanges + 1,
         });
       }
-      return { ...prev, [qId]: optKey };
+      if (val === undefined) {
+        const copy = { ...prev };
+        delete copy[qId];
+        return copy;
+      }
+      return { ...prev, [qId]: val };
     });
   };
 
@@ -1183,6 +1236,43 @@ export default function QuizRunner({
               />
             )}
 
+          {(attemptDeliveryMode === "CBT_NTA_PALETTE" ||
+            attemptDeliveryMode === "HYBRID" ||
+            attemptTimerMode === "SECTIONAL_LOCKED" ||
+            Boolean(attemptPassages && Object.keys(attemptPassages).length > 0) ||
+            attemptVirtualCalc ||
+            Boolean(attemptBonusUnlock) ||
+            activeQuestions.some(
+              (q) =>
+                q.cbtType === "MSQ" ||
+                q.cbtType === "NUMERICAL_VALUE" ||
+                Boolean(q.passageId)
+            )) ? (
+            <CbtExamPlayer
+              questions={activeQuestions}
+              sections={attemptSections}
+              passages={attemptPassages}
+              timerMode={attemptTimerMode}
+              sectionDeadlines={sectionDeadlines}
+              virtualCalculator={attemptVirtualCalc}
+              conditionalBonusUnlock={attemptBonusUnlock}
+              integrityConfig={activeConfig}
+              currentIdx={currentIdx}
+              answers={answers}
+              lockedQuestionIds={lockedQuestionIds}
+              secondsLeft={secondsLeft}
+              perQSecondsLeft={perQSecondsLeft}
+              locale={locale}
+              onChangeLocale={setLocale}
+              onNavigate={navigateToQuestion}
+              onUpdateAnswer={handleSelectOption}
+              onSectionExpired={(secId) => {
+                sectionSubmittedAtRef.current[secId] = new Date().toISOString();
+              }}
+              onSubmitExam={(markedIds) => void finalizeQuiz(false, markedIds)}
+              submitting={submitting}
+            />
+          ) : (
           <div className="space-y-4">
             {/* Question Number Palette */}
             <div className="rounded-lg border border-[#E2E8F0] bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900">
@@ -1395,6 +1485,7 @@ export default function QuizRunner({
               </div>
             </div>
           </div>
+          )}
         </ExamIntegrityGuard>
       )}
 
@@ -1451,6 +1542,40 @@ export default function QuizRunner({
               </div>
             </div>
 
+            {typeof latestEntry.passedQualifying === "boolean" && (
+              <div
+                className={`mt-4 rounded-md border px-3 py-2 text-xs font-bold ${
+                  latestEntry.passedQualifying
+                    ? "border-emerald-400/40 bg-emerald-500/20 text-emerald-200"
+                    : "border-red-400/40 bg-red-500/20 text-red-200"
+                }`}
+              >
+                Qualifying Status:{" "}
+                {latestEntry.passedQualifying
+                  ? "QUALIFIED"
+                  : `NOT QUALIFIED (Below ${meta.qualifyingPercent || 33}% cutoff)`}
+              </div>
+            )}
+
+            {Array.isArray(latestEntry.sectionBreakdown) &&
+              latestEntry.sectionBreakdown.length > 1 && (
+                <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  {latestEntry.sectionBreakdown.map((sec) => (
+                    <div
+                      key={sec.sectionId}
+                      className="flex items-center justify-between rounded bg-white/10 px-3 py-2 text-xs"
+                    >
+                      <span className="font-semibold text-slate-200">
+                        {sec.sectionName}
+                      </span>
+                      <span className="font-bold text-white">
+                        {sec.score}/{sec.maxScore} ({sec.correct}✓ {sec.wrong}✗)
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+
             <div className="mt-6 flex flex-wrap gap-3">
               <button
                 type="button"
@@ -1480,6 +1605,19 @@ export default function QuizRunner({
               )}
             </div>
           </div>
+
+          {/* ReScore-style Visual Performance Intelligence */}
+          <StudentAnalyticsCard
+            paperId={meta.paperId}
+            submission={latestEntry}
+            cohortSubmissions={leaderboard}
+            localPaper={
+              getSavedPapers().find((p) => p.id === meta.paperId) || null
+            }
+            locale={locale}
+            instituteName={toInstituteTitleCase(branding.instituteName)}
+            examTitle={branding.examTitle || meta.title}
+          />
 
           {/* Shared Live Leaderboard */}
           <div className="rounded-lg border border-[#E2E8F0] bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
@@ -1547,33 +1685,67 @@ export default function QuizRunner({
             </h3>
             {activeQuestions.map((q, idx) => {
               const sol = gradedSolutions.find((s) => s.id === q.id);
-              const chosen = sol?.chosenDisplayOption || answers[q.id];
+              const qCbtType = sol?.cbtType || q.cbtType || "MCQ";
+              const rawAns = answers[q.id];
+              const chosenStr =
+                sol?.chosenDisplayOption ||
+                (Array.isArray(rawAns)
+                  ? rawAns.join(", ")
+                  : rawAns !== undefined
+                  ? String(rawAns)
+                  : "");
+              const chosenArr = Array.isArray(rawAns)
+                ? rawAns
+                : sol?.chosenDisplayOption
+                ? sol.chosenDisplayOption.split(",").map((s) => s.trim()).filter(Boolean)
+                : [];
               const correctOpt = sol?.correctDisplayOption || "A";
+              const correctOpts =
+                sol?.correctDisplayOptions && sol.correctDisplayOptions.length > 0
+                  ? sol.correctDisplayOptions
+                  : [correctOpt];
               const isCorrect = Boolean(sol?.isCorrect);
+              const isPartial = Boolean(sol?.isPartial);
+              const hasAnswer = chosenStr.trim().length > 0;
 
               return (
                 <div
                   key={q.id}
                   className="rounded-lg border border-[#E2E8F0] bg-white p-4 dark:border-slate-800 dark:bg-slate-900"
                 >
-                  <div className="flex items-center justify-between mb-2">
-                    <span className="text-xs font-semibold text-[#0F172A] dark:text-white">
-                      {t.questionOf} {idx + 1}
-                    </span>
-                    {!chosen ? (
+                  <div className="flex items-center justify-between gap-2 mb-2">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-xs font-semibold text-[#0F172A] dark:text-white">
+                        {t.questionOf} {idx + 1}
+                      </span>
+                      {qCbtType !== "MCQ" && (
+                        <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-200">
+                          {qCbtType === "NUMERICAL_VALUE" ? "NUMERICAL" : "MSQ"}
+                        </span>
+                      )}
+                    </div>
+                    {!hasAnswer ? (
                       <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-100">
                         {t.skipped}
                       </span>
                     ) : isCorrect ? (
                       <span className="inline-flex items-center gap-1 rounded bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-800 border border-emerald-200 dark:border-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-200">
                         <CheckCircle2 className="h-3.5 w-3.5" />
-                        {t.correct} (+{sol?.marks || q.marks || positiveMark})
+                        {t.correct} (+{sol?.earnedScore ?? sol?.marks ?? q.marks ?? positiveMark})
+                      </span>
+                    ) : isPartial ? (
+                      <span className="inline-flex items-center gap-1 rounded bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800 border border-amber-200 dark:border-amber-700 dark:bg-amber-950/60 dark:text-amber-200">
+                        Partial (+{sol?.earnedScore ?? 0})
                       </span>
                     ) : (
                       <span className="inline-flex items-center gap-1 rounded bg-red-50 px-2 py-0.5 text-[11px] font-semibold text-red-800 border border-red-200 dark:border-red-700 dark:bg-red-950/60 dark:text-red-200">
                         <XCircle className="h-3.5 w-3.5" />
                         {t.wrong}{" "}
-                        {negativeMark > 0 ? `(-${negativeMark})` : ""}
+                        {typeof sol?.earnedScore === "number" && sol.earnedScore < 0
+                          ? `(${sol.earnedScore})`
+                          : negativeMark > 0
+                          ? `(-${negativeMark})`
+                          : ""}
                       </span>
                     )}
                   </div>
@@ -1605,37 +1777,82 @@ export default function QuizRunner({
                     </div>
                   )}
 
-                  <div className="mt-2.5 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-                    {(["A", "B", "C", "D"] as const).map((key) => {
-                      const isAns = correctOpt === key;
-                      const isChosenWrong = chosen === key && !isAns;
-                      const optLines = getOptionDisplayLines(q, key);
-                      return (
-                        <div
-                          key={key}
-                          className={`font-malayalam rounded border px-3 py-1.5 text-xs flex items-start gap-1 ${
-                            isAns
-                              ? "border-emerald-300 bg-emerald-50/70 font-semibold text-emerald-950 dark:border-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-100"
-                              : isChosenWrong
-                              ? "border-red-300 bg-red-50 text-red-900 dark:border-red-700 dark:bg-red-950/50 dark:text-red-100"
-                              : "border-[#E2E8F0] bg-[#F8FAFC] text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
-                          }`}
-                        >
-                          <span className="font-semibold shrink-0">({key})</span>
-                          <div className="min-w-0">
-                            <span className="block">
-                              <MathText text={optLines.primary} inline />
+                  {qCbtType === "NUMERICAL_VALUE" ? (
+                    <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      <div
+                        className={`rounded border px-3 py-2 text-xs ${
+                          !hasAnswer
+                            ? "border-[#E2E8F0] bg-[#F8FAFC] text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                            : isCorrect
+                            ? "border-emerald-300 bg-emerald-50/70 text-emerald-950 dark:border-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-100"
+                            : "border-red-300 bg-red-50 text-red-900 dark:border-red-700 dark:bg-red-950/50 dark:text-red-100"
+                        }`}
+                      >
+                        <span className="block text-[10px] font-semibold uppercase tracking-wide opacity-75">
+                          Your Answer
+                        </span>
+                        <span className="font-mono text-sm font-bold">
+                          {hasAnswer ? chosenStr : "Not Attempted"}
+                        </span>
+                      </div>
+                      <div className="rounded border border-emerald-300 bg-emerald-50/70 px-3 py-2 text-xs text-emerald-950 dark:border-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-100">
+                        <span className="block text-[10px] font-semibold uppercase tracking-wide opacity-75">
+                          Correct Answer
+                        </span>
+                        <span className="font-mono text-sm font-bold">
+                          {sol?.correctNumericAnswer
+                            ? `${sol.correctNumericAnswer.value}${
+                                sol.correctNumericAnswer.tolerance &&
+                                sol.correctNumericAnswer.tolerance > 0
+                                  ? ` (± ${sol.correctNumericAnswer.tolerance})`
+                                  : ""
+                              }`
+                            : sol?.correctDisplayOption || "—"}
+                        </span>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="mt-2.5 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                      {(["A", "B", "C", "D"] as const).map((key) => {
+                        const isAns =
+                          qCbtType === "MSQ"
+                            ? correctOpts.includes(key)
+                            : correctOpt === key;
+                        const isChosen =
+                          qCbtType === "MSQ"
+                            ? chosenArr.includes(key)
+                            : chosenStr === key;
+                        const isChosenWrong = isChosen && !isAns;
+                        const optLines = getOptionDisplayLines(q, key);
+                        return (
+                          <div
+                            key={key}
+                            className={`font-malayalam rounded border px-3 py-1.5 text-xs flex items-start gap-1 ${
+                              isAns
+                                ? "border-emerald-300 bg-emerald-50/70 font-semibold text-emerald-950 dark:border-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-100"
+                                : isChosenWrong
+                                ? "border-red-300 bg-red-50 text-red-900 dark:border-red-700 dark:bg-red-950/50 dark:text-red-100"
+                                : "border-[#E2E8F0] bg-[#F8FAFC] text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                            }`}
+                          >
+                            <span className="font-semibold shrink-0">
+                              ({key}){isChosen ? " ✓" : ""}
                             </span>
-                            {optLines.secondary && (
-                              <span className="block font-sans text-[11px] font-normal opacity-90">
-                                <MathText text={optLines.secondary} inline />
+                            <div className="min-w-0">
+                              <span className="block">
+                                <MathText text={optLines.primary} inline />
                               </span>
-                            )}
+                              {optLines.secondary && (
+                                <span className="block font-sans text-[11px] font-normal opacity-90">
+                                  <MathText text={optLines.secondary} inline />
+                                </span>
+                              )}
+                            </div>
                           </div>
-                        </div>
-                      );
-                    })}
-                  </div>
+                        );
+                      })}
+                    </div>
+                  )}
 
                   {sol && (
                     <div className="font-malayalam mt-2.5 rounded-md bg-[#F8FAFC] p-2.5 text-xs text-slate-700 border border-[#E2E8F0] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100">

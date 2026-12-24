@@ -6,6 +6,13 @@ import {
 } from "@/lib/exam-integrity";
 import { maskPhoneNumber } from "@/lib/firestore-service";
 import {
+  isSectionSubmissionExpired,
+  numberToRational,
+  ScorableQuestionInput,
+  scoreExamExact,
+  StudentAnswerValue,
+} from "@/lib/scoring-engine";
+import {
   checkServerDuplicateRegister,
   getServerAttemptSession,
   loadExamAuthoritativeOnServer,
@@ -17,6 +24,7 @@ import {
   OptionKey,
   QuestionTelemetryItem,
   Submission,
+  SubmissionQuestionAttempt,
 } from "@/types/schema";
 
 interface SubmitQuizPayload {
@@ -26,7 +34,9 @@ interface SubmitQuizPayload {
   studentName?: string;
   registerNumber?: string;
   phone?: string;
-  answers?: Record<string, string>;
+  answers?: Record<string, StudentAnswerValue>;
+  sectionSubmittedAt?: Record<string, string>;
+  markedForReviewIds?: string[];
   questionTelemetry?: QuestionTelemetryItem[];
   violations?: IntegrityViolationEvent[];
   autoSubmittedByViolation?: boolean;
@@ -143,6 +153,26 @@ export async function POST(request: NextRequest) {
     }
   }
 
+  // Enforce SECTIONAL_LOCKED deadline validation per section
+  const expiredSectionIds: string[] = [];
+  if (
+    exam.timerMode === "SECTIONAL_LOCKED" &&
+    attempt?.sectionDeadlines &&
+    payload.sectionSubmittedAt
+  ) {
+    for (const [secId, deadlineIso] of Object.entries(
+      attempt.sectionDeadlines
+    )) {
+      const submittedAtIso = payload.sectionSubmittedAt[secId];
+      if (
+        submittedAtIso &&
+        isSectionSubmissionExpired(submittedAtIso, deadlineIso, 15_000)
+      ) {
+        expiredSectionIds.push(secId);
+      }
+    }
+  }
+
   const seedKey = `${paperId}::${normReg}`;
   const { publicQuestions, optionDisplayToCanonical } = buildStudentExamVariant(
     exam.publicQuestions,
@@ -151,29 +181,20 @@ export async function POST(request: NextRequest) {
   );
 
   const submittedAnswers = payload.answers || {};
-  let correctCount = 0;
-  let wrongCount = 0;
-  let skippedCount = 0;
-  let totalMaxScore = 0;
-  let earnedScore = 0;
-  const correctQuestionIds = new Set<string>();
+  const sectionMap = new Map(
+    (exam.sections || []).map((s) => [s.id, s])
+  );
+  const defaultNegRational = numberToRational(exam.negativeMark || 0);
 
-  const detailedSolutions: Array<{
-    id: string;
-    chosenDisplayOption?: string;
-    correctDisplayOption: string;
-    isCorrect: boolean;
-    marks: number;
-    explanation: string;
-    explanation_ml?: string;
-    explanation_en?: string;
-    solution_steps?: string[];
-  }> = [];
-
-  for (const q of publicQuestions) {
+  // Map student displayed options back to canonical option keys before exact rational scoring
+  const canonicalAnswers: Record<string, StudentAnswerValue> = {};
+  const scorableInputs: ScorableQuestionInput[] = publicQuestions.map((q) => {
     const keyInfo = exam.answerKeys[q.id];
-    const marks = keyInfo?.marks || q.marks || exam.positiveMark || 1;
-    totalMaxScore += marks;
+    const secCfg = (q.sectionId || keyInfo?.sectionId)
+      ? sectionMap.get(q.sectionId || keyInfo?.sectionId || "")
+      : undefined;
+    const cbtType =
+      keyInfo?.cbtType || q.cbtType || secCfg?.questionType || "MCQ";
 
     const remap = optionDisplayToCanonical[q.id] || {
       A: "A",
@@ -181,43 +202,128 @@ export async function POST(request: NextRequest) {
       C: "C",
       D: "D",
     };
-    const canonicalCorrect = (keyInfo?.correctAnswer || "A")
-      .trim()
-      .toUpperCase() as OptionKey;
 
-    // Reverse-map canonical correct letter back to what was displayed to THIS student
-    const correctDisplayLetter =
-      (["A", "B", "C", "D"] as OptionKey[]).find(
-        (disp) => remap[disp] === canonicalCorrect
-      ) || canonicalCorrect;
-
-    const rawChosen = (submittedAnswers[q.id] || "").trim().toUpperCase();
-    const isChosenValid =
-      rawChosen === "A" ||
-      rawChosen === "B" ||
-      rawChosen === "C" ||
-      rawChosen === "D";
-
-    const chosenCanonical = isChosenValid ? remap[rawChosen as OptionKey] : "";
-    const isCorrect = Boolean(isChosenValid && chosenCanonical === canonicalCorrect);
-
-    if (!isChosenValid) {
-      skippedCount++;
-    } else if (isCorrect) {
-      correctCount++;
-      earnedScore += marks;
-      correctQuestionIds.add(q.id);
+    const rawAns = submittedAnswers[q.id];
+    if (cbtType === "NUMERICAL_VALUE") {
+      canonicalAnswers[q.id] = rawAns;
+    } else if (cbtType === "MSQ") {
+      const rawArr = Array.isArray(rawAns)
+        ? rawAns
+        : typeof rawAns === "string" && rawAns.trim()
+        ? rawAns.split(",").map((s) => s.trim())
+        : [];
+      canonicalAnswers[q.id] = rawArr
+        .map((disp) => disp.trim().toUpperCase())
+        .filter((d): d is OptionKey => ["A", "B", "C", "D"].includes(d))
+        .map((d) => remap[d]);
     } else {
-      wrongCount++;
-      earnedScore -= exam.negativeMark;
+      const disp =
+        typeof rawAns === "string" ? rawAns.trim().toUpperCase() : "";
+      canonicalAnswers[q.id] = ["A", "B", "C", "D"].includes(disp)
+        ? remap[disp as OptionKey]
+        : undefined;
     }
 
-    detailedSolutions.push({
+    const marksPerCorrect =
+      keyInfo?.marks || secCfg?.marksPerCorrect || q.marks || exam.positiveMark || 1;
+    const penaltyNum =
+      typeof keyInfo?.penaltyNum === "number"
+        ? keyInfo.penaltyNum
+        : typeof secCfg?.penaltyNum === "number"
+        ? secCfg.penaltyNum
+        : defaultNegRational.num;
+    const penaltyDen =
+      typeof keyInfo?.penaltyDen === "number" && keyInfo.penaltyDen > 0
+        ? keyInfo.penaltyDen
+        : typeof secCfg?.penaltyDen === "number" && secCfg.penaltyDen > 0
+        ? secCfg.penaltyDen
+        : defaultNegRational.den;
+
+    return {
       id: q.id,
-      chosenDisplayOption: isChosenValid ? rawChosen : undefined,
-      correctDisplayOption: correctDisplayLetter,
-      isCorrect,
-      marks,
+      cbtType,
+      sectionId: q.sectionId || keyInfo?.sectionId,
+      marksPerCorrect,
+      penaltyNum,
+      penaltyDen,
+      msqScoring: keyInfo?.msqScoring || secCfg?.msqScoring,
+      correctOption: keyInfo?.correctAnswer || "A",
+      correctOptions: keyInfo?.correctOptions,
+      numericalAnswer: keyInfo?.numericalAnswer,
+    };
+  });
+
+  const exactResult = scoreExamExact({
+    questions: scorableInputs,
+    answers: canonicalAnswers,
+    sections: exam.sections,
+    qualifyingPercent: exam.qualifyingPercent,
+    expiredSectionIds,
+  });
+
+  const correctQuestionIds = new Set<string>(
+    Object.values(exactResult.outcomesByQuestion)
+      .filter((o) => o.status === "correct")
+      .map((o) => o.questionId)
+  );
+
+  const detailedSolutions = publicQuestions.map((q) => {
+    const keyInfo = exam.answerKeys[q.id];
+    const outcome = exactResult.outcomesByQuestion[q.id];
+    const cbtType = keyInfo?.cbtType || q.cbtType || "MCQ";
+    const remap = optionDisplayToCanonical[q.id] || {
+      A: "A",
+      B: "B",
+      C: "C",
+      D: "D",
+    };
+
+    const rawAns = submittedAnswers[q.id];
+    let correctDisplayOption = (keyInfo?.correctAnswer || "A")
+      .trim()
+      .toUpperCase();
+    let correctDisplayOptions: string[] | undefined;
+
+    if (cbtType === "MCQ") {
+      const canonicalCorrect = correctDisplayOption as OptionKey;
+      correctDisplayOption =
+        (["A", "B", "C", "D"] as OptionKey[]).find(
+          (disp) => remap[disp] === canonicalCorrect
+        ) || canonicalCorrect;
+    } else if (cbtType === "MSQ") {
+      const canonList = (keyInfo?.correctOptions || [correctDisplayOption]).map(
+        (s) => s.trim().toUpperCase()
+      );
+      correctDisplayOptions = canonList.map(
+        (c) =>
+          (["A", "B", "C", "D"] as OptionKey[]).find((d) => remap[d] === c) ||
+          c
+      );
+      correctDisplayOption = correctDisplayOptions.join(", ");
+    } else if (cbtType === "NUMERICAL_VALUE") {
+      correctDisplayOption =
+        typeof keyInfo?.numericalAnswer?.value === "number"
+          ? String(keyInfo.numericalAnswer.value)
+          : keyInfo?.correctAnswer || "";
+    }
+
+    return {
+      id: q.id,
+      cbtType,
+      chosenDisplayOption: Array.isArray(rawAns)
+        ? rawAns.join(", ")
+        : rawAns !== undefined && rawAns !== null
+        ? String(rawAns)
+        : undefined,
+      correctDisplayOption,
+      ...(correctDisplayOptions ? { correctDisplayOptions } : {}),
+      ...(keyInfo?.numericalAnswer
+        ? { correctNumericAnswer: keyInfo.numericalAnswer }
+        : {}),
+      isCorrect: outcome?.status === "correct",
+      isPartial: outcome?.status === "partial",
+      earnedScore: outcome?.earnedScore ?? 0,
+      marks: outcome?.maxScore ?? keyInfo?.marks ?? q.marks ?? 1,
       explanation: keyInfo?.explanation || "",
       ...(keyInfo?.explanation_ml
         ? { explanation_ml: keyInfo.explanation_ml }
@@ -228,12 +334,49 @@ export async function POST(request: NextRequest) {
       ...(Array.isArray(keyInfo?.solution_steps)
         ? { solution_steps: keyInfo.solution_steps }
         : {}),
-    });
-  }
+    };
+  });
 
   const telemetry = Array.isArray(payload.questionTelemetry)
     ? payload.questionTelemetry
     : [];
+
+  const telemetryMap = new Map<string, QuestionTelemetryItem>(
+    telemetry.map((t) => [t.questionId, t])
+  );
+
+  const questionAttempts: SubmissionQuestionAttempt[] = publicQuestions.map(
+    (q, orderIdx) => {
+      const outcome = exactResult.outcomesByQuestion[q.id];
+      const keyInfo = exam.answerKeys[q.id];
+      const cbtType = keyInfo?.cbtType || q.cbtType || "MCQ";
+      const canonicalChosen = canonicalAnswers[q.id];
+      const t = telemetryMap.get(q.id);
+      const chosenVal =
+        canonicalChosen === undefined || canonicalChosen === null
+          ? undefined
+          : Array.isArray(canonicalChosen)
+          ? canonicalChosen
+          : String(canonicalChosen);
+
+      return {
+        qId: q.id,
+        questionOrder: orderIdx + 1,
+        ...(q.sectionId || keyInfo?.sectionId
+          ? { sectionId: q.sectionId || keyInfo?.sectionId }
+          : {}),
+        cbtType,
+        ...(chosenVal !== undefined ? { chosen: chosenVal } : {}),
+        correct: outcome?.status === "correct",
+        ...(outcome?.status === "partial" ? { isPartial: true } : {}),
+        ...(outcome?.status === "skipped" ? { skipped: true } : {}),
+        earned: outcome?.earnedScore ?? 0,
+        maxMarks: outcome?.maxScore ?? keyInfo?.marks ?? q.marks ?? 1,
+        timeSpentMs: Math.max(0, Math.round(t?.timeSpentMs || 0)),
+        changes: Math.max(0, Math.round(t?.answerChanges || 0)),
+      };
+    }
+  );
 
   const integrityAudit = computeIntegrityAuditSummary({
     mode: config.mode,
@@ -259,16 +402,33 @@ export async function POST(request: NextRequest) {
     name: studentName,
     phone: cleanPhone,
     maskedPhone: cleanPhone ? maskPhoneNumber(cleanPhone) : "—",
-    score: Number(earnedScore.toFixed(2)),
-    maxScore: Number(totalMaxScore.toFixed(2)),
-    correctCount,
-    wrongCount,
-    skippedCount,
+    score: exactResult.score,
+    maxScore: exactResult.maxScore,
+    correctCount: exactResult.correctCount,
+    wrongCount: exactResult.wrongCount,
+    skippedCount: exactResult.skippedCount,
     timeTakenSeconds: serverTimeTakenSeconds,
     submittedAt: new Date(nowMs).toISOString(),
     pattern: exam.courseName || exam.pattern,
+    courseId: exam.courseId,
+    ...(exam.batchId || exam.batchCode
+      ? { batchId: exam.batchId || exam.batchCode }
+      : {}),
+    ...(exam.branchId ? { branchId: exam.branchId } : {}),
+    ...(exam.facultyId ? { facultyId: exam.facultyId } : {}),
+    ...(exam.facultyName ? { facultyName: exam.facultyName } : {}),
+    ...(typeof exactResult.passedQualifying === "boolean"
+      ? { passedQualifying: exactResult.passedQualifying }
+      : {}),
+    ...(exactResult.sectionBreakdown.length > 0
+      ? { sectionBreakdown: exactResult.sectionBreakdown }
+      : {}),
+    ...(Array.isArray(payload.markedForReviewIds)
+      ? { markedForReviewIds: payload.markedForReviewIds }
+      : {}),
     integrityAudit,
     questionTelemetry: telemetry,
+    questionAttempts,
   };
 
   const { duplicateError, savedToCloud } = await saveServerSubmission(
@@ -286,6 +446,7 @@ export async function POST(request: NextRequest) {
   return NextResponse.json({
     submission,
     detailedSolutions,
+    expiredSectionIds,
     savedToCloud,
   });
 }

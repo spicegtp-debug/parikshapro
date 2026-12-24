@@ -129,6 +129,10 @@ export function stripQuestionSecrets(q: QuestionItem): PublicQuizQuestion {
     question: q.question,
     options: { ...q.options },
     questionType: q.questionType || "mcq",
+    ...(q.cbtType ? { cbtType: q.cbtType } : {}),
+    ...(q.sectionId ? { sectionId: q.sectionId } : {}),
+    ...(q.passageId ? { passageId: q.passageId } : {}),
+    ...(q.isBonus ? { isBonus: q.isBonus } : {}),
     marks: q.marks,
     ...(q.diagram_data_url ? { diagram_data_url: q.diagram_data_url } : {}),
     ...(q.has_diagram ? { has_diagram: q.has_diagram } : {}),
@@ -148,6 +152,15 @@ export function extractPaperAnswerKeys(
       correctAnswer: q.correctAnswer,
       marks: q.marks || paper.markingScheme?.positiveMark || paper.positiveMark || 1,
       questionType: q.questionType || "mcq",
+      ...(q.cbtType ? { cbtType: q.cbtType } : {}),
+      ...(Array.isArray(q.correctOptions)
+        ? { correctOptions: [...q.correctOptions] }
+        : {}),
+      ...(q.numericalAnswer ? { numericalAnswer: { ...q.numericalAnswer } } : {}),
+      ...(q.sectionId ? { sectionId: q.sectionId } : {}),
+      ...(typeof q.penaltyNum === "number" ? { penaltyNum: q.penaltyNum } : {}),
+      ...(typeof q.penaltyDen === "number" ? { penaltyDen: q.penaltyDen } : {}),
+      ...(q.msqScoring ? { msqScoring: q.msqScoring } : {}),
       explanation: q.explanation || "",
       ...(q.explanation_ml ? { explanation_ml: q.explanation_ml } : {}),
       ...(q.explanation_en ? { explanation_en: q.explanation_en } : {}),
@@ -167,7 +180,7 @@ export interface StudentVariantResult {
 }
 
 /**
- * Deterministically samples (optional question pool) and shuffles questions & MCQ options
+ * Deterministically samples (optional question pool) and shuffles questions & MCQ/MSQ options
  * for a specific student attempt without exposing any answer keys.
  */
 export function buildStudentExamVariant(
@@ -175,8 +188,15 @@ export function buildStudentExamVariant(
   seedKey: string,
   config: ExamIntegrityConfig
 ): StudentVariantResult {
-  const mcqOnly = questions.filter((q) => (q.questionType || "mcq") === "mcq");
-  let workingList = [...mcqOnly];
+  const onlineEligible = questions.filter((q) => {
+    const cbt = (q as QuestionItem).cbtType;
+    return (
+      (q.questionType || "mcq") === "mcq" ||
+      cbt === "MSQ" ||
+      cbt === "NUMERICAL_VALUE"
+    );
+  });
+  let workingList = [...onlineEligible];
 
   if (
     typeof config.questionPoolSize === "number" &&
@@ -198,7 +218,7 @@ export function buildStudentExamVariant(
 
   const publicQuestions: PublicQuizQuestion[] = workingList.map((rawQ) => {
     const baseQ = stripQuestionSecrets(rawQ as QuestionItem);
-    if (!config.shuffleOptions) {
+    if (!config.shuffleOptions || baseQ.cbtType === "NUMERICAL_VALUE") {
       optionDisplayToCanonical[baseQ.id] = {
         A: "A",
         B: "B",

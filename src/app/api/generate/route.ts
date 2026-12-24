@@ -18,6 +18,7 @@ import { assessOcrTextQuality } from "@/lib/ocr-quality";
 import { checkAndConsumeDemoQuota } from "@/lib/rate-limit";
 import { evaluateTrialSubscription } from "@/lib/trial";
 import {
+  CbtQuestionType,
   ExamLanguage,
   ExamPattern,
   InstituteSubscription,
@@ -49,6 +50,7 @@ interface GeneratePayload {
   subjectMode?: SubjectMode;
   difficultyMix?: QuizDifficultyMix;
   quizQuestionStyles?: SelectiveQuizFormat[];
+  cbtQuestionTypes?: CbtQuestionType[];
   instituteId?: string;
   email?: string;
   subscription?: Partial<InstituteSubscription>;
@@ -331,6 +333,18 @@ function sanitizeQuestions(
       ? rawType
       : allowedFormats[i % allowedFormats.length] || "mcq";
 
+    const rawCbtType = String(item.cbtType || "")
+      .trim()
+      .toUpperCase();
+    const cbtType: CbtQuestionType | undefined =
+      rawCbtType === "NUMERICAL_VALUE"
+        ? "NUMERICAL_VALUE"
+        : rawCbtType === "MSQ"
+        ? "MSQ"
+        : questionType === "mcq"
+        ? "MCQ"
+        : undefined;
+
     const optsMl = toStringArray4(item.options_ml);
     const optsEn = toStringArray4(item.options_en);
     const hasPairedOpts =
@@ -346,8 +360,97 @@ function sanitizeQuestions(
     let correctAnswer = "";
     let verifiedLetter: OptionKey | undefined;
     let verifiedOptionText = correctOptionText;
+    let verifiedCorrectOptions: OptionKey[] | undefined;
+    let parsedNumericalAnswer:
+      | { value: number; tolerance?: number; isIntegerOnly?: boolean }
+      | undefined;
 
-    if (questionType === "mcq") {
+    if (cbtType === "NUMERICAL_VALUE") {
+      options = { A: "", B: "", C: "", D: "" };
+      const rawNumObj =
+        item.numericalAnswer && typeof item.numericalAnswer === "object"
+          ? (item.numericalAnswer as Record<string, unknown>)
+          : null;
+      const candidateVal =
+        typeof rawNumObj?.value === "number" && Number.isFinite(rawNumObj.value)
+          ? rawNumObj.value
+          : Number(
+              String(
+                correctOptionText ||
+                  item.answer ||
+                  item.correctAnswer ||
+                  ""
+              ).replace(/[^0-9.+-]/g, "")
+            );
+      if (!Number.isFinite(candidateVal)) {
+        console.warn(
+          `[/api/generate] Rejected NUMERICAL_VALUE Q${i + 1}: invalid numeric answer.`
+        );
+        continue;
+      }
+      const tolerance =
+        typeof rawNumObj?.tolerance === "number" &&
+        Number.isFinite(rawNumObj.tolerance) &&
+        rawNumObj.tolerance >= 0
+          ? rawNumObj.tolerance
+          : 0;
+      const isIntegerOnly =
+        typeof rawNumObj?.isIntegerOnly === "boolean"
+          ? rawNumObj.isIntegerOnly
+          : Number.isInteger(candidateVal);
+      parsedNumericalAnswer = {
+        value: candidateVal,
+        tolerance,
+        isIntegerOnly,
+      };
+      correctAnswer = String(candidateVal);
+      verifiedOptionText = correctAnswer;
+    } else if (cbtType === "MSQ") {
+      if (hasPairedOpts) {
+        options = {
+          A: formatPairedText(optsMl[0], optsEn[0]),
+          B: formatPairedText(optsMl[1], optsEn[1]),
+          C: formatPairedText(optsMl[2], optsEn[2]),
+          D: formatPairedText(optsMl[3], optsEn[3]),
+        };
+      } else if (singleOpts.every(Boolean)) {
+        options = {
+          A: singleOpts[0],
+          B: singleOpts[1],
+          C: singleOpts[2],
+          D: singleOpts[3],
+        };
+      } else {
+        console.warn(
+          `[/api/generate] Rejected MSQ Q${i + 1}: incomplete options[0..3].`
+        );
+        continue;
+      }
+      const rawKeys = Array.isArray(item.correctOptions)
+        ? item.correctOptions
+        : String(item.answer_letter || item.correctAnswer || correctOptionText)
+            .toUpperCase()
+            .split(/[\s,;/]+/);
+      const cleanKeys = Array.from(
+        new Set(
+          rawKeys
+            .map((k) => String(k).trim().toUpperCase())
+            .filter((k): k is OptionKey =>
+              OPTION_LETTERS.includes(k as OptionKey)
+            )
+        )
+      ).sort();
+      if (cleanKeys.length === 0) {
+        console.warn(
+          `[/api/generate] Rejected MSQ Q${i + 1}: no valid correctOptions.`
+        );
+        continue;
+      }
+      verifiedCorrectOptions = cleanKeys;
+      verifiedLetter = cleanKeys[0];
+      correctAnswer = cleanKeys[0];
+      verifiedOptionText = cleanKeys.join(", ");
+    } else if (questionType === "mcq") {
       if (hasPairedOpts) {
         const distinctCheck = new Set(
           optsEn.map((o) => normalizeOptionForMatch(o))
@@ -487,13 +590,16 @@ function sanitizeQuestions(
       correctAnswer,
       explanation,
       questionType,
+      ...(cbtType ? { cbtType } : {}),
+      ...(verifiedCorrectOptions ? { correctOptions: verifiedCorrectOptions } : {}),
+      ...(parsedNumericalAnswer ? { numericalAnswer: parsedNumericalAnswer } : {}),
       marks,
       ...(sourceFact ? { source_fact: sourceFact } : {}),
       ...(verifiedOptionText ? { correct_option_text: verifiedOptionText } : {}),
       ...(verifiedLetter ? { answer_letter: verifiedLetter } : {}),
       ...(solutionSteps.length > 0 ? { solution_steps: solutionSteps } : {}),
       ...(qMl && qEn ? { question_ml: qMl, question_en: qEn } : {}),
-      ...(questionType === "mcq" && hasPairedOpts
+      ...(questionType === "mcq" && cbtType !== "NUMERICAL_VALUE" && hasPairedOpts
         ? { options_ml: optsMl, options_en: optsEn }
         : {}),
       ...(qMl && qEn ? { answer: correctAnswer } : {}),
@@ -959,6 +1065,7 @@ async function generateBatch({
   subjectMode,
   difficultyMix,
   quizQuestionStyles,
+  cbtQuestionTypes,
   allowedFormats,
   marksPerType,
   totalMarks,
@@ -973,6 +1080,7 @@ async function generateBatch({
   subjectMode: SubjectMode;
   difficultyMix?: QuizDifficultyMix;
   quizQuestionStyles?: SelectiveQuizFormat[];
+  cbtQuestionTypes?: CbtQuestionType[];
   allowedFormats: QuestionType[];
   marksPerType: Partial<Record<QuestionType, number>>;
   totalMarks?: number;
@@ -1052,6 +1160,25 @@ async function generateBatch({
         .map((s) => labels[s] || s)
         .join(", ")}] keeping questionType="mcq".`
     );
+  }
+  if (Array.isArray(cbtQuestionTypes) && cbtQuestionTypes.length > 0) {
+    const wantsMsq = cbtQuestionTypes.includes("MSQ");
+    const wantsNum = cbtQuestionTypes.includes("NUMERICAL_VALUE");
+    if (wantsMsq || wantsNum) {
+      const parts: string[] = [];
+      if (cbtQuestionTypes.includes("MCQ")) parts.push(`"MCQ" (single answer)`);
+      if (wantsMsq) {
+        parts.push(
+          `"MSQ" (multiple correct options: set "cbtType":"MSQ", "correctOptions":["A","C"] with 2-3 correct letters, and "correct_option_text":"A, C")`
+        );
+      }
+      if (wantsNum) {
+        parts.push(
+          `"NUMERICAL_VALUE" (NAT/NVT/TITA numeric answer: set "cbtType":"NUMERICAL_VALUE", "options":[], "numericalAnswer":{"value":12.5,"tolerance":0.1,"isIntegerOnly":false}, and "correct_option_text":"12.5")`
+        );
+      }
+      styleGuideParts.push(`CBT QUESTION TYPES: Mix across ${parts.join("; ")}.`);
+    }
   }
   const selectiveStyleNote =
     styleGuideParts.length > 0 ? ` ${styleGuideParts.join(" ")}` : "";
@@ -1248,6 +1375,12 @@ export async function POST(request: NextRequest) {
         language: normalizeLanguage(json.language),
         courseId: resolveCourseId(json.courseId, json.pattern),
         pattern: typeof json.pattern === "string" ? json.pattern : "",
+        quizQuestionStyles: Array.isArray(json.quizQuestionStyles)
+          ? json.quizQuestionStyles
+          : undefined,
+        cbtQuestionTypes: Array.isArray(json.cbtQuestionTypes)
+          ? json.cbtQuestionTypes
+          : undefined,
         instituteId:
           typeof json.instituteId === "string" ? json.instituteId.trim() : "",
         email: typeof json.email === "string" ? json.email.trim() : "",
@@ -1316,6 +1449,12 @@ export async function POST(request: NextRequest) {
   const difficultyMix = payload.difficultyMix;
   const quizQuestionStyles = Array.isArray(payload.quizQuestionStyles)
     ? payload.quizQuestionStyles
+    : undefined;
+  const cbtQuestionTypes = Array.isArray(payload.cbtQuestionTypes)
+    ? payload.cbtQuestionTypes.filter(
+        (t): t is CbtQuestionType =>
+          t === "MCQ" || t === "MSQ" || t === "NUMERICAL_VALUE"
+      )
     : undefined;
   const subjectMode: SubjectMode =
     payload.subjectMode === "pcm_numerical" ||
@@ -1505,6 +1644,7 @@ export async function POST(request: NextRequest) {
         subjectMode,
         difficultyMix,
         quizQuestionStyles,
+        cbtQuestionTypes,
         allowedFormats,
         marksPerType,
         totalMarks,

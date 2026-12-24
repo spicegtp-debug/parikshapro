@@ -10,6 +10,7 @@ import {
   Copy,
   Download,
   Edit3,
+  FileSpreadsheet,
   FileText,
   Loader2,
   MoreVertical,
@@ -71,6 +72,7 @@ interface MoreMenuProps {
   onDuplicate: (paper: Paper) => void;
   onToggleArchive: (paper: Paper) => void;
   onDownloadKey: (paper: Paper) => void;
+  onExportLms?: (paper: Paper) => void;
   onRequestDelete: (paper: Paper) => void;
   buttonClassName?: string;
 }
@@ -81,6 +83,7 @@ export function PaperMoreMenuButton({
   onDuplicate,
   onToggleArchive,
   onDownloadKey,
+  onExportLms,
   onRequestDelete,
   buttonClassName = "",
 }: MoreMenuProps) {
@@ -198,6 +201,21 @@ export function PaperMoreMenuButton({
               )}
             </button>
 
+            {paper.questions.length > 0 && onExportLms && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setOpen(false);
+                  onExportLms(paper);
+                }}
+                className="flex min-h-[38px] w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs font-medium text-[#0F172A] hover:bg-slate-50 dark:text-slate-100 dark:hover:bg-slate-800"
+              >
+                <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                Export to Your App / LMS
+              </button>
+            )}
+
             {paper.questions.length > 0 && (
               <button
                 type="button"
@@ -244,6 +262,7 @@ interface PrimaryActionsProps {
   onDuplicate: (paper: Paper) => void;
   onToggleArchive: (paper: Paper) => void;
   onDownloadKey: (paper: Paper) => void;
+  onExportLms?: (paper: Paper) => void;
   onRequestDelete: (paper: Paper) => void;
 }
 
@@ -257,6 +276,7 @@ export function PaperPrimaryActionsBar({
   onDuplicate,
   onToggleArchive,
   onDownloadKey,
+  onExportLms,
   onRequestDelete,
 }: PrimaryActionsProps) {
   return (
@@ -319,6 +339,7 @@ export function PaperPrimaryActionsBar({
         onDuplicate={onDuplicate}
         onToggleArchive={onToggleArchive}
         onDownloadKey={onDownloadKey}
+        onExportLms={onExportLms}
         onRequestDelete={onRequestDelete}
       />
     </div>

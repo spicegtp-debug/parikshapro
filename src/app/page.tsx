@@ -5,11 +5,13 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   Building2,
+  Check,
   ClipboardCheck,
   Download,
   Eye,
   FileText,
   Layers,
+  Link2,
   ListChecks,
   Plus,
   RotateCcw,
@@ -17,6 +19,7 @@ import {
 } from "lucide-react";
 import AppShell from "@/components/AppShell";
 import BrandingModal from "@/components/BrandingModal";
+import LmsExportModal from "@/components/LmsExportModal";
 import MathText from "@/components/MathText";
 import NavigationTiles from "@/components/NavigationTiles";
 import {
@@ -28,11 +31,18 @@ import {
 } from "@/components/PaperActionsControl";
 import { downloadRankListCsv } from "@/lib/csv";
 import {
+  getVisiblePresetsForInstitute,
+  hasUnconfiguredCourseScope,
+  paperMatchesCourseFilter,
+} from "@/lib/course-scope";
+import {
   deletePaperFromFirestoreAndLocal,
   subscribeToPaperSubmissions,
+  syncInstituteToFirestore,
   syncPaperToFirestore,
 } from "@/lib/firestore-service";
 import {
+  DEFAULT_INSTITUTE,
   DEFAULT_SAMPLE_PAPER,
   SAMPLE_LEADERBOARD,
   SAMPLE_PSC_MALAYALAM_QUESTIONS,
@@ -40,6 +50,7 @@ import {
 import { buildShareableQuizUrl } from "@/lib/share";
 import {
   duplicateSavedPaper,
+  getActiveInstitute,
   getActivePaper,
   getBranding,
   getSavedPapers,
@@ -47,9 +58,10 @@ import {
   saveActivePaper,
   savePaperToHistory,
   updateSavedPaper,
+  upsertInstituteLocal,
 } from "@/lib/storage";
 import { UI_STRINGS, useUiLocale } from "@/lib/ui-i18n";
-import { ExamPaper, LeaderboardEntry } from "@/types/pariksha";
+import { ExamPaper, Institute, LeaderboardEntry } from "@/types/pariksha";
 
 function formatMmSs(seconds: number): string {
   const mins = Math.floor(seconds / 60);
@@ -77,9 +89,14 @@ export default function HomePage() {
   const [showArchived, setShowArchived] = useState(false);
   const [renameTarget, setRenameTarget] = useState<ExamPaper | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<ExamPaper | null>(null);
+  const [exportTarget, setExportTarget] = useState<ExamPaper | null>(null);
   const [deletingPaper, setDeletingPaper] = useState(false);
   const [toastMsg, setToastMsg] = useState("");
   const [workspaceReady, setWorkspaceReady] = useState(false);
+  const [activeInstitute, setActiveInstitute] =
+    useState<Institute>(DEFAULT_INSTITUTE);
+  const [courseFilter, setCourseFilter] = useState<string>("all");
+  const [copiedCourseLink, setCopiedCourseLink] = useState(false);
   const [locale] = useUiLocale();
   const t = UI_STRINGS[locale].home;
 
@@ -98,6 +115,7 @@ export default function HomePage() {
         return;
       }
       setWorkspaceReady(true);
+      setActiveInstitute(getActiveInstitute());
       const papers = getSavedPapers();
       const active = getActivePaper();
       setSavedPapers(papers);
@@ -109,12 +127,14 @@ export default function HomePage() {
     const raf = requestAnimationFrame(checkAndSync);
     window.addEventListener("parikshapro-paper-updated", checkAndSync);
     window.addEventListener("parikshapro-papers-updated", checkAndSync);
+    window.addEventListener("parikshapro-institutes-updated", checkAndSync);
     window.addEventListener("parikshapro-workspace-updated", checkAndSync);
     window.addEventListener("storage", checkAndSync);
     return () => {
       cancelAnimationFrame(raf);
       window.removeEventListener("parikshapro-paper-updated", checkAndSync);
       window.removeEventListener("parikshapro-papers-updated", checkAndSync);
+      window.removeEventListener("parikshapro-institutes-updated", checkAndSync);
       window.removeEventListener("parikshapro-workspace-updated", checkAndSync);
       window.removeEventListener("storage", checkAndSync);
     };
@@ -230,9 +250,29 @@ export default function HomePage() {
   };
 
   const archivedCount = savedPapers.filter((p) => p.isPublished === false).length;
-  const visiblePapers = showArchived
+  const visiblePresets = getVisiblePresetsForInstitute(activeInstitute, false);
+  const basePapers = showArchived
     ? savedPapers
     : savedPapers.filter((p) => p.isPublished !== false);
+  const visiblePapers =
+    courseFilter === "all"
+      ? basePapers
+      : basePapers.filter((p) => paperMatchesCourseFilter(p, courseFilter));
+
+  const handleCopyCourseQuizLink = async (courseId: string) => {
+    if (typeof window === "undefined") return;
+    const url = `${window.location.origin}/quiz?course=${encodeURIComponent(
+      courseId
+    )}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedCourseLink(true);
+      showToast("Course quiz link copied");
+      setTimeout(() => setCopiedCourseLink(false), 2000);
+    } catch {
+      showToast(url);
+    }
+  };
 
   if (!workspaceReady) {
     return (
@@ -255,6 +295,40 @@ export default function HomePage() {
   return (
     <AppShell pageTitle={t.title}>
       <div className="mx-auto max-w-6xl space-y-6 px-4 py-6 sm:px-6">
+        {hasUnconfiguredCourseScope(activeInstitute) && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-blue-200 bg-blue-50/80 px-4 py-3 text-xs text-slate-800 dark:border-sky-500/30 dark:bg-sky-950/40 dark:text-slate-100">
+            <span>
+              <strong>Configure Institute Courses:</strong> Enable only the
+              exams your academy teaches (PSC, NEET, JEE, KEAM, UPSC, SSC, Tuition)
+              to simplify paper creation and student portals.
+            </span>
+            <div className="flex items-center gap-2">
+              <Link
+                href="/settings?tab=courses"
+                className="rounded-md bg-[#2563EB] px-3 py-1.5 font-semibold text-white hover:bg-blue-700"
+              >
+                Choose Active Courses →
+              </Link>
+              <button
+                type="button"
+                onClick={() => {
+                  const updated = {
+                    ...activeInstitute,
+                    courseOnboardingDismissed: true,
+                    updatedAt: new Date().toISOString(),
+                  };
+                  upsertInstituteLocal(updated);
+                  setActiveInstitute(updated);
+                  void syncInstituteToFirestore(updated);
+                }}
+                className="rounded px-2.5 py-1.5 text-slate-600 hover:bg-slate-200/70 dark:text-slate-300 dark:hover:bg-slate-800"
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Compact Header */}
         <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
           <div>
@@ -339,29 +413,82 @@ export default function HomePage() {
 
         {/* Border-lined Table of Recent / Sample Papers */}
         <div className="rounded-lg border border-[#E2E8F0] bg-white overflow-hidden dark:border-slate-800 dark:bg-slate-900">
-          <div className="flex flex-col justify-between gap-2 border-b border-[#E2E8F0] px-5 py-4 dark:border-slate-800 sm:flex-row sm:items-center">
-            <div>
-              <h2 className="text-sm font-semibold text-[#0F172A] dark:text-white">
-                {t.recentPapersTitle}
-              </h2>
-              <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-100">
-                {t.recentPapersSub}
-              </p>
+          <div className="flex flex-col justify-between gap-3 border-b border-[#E2E8F0] px-5 py-4 dark:border-slate-800">
+            <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-center">
+              <div>
+                <h2 className="text-sm font-semibold text-[#0F172A] dark:text-white">
+                  {t.recentPapersTitle}
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-100">
+                  {t.recentPapersSub}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {courseFilter !== "all" && (
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyCourseQuizLink(courseFilter)}
+                    className="inline-flex min-h-[34px] items-center gap-1.5 rounded-md border border-blue-200 bg-blue-50 px-3 py-1 text-xs font-semibold text-[#2563EB] hover:bg-blue-100 dark:border-sky-500/30 dark:bg-blue-950/50 dark:text-sky-300"
+                  >
+                    {copiedCourseLink ? (
+                      <>
+                        <Check className="h-3.5 w-3.5" />
+                        Course Link Copied!
+                      </>
+                    ) : (
+                      <>
+                        <Link2 className="h-3.5 w-3.5" />
+                        Copy Course Quiz Link
+                      </>
+                    )}
+                  </button>
+                )}
+                {archivedCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowArchived((prev) => !prev)}
+                    className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-md border px-3 py-1 text-xs font-medium transition ${
+                      showArchived
+                        ? "border-[#0F172A] bg-[#0F172A] text-white dark:border-[#2563EB] dark:bg-[#2563EB]"
+                        : "border-[#E2E8F0] bg-[#F8FAFC] text-slate-600 hover:text-[#0F172A] dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:hover:text-white"
+                    }`}
+                  >
+                    {showArchived
+                      ? `Showing All (${savedPapers.length})`
+                      : `Show Archived (${archivedCount})`}
+                  </button>
+                )}
+              </div>
             </div>
-            {archivedCount > 0 && (
-              <button
-                type="button"
-                onClick={() => setShowArchived((prev) => !prev)}
-                className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-md border px-3 py-1 text-xs font-medium transition ${
-                  showArchived
-                    ? "border-[#0F172A] bg-[#0F172A] text-white dark:border-[#2563EB] dark:bg-[#2563EB]"
-                    : "border-[#E2E8F0] bg-[#F8FAFC] text-slate-600 hover:text-[#0F172A] dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:hover:text-white"
-                }`}
-              >
-                {showArchived
-                  ? `Showing All (${savedPapers.length})`
-                  : `Show Archived (${archivedCount})`}
-              </button>
+
+            {visiblePresets.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setCourseFilter("all")}
+                  className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold transition ${
+                    courseFilter === "all"
+                      ? "border-[#0F172A] bg-[#0F172A] text-white dark:border-[#2563EB] dark:bg-[#2563EB]"
+                      : "border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                  }`}
+                >
+                  All Courses ({basePapers.length})
+                </button>
+                {visiblePresets.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => setCourseFilter(preset.id)}
+                    className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold transition ${
+                      courseFilter === preset.id
+                        ? "border-[#2563EB] bg-blue-50 text-[#2563EB] dark:border-sky-400 dark:bg-blue-950/60 dark:text-sky-200"
+                        : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                    }`}
+                  >
+                    {preset.shortName}
+                  </button>
+                ))}
+              </div>
             )}
           </div>
 
@@ -456,6 +583,7 @@ export default function HomePage() {
                               downloadPaperAnswerKey(p);
                               showToast("Answer key downloaded");
                             }}
+                            onExportLms={(p) => setExportTarget(p)}
                             onRequestDelete={(p) => setDeleteTarget(p)}
                           />
                         </td>
@@ -677,6 +805,13 @@ export default function HomePage() {
         deleting={deletingPaper}
         onCancel={() => setDeleteTarget(null)}
         onConfirm={() => void handleConfirmDelete()}
+      />
+
+      <LmsExportModal
+        open={Boolean(exportTarget)}
+        paper={exportTarget}
+        institute={activeInstitute}
+        onClose={() => setExportTarget(null)}
       />
 
       <PaperToast message={toastMsg} />

@@ -5,6 +5,7 @@ import Link from "next/link";
 import {
   BookMarked,
   BookOpen,
+  FileSpreadsheet,
   FileText,
   FolderOpen,
   GraduationCap,
@@ -16,14 +17,17 @@ import {
   Trash2,
 } from "lucide-react";
 import AppShell from "@/components/AppShell";
+import LmsExportModal from "@/components/LmsExportModal";
 import SelectiveTopicQuizModal from "@/components/SelectiveTopicQuizModal";
+import { getVisiblePresetsForInstitute } from "@/lib/course-scope";
 import {
   deleteSegregatedNote,
   fetchSegregatedNotesForInstitute,
 } from "@/lib/firestore-service";
-import { NoteExamTag, SegregatedNoteDocument } from "@/types/schema";
+import { getActiveInstitute, getActivePaperStrict } from "@/lib/storage";
+import { NoteExamTag, Paper, SegregatedNoteDocument } from "@/types/schema";
 
-const TAG_FILTERS: Array<"All" | NoteExamTag> = [
+const ALL_TAG_FILTERS: Array<"All" | NoteExamTag> = [
   "All",
   "Kerala PSC",
   "SCERT",
@@ -42,15 +46,44 @@ export default function KnowledgeVaultPage() {
   const [activeTag, setActiveTag] = useState<"All" | NoteExamTag>("All");
   const [selectedNoteIds, setSelectedNoteIds] = useState<string[]>([]);
   const [megaModalOpen, setMegaModalOpen] = useState(false);
+  const [exportPaper, setExportPaper] = useState<Paper | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [visibleTags, setVisibleTags] =
+    useState<Array<"All" | NoteExamTag>>(ALL_TAG_FILTERS);
 
   useEffect(() => {
     let cancelled = false;
     const load = async () => {
       const res = await fetchSegregatedNotesForInstitute();
+      const inst = getActiveInstitute();
+      const enabledPresets = getVisiblePresetsForInstitute(inst, false);
+      const enabledIds = new Set(enabledPresets.map((p) => p.id));
+      const dynamicTags = new Set<"All" | NoteExamTag>(["All", "General"]);
+      if (enabledIds.has("kerala-psc-omr")) dynamicTags.add("Kerala PSC");
+      if (enabledIds.has("ktet-cat1") || enabledIds.has("kerala-psc-omr")) {
+        dynamicTags.add("SCERT");
+      }
+      if (enabledIds.has("neet-ug")) dynamicTags.add("NEET");
+      if (enabledIds.has("keam-engg") || enabledIds.has("keam-bpharm")) {
+        dynamicTags.add("KEAM");
+      }
+      if (
+        enabledIds.has("jee-main-p1") ||
+        enabledIds.has("jee-advanced") ||
+        enabledIds.has("keam-engg") ||
+        enabledIds.has("neet-ug")
+      ) {
+        dynamicTags.add("Plus Two PCM");
+      }
+      for (const note of res.notes) {
+        for (const tag of note.examTags) dynamicTags.add(tag);
+      }
+      const orderedTags = ALL_TAG_FILTERS.filter((t) => dynamicTags.has(t));
+
       if (!cancelled) {
         setNotes(res.notes);
         setFromCloud(res.fromCloud);
+        setVisibleTags(orderedTags);
         setLoading(false);
       }
     };
@@ -60,9 +93,11 @@ export default function KnowledgeVaultPage() {
       void load();
     };
     window.addEventListener("parikshapro-notes-updated", onUpdated);
+    window.addEventListener("parikshapro-institutes-updated", onUpdated);
     return () => {
       cancelled = true;
       window.removeEventListener("parikshapro-notes-updated", onUpdated);
+      window.removeEventListener("parikshapro-institutes-updated", onUpdated);
     };
   }, []);
 
@@ -149,13 +184,23 @@ export default function KnowledgeVaultPage() {
             </p>
           </div>
 
-          <Link
-            href="/create"
-            className="inline-flex min-h-[42px] items-center gap-1.5 rounded-lg bg-[#0F172A] px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-[#2563EB] dark:hover:bg-blue-600"
-          >
-            <Plus className="h-4 w-4" />
-            Segregate New Pages
-          </Link>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setExportPaper(getActivePaperStrict())}
+              className="inline-flex min-h-[42px] items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-white px-3.5 py-2 text-xs font-semibold text-[#0F172A] hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+            >
+              <FileSpreadsheet className="h-4 w-4 text-emerald-600" />
+              Export to LMS
+            </button>
+            <Link
+              href="/create"
+              className="inline-flex min-h-[42px] items-center gap-1.5 rounded-lg bg-[#0F172A] px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-[#2563EB] dark:hover:bg-blue-600"
+            >
+              <Plus className="h-4 w-4" />
+              Segregate New Pages
+            </Link>
+          </div>
         </div>
 
         {/* Mega Revision Merge Bar (active when 2+ chapters selected) */}
@@ -206,7 +251,7 @@ export default function KnowledgeVaultPage() {
           </div>
 
           <div className="flex flex-wrap gap-1.5">
-            {TAG_FILTERS.map((tag) => (
+            {visibleTags.map((tag) => (
               <button
                 key={tag}
                 type="button"
@@ -391,6 +436,12 @@ export default function KnowledgeVaultPage() {
         compiledSourceText={mergedMegaText}
         defaultLanguage={selectedChapters[0]?.language || "Bilingual"}
         onClose={() => setMegaModalOpen(false)}
+      />
+
+      <LmsExportModal
+        open={Boolean(exportPaper)}
+        paper={exportPaper}
+        onClose={() => setExportPaper(null)}
       />
     </AppShell>
   );

@@ -15,6 +15,7 @@ import {
   Crop,
   Eye,
   FilePlus2,
+  FileSpreadsheet,
   FileText,
   FolderOpen,
   GraduationCap,
@@ -29,14 +30,17 @@ import {
   RefreshCw,
   Scissors,
   ShieldCheck,
+  SlidersHorizontal,
   Trash2,
   X,
   Zap,
 } from "lucide-react";
 import AppShell from "@/components/AppShell";
+import BilingualAuditDrawer from "@/components/BilingualAuditDrawer";
 import DiagramCropModal from "@/components/DiagramCropModal";
 import ExamIntegritySettingsModal from "@/components/ExamIntegritySettingsModal";
 import FreeFormCropModal from "@/components/FreeFormCropModal";
+import LmsExportModal from "@/components/LmsExportModal";
 import MathEditor from "@/components/MathEditor";
 import MathText from "@/components/MathText";
 import SegregateNotesPanel from "@/components/SegregateNotesPanel";
@@ -46,15 +50,21 @@ import {
   getQuestionDisplayLines,
 } from "@/lib/bilingual";
 import { isImageFile, prepareCropImageForOcr } from "@/lib/camscanner";
+import { auditPaperDeterministic } from "@/lib/bilingual-audit";
+import {
+  getVisibleCategoriesForInstitute,
+  hasUnconfiguredCourseScope,
+} from "@/lib/course-scope";
 import { assessOcrTextQuality } from "@/lib/ocr-quality";
 import {
-  EXAM_CATEGORIES,
   ExamCategoryId,
-  getCategoryById,
   getExamPresetById,
 } from "@/lib/exam-presets";
 import { getDefaultIntegrityConfig } from "@/lib/exam-integrity";
-import { syncPaperToFirestore } from "@/lib/firestore-service";
+import {
+  syncInstituteToFirestore,
+  syncPaperToFirestore,
+} from "@/lib/firestore-service";
 import {
   DEFAULT_INSTITUTE,
   DEFAULT_SAMPLE_PAPER,
@@ -71,10 +81,15 @@ import {
   getBranding,
   getOrCreateInstituteId,
   saveActivePaper,
+  upsertInstituteLocal,
 } from "@/lib/storage";
 import {
+  CbtQuestionType,
+  ExamDeliveryMode,
   ExamIntegrityConfig,
   ExamLanguage,
+  ExamPresetSection,
+  ExamTimerMode,
   Institute,
   Paper,
   QuestionItem,
@@ -294,19 +309,81 @@ export default function CreatePage() {
     essay: 5,
   });
   const [customTotalMarks, setCustomTotalMarks] = useState<string>("");
+  const [showAllExams, setShowAllExams] = useState(false);
+  const [overridesOpen, setOverridesOpen] = useState(false);
+  const [lmsExportOpen, setLmsExportOpen] = useState(false);
+  const [auditDrawerOpen, setAuditDrawerOpen] = useState(false);
 
-  const activeCategory = getCategoryById(categoryId);
+  const initialPreset = getExamPresetById(courseId);
+  const [deliveryMode, setDeliveryMode] = useState<ExamDeliveryMode>(
+    initialPreset.deliveryMode
+  );
+  const [timerMode, setTimerMode] = useState<ExamTimerMode>(
+    initialPreset.timerMode
+  );
+  const [virtualCalculator, setVirtualCalculator] = useState<boolean>(
+    Boolean(initialPreset.features.virtualCalculator)
+  );
+  const [conditionalBonusUnlock, setConditionalBonusUnlock] = useState<
+    { baseCount: number; bonusCount: number } | undefined
+  >(initialPreset.features.conditionalBonusUnlock);
+  const [qualifyingPercent, setQualifyingPercent] = useState<string>(
+    initialPreset.features.qualifyingPercent
+      ? String(initialPreset.features.qualifyingPercent)
+      : ""
+  );
+  const [batchCode, setBatchCode] = useState<string>("");
+  const [branchId, setBranchId] = useState<string>("");
+  const [batchId, setBatchId] = useState<string>("");
+  const [facultyId, setFacultyId] = useState<string>("");
+  const [customSections, setCustomSections] = useState<ExamPresetSection[]>(() =>
+    (initialPreset.sections || []).map((s) => ({ ...s }))
+  );
+  const [selectedCbtTypes, setSelectedCbtTypes] = useState<CbtQuestionType[]>(() => {
+    const cbtTypes = initialPreset.questionTypes.filter(
+      (t): t is CbtQuestionType =>
+        t === "MCQ" || t === "MSQ" || t === "NUMERICAL_VALUE"
+    );
+    return cbtTypes.length > 0 ? cbtTypes : ["MCQ"];
+  });
+
   const activePreset = getExamPresetById(courseId);
 
-  const applyPresetSelection = (nextCourseId: string) => {
+  const applyPresetSelection = useCallback((nextCourseId: string) => {
     const preset = getExamPresetById(nextCourseId);
     setCourseId(preset.id);
+    setCategoryId(preset.categoryId);
     setSelectedFormats(preset.defaultFormats);
     setMarksPerType((prev) => ({
       ...prev,
       mcq: preset.positiveMark || 1,
     }));
     setCustomTotalMarks("");
+    setDeliveryMode(preset.deliveryMode);
+    setTimerMode(preset.timerMode);
+    setVirtualCalculator(Boolean(preset.features.virtualCalculator));
+    setConditionalBonusUnlock(preset.features.conditionalBonusUnlock);
+    setQualifyingPercent(
+      preset.features.qualifyingPercent
+        ? String(preset.features.qualifyingPercent)
+        : ""
+    );
+    setCustomSections((preset.sections || []).map((s) => ({ ...s })));
+    const nextCbtTypes = preset.questionTypes.filter(
+      (t): t is CbtQuestionType =>
+        t === "MCQ" || t === "MSQ" || t === "NUMERICAL_VALUE"
+    );
+    setSelectedCbtTypes(nextCbtTypes.length > 0 ? nextCbtTypes : ["MCQ"]);
+  }, []);
+
+  const toggleCbtType = (cbt: CbtQuestionType) => {
+    setSelectedCbtTypes((prev) => {
+      if (prev.includes(cbt)) {
+        if (prev.length === 1) return prev;
+        return prev.filter((item) => item !== cbt);
+      }
+      return [...prev, cbt];
+    });
   };
 
   const toggleFormat = (fmt: QuestionType) => {
@@ -363,9 +440,18 @@ export default function CreatePage() {
 
   useEffect(() => {
     const sync = () => {
-      setActiveInstitute(getActiveInstitute());
+      const nextInst = getActiveInstitute();
+      setActiveInstitute(nextInst);
       setNowDate(new Date());
       setSpeechSupported(Boolean(getSpeechRecognitionCtor()));
+      const visCats = getVisibleCategoriesForInstitute(nextInst, showAllExams);
+      const flatCourses = visCats.flatMap((c) => c.courses);
+      if (
+        flatCourses.length > 0 &&
+        !flatCourses.some((c) => c.id === courseId)
+      ) {
+        applyPresetSelection(flatCourses[0].id);
+      }
     };
     const raf = requestAnimationFrame(sync);
     window.addEventListener("parikshapro-institutes-updated", sync);
@@ -377,7 +463,7 @@ export default function CreatePage() {
       window.removeEventListener("parikshapro-branding-updated", sync);
       window.removeEventListener("parikshapro-trial-updated", sync);
     };
-  }, []);
+  }, [applyPresetSelection, courseId, showAllExams]);
 
   const stopCameraTracks = useCallback(() => {
     if (streamRef.current) {
@@ -1000,6 +1086,9 @@ export default function CreatePage() {
           pattern: activePreset.categoryLabel,
           courseId: activePreset.id,
           subjectMode,
+          cbtQuestionTypes: selectedFormats.includes("mcq")
+            ? selectedCbtTypes
+            : undefined,
           instituteId: activeInstitute.id || getOrCreateInstituteId(),
           email: activeInstitute.email || "",
           subscription: {
@@ -1126,6 +1215,34 @@ export default function CreatePage() {
         id: `q-${idx + 1}`,
       }));
 
+      // Assign sectionId sequentially when sections are configured
+      if (customSections.length > 0) {
+        let cursor = 0;
+        const secRanges = customSections.map((sec) => {
+          const start = cursor;
+          const end = start + Math.max(1, sec.questionCount);
+          cursor = end;
+          return { sec, start, end };
+        });
+        finalQuestions = finalQuestions.map((q, idx) => {
+          const match =
+            secRanges.find((r) => idx >= r.start && idx < r.end) ||
+            secRanges[secRanges.length - 1];
+          return {
+            ...q,
+            sectionId: q.sectionId || match.sec.id,
+            marks:
+              q.marks || match.sec.marksPerCorrect || marksPerType.mcq || 1,
+            ...(typeof match.sec.penaltyNum === "number"
+              ? { penaltyNum: match.sec.penaltyNum }
+              : {}),
+            ...(typeof match.sec.penaltyDen === "number"
+              ? { penaltyDen: match.sec.penaltyDen }
+              : {}),
+          };
+        });
+      }
+
       const requestedFullTotal =
         customTotalMarks.trim() &&
         !Number.isNaN(parsedCustomTotal) &&
@@ -1167,6 +1284,11 @@ export default function CreatePage() {
         .toString(36)
         .slice(2, 6)}`;
 
+      const parsedQual = Number(qualifyingPercent);
+      const firstSec = activePreset.sections?.[0];
+      const matchedFaculty = (activeInstitute.staffMembers || []).find(
+        (m) => m.id === facultyId
+      );
       const newPaper: Paper = {
         id: uniquePaperId,
         instituteId: activeInstitute.id || getOrCreateInstituteId(),
@@ -1178,10 +1300,30 @@ export default function CreatePage() {
         courseName: activePreset.name,
         subjectMode,
         questionFormats: selectedFormats,
+        deliveryMode,
+        timerMode,
+        ...(customSections.length > 0 ? { sections: customSections } : {}),
+        virtualCalculator,
+        ...(conditionalBonusUnlock ? { conditionalBonusUnlock } : {}),
+        ...(!Number.isNaN(parsedQual) && parsedQual > 0
+          ? { qualifyingPercent: parsedQual }
+          : {}),
+        ...(batchCode.trim() ? { batchCode: batchCode.trim() } : {}),
+        ...(branchId ? { branchId } : {}),
+        ...(batchId ? { batchId } : {}),
+        ...(facultyId ? { facultyId } : {}),
+        ...(matchedFaculty ? { facultyName: matchedFaculty.name } : {}),
         isPublished: true,
         markingScheme: {
           positiveMark: marksPerType.mcq || activePreset.positiveMark,
           negativeMark: activePreset.negativeMark,
+          ...(typeof firstSec?.penaltyNum === "number"
+            ? { penaltyNum: firstSec.penaltyNum }
+            : {}),
+          ...(typeof firstSec?.penaltyDen === "number"
+            ? { penaltyDen: firstSec.penaltyDen }
+            : {}),
+          ...(firstSec?.msqScoring ? { msqScoring: firstSec.msqScoring } : {}),
         },
         positiveMark: marksPerType.mcq || activePreset.positiveMark,
         negativeMark: activePreset.negativeMark,
@@ -1367,6 +1509,39 @@ export default function CreatePage() {
             </Link>
           </div>
         ) : null}
+
+        {hasUnconfiguredCourseScope(activeInstitute) && (
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-blue-200 bg-blue-50/80 px-4 py-2.5 text-xs text-slate-800 dark:border-sky-500/30 dark:bg-sky-950/40 dark:text-slate-100">
+            <span>
+              <strong>Customize Your Courses:</strong> Showing default Kerala
+              core presets. Enable only the exams your institute teaches.
+            </span>
+            <div className="flex items-center gap-2">
+              <Link
+                href="/settings?tab=courses"
+                className="rounded-md bg-[#2563EB] px-3 py-1 font-semibold text-white hover:bg-blue-700"
+              >
+                Configure Courses →
+              </Link>
+              <button
+                type="button"
+                onClick={() => {
+                  const updated = {
+                    ...activeInstitute,
+                    courseOnboardingDismissed: true,
+                    updatedAt: new Date().toISOString(),
+                  };
+                  upsertInstituteLocal(updated);
+                  setActiveInstitute(updated);
+                  void syncInstituteToFirestore(updated);
+                }}
+                className="rounded px-2 py-1 text-slate-500 hover:bg-slate-200/70 dark:text-slate-300 dark:hover:bg-slate-800"
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        )}
 
         <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E2E8F0] bg-white p-2.5 dark:border-slate-800 dark:bg-slate-900">
           <div className="grid grid-cols-2 gap-1.5 w-full sm:w-auto">
@@ -1895,80 +2070,418 @@ export default function CreatePage() {
 
             {/* Categorized Exam Pattern & Course */}
             <div>
-              <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-100 mb-2">
-                3. Exam Pattern &amp; Course Preset
-              </label>
-
-              {/* Category Tabs */}
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 mb-3">
-                {EXAM_CATEGORIES.map((cat) => {
-                  const selected = cat.id === categoryId;
-                  return (
-                    <button
-                      key={cat.id}
-                      type="button"
-                      onClick={() => {
-                        setCategoryId(cat.id);
-                        applyPresetSelection(cat.courses[0].id);
-                      }}
-                      className={`rounded-xl border px-3 py-2 text-left transition ${
-                        selected
-                          ? "border-[#0F172A] bg-[#0F172A] text-white shadow-xs dark:border-[#2563EB] dark:bg-[#2563EB]"
-                          : "border-slate-200 bg-slate-50/70 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:hover:bg-slate-700"
-                      }`}
-                    >
-                      <p className="text-xs font-bold leading-tight">
-                        {cat.label}
-                      </p>
-                      <p
-                        className={`text-[10px] mt-0.5 leading-tight ${
-                          selected
-                            ? "text-[#F59E0B]"
-                            : "text-slate-500 dark:text-slate-100"
-                        }`}
-                      >
-                        {cat.subtitle}
-                      </p>
-                    </button>
-                  );
-                })}
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-100">
+                  3. Exam Pattern &amp; Course Preset
+                </label>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowAllExams((v) => !v)}
+                    className={`rounded-md border px-2 py-0.5 text-[10px] font-semibold transition ${
+                      showAllExams
+                        ? "border-[#2563EB] bg-blue-50 text-[#2563EB] dark:bg-blue-950/60 dark:text-sky-300"
+                        : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                    }`}
+                  >
+                    {showAllExams ? "Showing All 26+ Exams" : "Show All 26+ Exams"}
+                  </button>
+                  <Link
+                    href="/settings?tab=courses"
+                    className="text-[10px] font-semibold text-[#2563EB] hover:underline dark:text-sky-300"
+                  >
+                    + Enable more
+                  </Link>
+                </div>
               </div>
 
-              {/* Course Options within Category */}
-              <div className="grid grid-cols-1 gap-2">
-                {activeCategory.courses.map((course) => {
-                  const isCourseActive = course.id === activePreset.id;
-                  return (
-                    <button
-                      key={course.id}
-                      type="button"
-                      onClick={() => applyPresetSelection(course.id)}
-                      className={`rounded-xl border p-3 text-left transition ${
-                        isCourseActive
-                          ? "border-[#2563EB] bg-blue-50/70 ring-1 ring-[#2563EB] dark:bg-blue-500/15"
-                          : "border-slate-200 bg-white hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800/70 dark:hover:bg-slate-800"
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-bold text-[#0F172A] dark:text-slate-100 sm:text-sm">
-                          {course.name}
-                        </span>
-                        <span
-                          className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                            course.negativeMark > 0
-                              ? "bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300"
-                              : "bg-blue-100 text-[#2563EB] dark:bg-blue-500/20 dark:text-blue-300"
-                          }`}
+              {/* Category Tabs */}
+              {(() => {
+                const visibleCategories = getVisibleCategoriesForInstitute(
+                  activeInstitute,
+                  showAllExams
+                );
+                const resolvedCategory =
+                  visibleCategories.find((c) => c.id === categoryId) ||
+                  visibleCategories[0];
+                return (
+                  <>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 mb-3">
+                      {visibleCategories.map((cat) => {
+                        const selected = cat.id === resolvedCategory?.id;
+                        return (
+                          <button
+                            key={cat.id}
+                            type="button"
+                            onClick={() => {
+                              setCategoryId(cat.id);
+                              if (cat.courses[0]) {
+                                applyPresetSelection(cat.courses[0].id);
+                              }
+                            }}
+                            className={`rounded-xl border px-3 py-2 text-left transition ${
+                              selected
+                                ? "border-[#0F172A] bg-[#0F172A] text-white shadow-xs dark:border-[#2563EB] dark:bg-[#2563EB]"
+                                : "border-slate-200 bg-slate-50/70 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:hover:bg-slate-700"
+                            }`}
+                          >
+                            <p className="text-xs font-bold leading-tight">
+                              {cat.label}
+                            </p>
+                            <p
+                              className={`text-[10px] mt-0.5 leading-tight ${
+                                selected
+                                  ? "text-[#F59E0B]"
+                                  : "text-slate-500 dark:text-slate-100"
+                              }`}
+                            >
+                              {cat.subtitle}
+                            </p>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {/* Course Options within Category */}
+                    <div className="grid grid-cols-1 gap-2">
+                      {(resolvedCategory?.courses || []).map((course) => {
+                        const isCourseActive = course.id === activePreset.id;
+                        return (
+                          <button
+                            key={course.id}
+                            type="button"
+                            onClick={() => applyPresetSelection(course.id)}
+                            className={`rounded-xl border p-3 text-left transition ${
+                              isCourseActive
+                                ? "border-[#2563EB] bg-blue-50/70 ring-1 ring-[#2563EB] dark:bg-blue-500/15"
+                                : "border-slate-200 bg-white hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800/70 dark:hover:bg-slate-800"
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-bold text-[#0F172A] dark:text-slate-100 sm:text-sm">
+                                {course.name}
+                              </span>
+                              <span
+                                className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                  course.negativeMark > 0
+                                    ? "bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300"
+                                    : "bg-blue-100 text-[#2563EB] dark:bg-blue-500/20 dark:text-blue-300"
+                                }`}
+                              >
+                                {course.shortBadge}
+                              </span>
+                            </div>
+                            <p className="mt-1 text-[11px] text-slate-600 dark:text-slate-100 leading-snug">
+                              {course.difficultySummary}
+                            </p>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </>
+                );
+              })()}
+
+              {/* Collapsible Pattern & Delivery Overrides */}
+              <div className="mt-3 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] dark:border-slate-700 dark:bg-slate-800/60">
+                <button
+                  type="button"
+                  onClick={() => setOverridesOpen((v) => !v)}
+                  className="flex w-full items-center justify-between px-3 py-2 text-left text-xs font-semibold text-[#0F172A] dark:text-slate-100"
+                >
+                  <span className="inline-flex items-center gap-1.5">
+                    <SlidersHorizontal className="h-3.5 w-3.5 text-[#2563EB]" />
+                    Pattern, Delivery &amp; Section Overrides
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 text-[10px] font-medium text-slate-500 dark:text-slate-300">
+                    {deliveryMode === "CBT_NTA_PALETTE"
+                      ? "NTA CBT"
+                      : deliveryMode === "HYBRID"
+                      ? "Hybrid"
+                      : "OMR/A4"}{" "}
+                    • {timerMode === "SECTIONAL_LOCKED" ? "Sectional" : "Global"}
+                    {overridesOpen ? (
+                      <ChevronUp className="h-3.5 w-3.5" />
+                    ) : (
+                      <ChevronDown className="h-3.5 w-3.5" />
+                    )}
+                  </span>
+                </button>
+
+                {overridesOpen && (
+                  <div className="space-y-3 border-t border-[#E2E8F0] p-3 dark:border-slate-700">
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      <div>
+                        <label className="block text-[10px] font-semibold uppercase text-slate-500 dark:text-slate-300 mb-1">
+                          Delivery Mode
+                        </label>
+                        <select
+                          value={deliveryMode}
+                          onChange={(e) =>
+                            setDeliveryMode(e.target.value as ExamDeliveryMode)
+                          }
+                          className="w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-xs text-[#0F172A] dark:border-slate-600 dark:bg-slate-900 dark:text-white"
                         >
-                          {course.shortBadge}
-                        </span>
+                          <option value="OMR_PRINT">OMR / A4 Print</option>
+                          <option value="CBT_NTA_PALETTE">NTA CBT Palette</option>
+                          <option value="HYBRID">Hybrid (CBT + Print)</option>
+                        </select>
                       </div>
-                      <p className="mt-1 text-[11px] text-slate-600 dark:text-slate-100 leading-snug">
-                        {course.difficultySummary}
-                      </p>
-                    </button>
-                  );
-                })}
+                      <div>
+                        <label className="block text-[10px] font-semibold uppercase text-slate-500 dark:text-slate-300 mb-1">
+                          Timer Mode
+                        </label>
+                        <select
+                          value={timerMode}
+                          onChange={(e) =>
+                            setTimerMode(e.target.value as ExamTimerMode)
+                          }
+                          className="w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-xs text-[#0F172A] dark:border-slate-600 dark:bg-slate-900 dark:text-white"
+                        >
+                          <option value="GLOBAL">Global Timer</option>
+                          <option value="SECTIONAL_LOCKED">Sectional Locked</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-[10px] font-semibold uppercase text-slate-500 dark:text-slate-300 mb-1">
+                        CBT Question Types
+                      </label>
+                      <div className="flex flex-wrap gap-1.5">
+                        {(
+                          [
+                            { id: "MCQ", label: "MCQ (Single)" },
+                            { id: "MSQ", label: "MSQ (Multi-Key)" },
+                            { id: "NUMERICAL_VALUE", label: "Numerical (NVT/TITA)" },
+                          ] as const
+                        ).map((cbt) => {
+                          const active = selectedCbtTypes.includes(cbt.id);
+                          return (
+                            <button
+                              key={cbt.id}
+                              type="button"
+                              onClick={() => toggleCbtType(cbt.id)}
+                              className={`rounded border px-2.5 py-1 text-[11px] font-semibold transition ${
+                                active
+                                  ? "border-[#0F172A] bg-[#0F172A] text-white dark:border-[#2563EB] dark:bg-[#2563EB]"
+                                  : "border-slate-200 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                              }`}
+                            >
+                              {cbt.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      <div>
+                        <label className="block text-[10px] font-semibold uppercase text-slate-500 dark:text-slate-300 mb-1">
+                          Batch Code (Optional)
+                        </label>
+                        <input
+                          type="text"
+                          value={batchCode}
+                          onChange={(e) => setBatchCode(e.target.value)}
+                          placeholder="e.g., MORNING-A"
+                          className="w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-xs text-[#0F172A] dark:border-slate-600 dark:bg-slate-900 dark:text-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-semibold uppercase text-slate-500 dark:text-slate-300 mb-1">
+                          Qualifying Cutoff %
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          max={100}
+                          value={qualifyingPercent}
+                          onChange={(e) => setQualifyingPercent(e.target.value)}
+                          placeholder="None"
+                          className="w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-xs text-[#0F172A] dark:border-slate-600 dark:bg-slate-900 dark:text-white"
+                        />
+                      </div>
+                    </div>
+
+                    {((activeInstitute.branches?.length || 0) > 0 ||
+                      (activeInstitute.batches?.length || 0) > 0 ||
+                      (activeInstitute.staffMembers?.length || 0) > 0) && (
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                        {(activeInstitute.branches?.length || 0) > 0 && (
+                          <div>
+                            <label className="block text-[10px] font-semibold uppercase text-slate-500 dark:text-slate-300 mb-1">
+                              Branch
+                            </label>
+                            <select
+                              value={branchId}
+                              onChange={(e) => setBranchId(e.target.value)}
+                              className="w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-xs text-[#0F172A] dark:border-slate-600 dark:bg-slate-900 dark:text-white"
+                            >
+                              <option value="">All / Unassigned</option>
+                              {(activeInstitute.branches || []).map((b) => (
+                                <option key={b.id} value={b.id}>
+                                  {b.name}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        )}
+                        {(activeInstitute.batches?.length || 0) > 0 && (
+                          <div>
+                            <label className="block text-[10px] font-semibold uppercase text-slate-500 dark:text-slate-300 mb-1">
+                              Batch
+                            </label>
+                            <select
+                              value={batchId}
+                              onChange={(e) => setBatchId(e.target.value)}
+                              className="w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-xs text-[#0F172A] dark:border-slate-600 dark:bg-slate-900 dark:text-white"
+                            >
+                              <option value="">All / Unassigned</option>
+                              {(activeInstitute.batches || []).map((b) => (
+                                <option key={b.id} value={b.id}>
+                                  {b.name}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        )}
+                        {(activeInstitute.staffMembers?.length || 0) > 0 && (
+                          <div>
+                            <label className="block text-[10px] font-semibold uppercase text-slate-500 dark:text-slate-300 mb-1">
+                              Faculty
+                            </label>
+                            <select
+                              value={facultyId}
+                              onChange={(e) => setFacultyId(e.target.value)}
+                              className="w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-xs text-[#0F172A] dark:border-slate-600 dark:bg-slate-900 dark:text-white"
+                            >
+                              <option value="">Unassigned</option>
+                              {(activeInstitute.staffMembers || []).map((s) => (
+                                <option key={s.id} value={s.id}>
+                                  {s.name}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap gap-3 pt-1">
+                      <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-700 dark:text-slate-200">
+                        <input
+                          type="checkbox"
+                          checked={virtualCalculator}
+                          onChange={(e) => setVirtualCalculator(e.target.checked)}
+                          className="rounded border-slate-300"
+                        />
+                        <span>Virtual Scientific Calculator</span>
+                      </label>
+                      <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-700 dark:text-slate-200">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(conditionalBonusUnlock)}
+                          onChange={(e) =>
+                            setConditionalBonusUnlock(
+                              e.target.checked
+                                ? activePreset.features.conditionalBonusUnlock || {
+                                    baseCount: 130,
+                                    bonusCount: 12,
+                                  }
+                                : undefined
+                            )
+                          }
+                          className="rounded border-slate-300"
+                        />
+                        <span>Conditional Bonus Unlock (BITSAT)</span>
+                      </label>
+                    </div>
+
+                    {customSections.length > 0 && (
+                      <div className="space-y-1.5 border-t border-slate-200 pt-2 dark:border-slate-700">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[10px] font-semibold uppercase text-slate-500 dark:text-slate-300">
+                            Sections ({customSections.length})
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => applyPresetSelection(activePreset.id)}
+                            className="text-[10px] font-semibold text-[#2563EB] hover:underline"
+                          >
+                            Reset to Preset
+                          </button>
+                        </div>
+                        <div className="space-y-1.5 max-h-40 overflow-y-auto">
+                          {customSections.map((sec, sIdx) => (
+                            <div
+                              key={sec.id}
+                              className="grid grid-cols-12 items-center gap-1.5 rounded border border-slate-200 bg-white px-2 py-1 text-[11px] dark:border-slate-700 dark:bg-slate-900"
+                            >
+                              <span className="col-span-6 truncate font-medium text-[#0F172A] dark:text-white">
+                                {sec.name}
+                              </span>
+                              <input
+                                type="number"
+                                min={1}
+                                value={sec.questionCount}
+                                onChange={(e) => {
+                                  const val = Math.max(1, Number(e.target.value) || 1);
+                                  setCustomSections((prev) =>
+                                    prev.map((item, i) =>
+                                      i === sIdx ? { ...item, questionCount: val } : item
+                                    )
+                                  );
+                                }}
+                                title="Question count"
+                                className="col-span-2 rounded border border-slate-200 px-1 py-0.5 text-center text-[11px] dark:border-slate-700 dark:bg-slate-800"
+                              />
+                              <input
+                                type="number"
+                                step={0.25}
+                                value={sec.marksPerCorrect}
+                                onChange={(e) => {
+                                  const val = Math.max(0.25, Number(e.target.value) || 1);
+                                  setCustomSections((prev) =>
+                                    prev.map((item, i) =>
+                                      i === sIdx ? { ...item, marksPerCorrect: val } : item
+                                    )
+                                  );
+                                }}
+                                title="Marks per correct"
+                                className="col-span-2 rounded border border-slate-200 px-1 py-0.5 text-center text-[11px] dark:border-slate-700 dark:bg-slate-800"
+                              />
+                              <input
+                                type="number"
+                                step={0.25}
+                                min={0}
+                                value={Number(
+                                  ((sec.penaltyNum || 0) / (sec.penaltyDen || 1)).toFixed(2)
+                                )}
+                                onChange={(e) => {
+                                  const val = Math.max(0, Number(e.target.value) || 0);
+                                  setCustomSections((prev) =>
+                                    prev.map((item, i) =>
+                                      i === sIdx
+                                        ? {
+                                            ...item,
+                                            penaltyNum: Math.round(val * 100),
+                                            penaltyDen: 100,
+                                          }
+                                        : item
+                                    )
+                                  );
+                                }}
+                                title="Negative marks"
+                                className="col-span-2 rounded border border-slate-200 px-1 py-0.5 text-center text-[11px] dark:border-slate-700 dark:bg-slate-800"
+                              />
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
 
@@ -2371,6 +2884,41 @@ export default function CreatePage() {
                     </div>
 
                     <div className="flex flex-wrap gap-2">
+                      {(() => {
+                        const audit = auditPaperDeterministic(
+                          generatedPaper.questions,
+                          false
+                        );
+                        if (audit.bilingualQuestions === 0) return null;
+                        return (
+                          <button
+                            type="button"
+                            onClick={() => setAuditDrawerOpen(true)}
+                            className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-2 text-xs font-semibold transition ${
+                              audit.criticalCount > 0
+                                ? "border-red-300 bg-red-50 text-red-800"
+                                : audit.warningCount > 0
+                                ? "border-amber-300 bg-amber-50 text-amber-800"
+                                : "border-emerald-300 bg-emerald-50 text-emerald-800"
+                            }`}
+                          >
+                            <Languages className="h-3.5 w-3.5" />
+                            {audit.criticalCount === 0 && audit.warningCount === 0
+                              ? "Bilingual Verified"
+                              : `Parity: ${audit.criticalCount} Crit · ${audit.warningCount} Warn`}
+                          </button>
+                        );
+                      })()}
+
+                      <button
+                        type="button"
+                        onClick={() => setLmsExportOpen(true)}
+                        className="inline-flex items-center gap-1.5 rounded-md border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-semibold text-[#0F172A] hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                      >
+                        <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-600" />
+                        Export to LMS
+                      </button>
+
                       <Link
                         href={`/paper?paperId=${encodeURIComponent(
                           generatedPaper.id
@@ -2669,6 +3217,26 @@ export default function CreatePage() {
           </div>
         </div>
       )}
+      <LmsExportModal
+        open={lmsExportOpen}
+        paper={generatedPaper}
+        institute={activeInstitute}
+        onClose={() => setLmsExportOpen(false)}
+      />
+
+      <BilingualAuditDrawer
+        open={auditDrawerOpen}
+        paper={generatedPaper}
+        institute={activeInstitute}
+        onUpdateQuestions={(nextQuestions) => {
+          if (!generatedPaper) return;
+          const updated: Paper = { ...generatedPaper, questions: nextQuestions };
+          setGeneratedPaper(updated);
+          saveActivePaper(updated);
+          void syncPaperToFirestore(updated, getBranding());
+        }}
+        onClose={() => setAuditDrawerOpen(false)}
+      />
     </AppShell>
   );
 }

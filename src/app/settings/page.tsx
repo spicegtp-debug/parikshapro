@@ -4,10 +4,12 @@ import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import {
   ArrowRight,
+  BookOpen,
   Building2,
   Check,
   CheckCircle2,
   CreditCard,
+  FileSpreadsheet,
   FileText,
   GraduationCap,
   Landmark,
@@ -17,7 +19,10 @@ import {
   Users,
 } from "lucide-react";
 import AppShell from "@/components/AppShell";
+import BranchesBatchesPanel from "@/components/BranchesBatchesPanel";
 import BrandingForm from "@/components/BrandingForm";
+import CourseSelectorPanel from "@/components/CourseSelectorPanel";
+import LmsExportProfilesPanel from "@/components/LmsExportProfilesPanel";
 import OfflineInvoiceModal from "@/components/OfflineInvoiceModal";
 import SupportModal from "@/components/SupportModal";
 import { upsertInstitute } from "@/lib/firestore-service";
@@ -36,7 +41,9 @@ export default function SettingsPage() {
   const [locale, setLocale] = useUiLocale();
   const t = UI_STRINGS[locale].settings;
 
-  const [activeTab, setActiveTab] = useState<"profile" | "billing">("profile");
+  const [activeTab, setActiveTab] = useState<
+    "profile" | "courses" | "lms" | "billing"
+  >("profile");
   const [institute, setInstitute] = useState<Institute>(DEFAULT_INSTITUTE);
   const [papersGeneratedCount, setPapersGeneratedCount] = useState<number>(1);
   const [nowDate, setNowDate] = useState<Date | null>(null);
@@ -56,8 +63,13 @@ export default function SettingsPage() {
       sync();
       try {
         const params = new URLSearchParams(window.location.search);
-        if (params.get("tab") === "billing") {
+        const tabParam = params.get("tab");
+        if (tabParam === "billing") {
           setActiveTab("billing");
+        } else if (tabParam === "courses") {
+          setActiveTab("courses");
+        } else if (tabParam === "lms") {
+          setActiveTab("lms");
         }
       } catch {
         // Ignore
@@ -76,11 +88,17 @@ export default function SettingsPage() {
     };
   }, []);
 
-  const switchTab = (tab: "profile" | "billing") => {
+  const switchTab = (tab: "profile" | "courses" | "lms" | "billing") => {
     setActiveTab(tab);
     if (typeof window !== "undefined") {
       const nextUrl =
-        tab === "billing" ? "/settings?tab=billing" : "/settings";
+        tab === "billing"
+          ? "/settings?tab=billing"
+          : tab === "courses"
+          ? "/settings?tab=courses"
+          : tab === "lms"
+          ? "/settings?tab=lms"
+          : "/settings";
       window.history.replaceState(null, "", nextUrl);
     }
   };
@@ -138,15 +156,27 @@ export default function SettingsPage() {
     : 100;
 
   const isBillingTab = activeTab === "billing";
+  const isCoursesTab = activeTab === "courses";
+  const isLmsTab = activeTab === "lms";
   const pageHeading = isBillingTab
     ? locale === "ml"
       ? "ബില്ലിംഗും സബ്‌സ്‌ക്രിപ്ഷനും"
       : "Billing & Subscription"
+    : isCoursesTab
+    ? locale === "ml"
+      ? "സജീവ കോഴ്സുകളും പരീക്ഷകളും"
+      : "Active Courses & Exams"
+    : isLmsTab
+    ? "LMS Export Profiles & Parity Guard"
     : t.title;
   const pageSubtitle = isBillingTab
     ? locale === "ml"
       ? "നിങ്ങളുടെ ഇൻസ്റ്റിറ്റ്യൂട്ട് പ്ലാനും പേയ്‌മെന്റും പരീക്ഷാ പരിധികളും കൈകാര്യം ചെയ്യുക."
       : "Manage your institute subscription plan, paper limits, and payment options."
+    : isCoursesTab
+    ? "Choose only the exams your coaching center teaches, create custom patterns, and scope staff access."
+    : isLmsTab
+    ? "Configure custom LMS CSV/Excel column mappers and bilingual ML/EN parity publish rules."
     : t.subtitle;
 
   return (
@@ -207,6 +237,36 @@ export default function SettingsPage() {
             </button>
             <button
               type="button"
+              onClick={() => switchTab("courses")}
+              className={`inline-flex items-center gap-2 border-b-2 pb-3 text-xs font-semibold transition ${
+                activeTab === "courses"
+                  ? "border-[#0F172A] text-[#0F172A] dark:border-[#2563EB] dark:text-slate-100"
+                  : "border-transparent text-slate-500 hover:text-[#0F172A] dark:text-slate-100 dark:hover:text-white"
+              }`}
+            >
+              <BookOpen className="h-4 w-4" />
+              Active Courses
+              {Array.isArray(institute.enabledExamIds) &&
+                institute.enabledExamIds.length > 0 && (
+                  <span className="rounded bg-blue-100 px-1.5 py-0.5 text-[10px] font-bold text-[#2563EB] dark:bg-blue-950/60 dark:text-sky-300">
+                    {institute.enabledExamIds.length}
+                  </span>
+                )}
+            </button>
+            <button
+              type="button"
+              onClick={() => switchTab("lms")}
+              className={`inline-flex items-center gap-2 border-b-2 pb-3 text-xs font-semibold transition ${
+                activeTab === "lms"
+                  ? "border-[#0F172A] text-[#0F172A] dark:border-[#2563EB] dark:text-slate-100"
+                  : "border-transparent text-slate-500 hover:text-[#0F172A] dark:text-slate-100 dark:hover:text-white"
+              }`}
+            >
+              <FileSpreadsheet className="h-4 w-4" />
+              LMS Export Profiles
+            </button>
+            <button
+              type="button"
               onClick={() => switchTab("billing")}
               className={`inline-flex items-center gap-2 border-b-2 pb-3 text-xs font-semibold transition ${
                 activeTab === "billing"
@@ -230,7 +290,23 @@ export default function SettingsPage() {
           </nav>
         </div>
 
-        {activeTab === "profile" ? (
+        {activeTab === "lms" ? (
+          <LmsExportProfilesPanel
+            institute={institute}
+            onUpdated={(next) => setInstitute(next)}
+          />
+        ) : activeTab === "courses" ? (
+          <div className="space-y-6">
+            <CourseSelectorPanel
+              institute={institute}
+              onUpdated={(next) => setInstitute(next)}
+            />
+            <BranchesBatchesPanel
+              institute={institute}
+              onUpdated={(next) => setInstitute(next)}
+            />
+          </div>
+        ) : activeTab === "profile" ? (
           <>
             {/* UI Language Switcher Card */}
             <div className="flex flex-col justify-between gap-4 rounded-lg border border-[#E2E8F0] bg-white p-5 dark:border-slate-800 dark:bg-slate-900 sm:flex-row sm:items-center">

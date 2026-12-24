@@ -11,12 +11,14 @@ import {
   FileText,
   Loader2,
   MessageCircle,
+  Microscope,
   Play,
   ScanLine,
   ShieldCheck,
   Trophy,
 } from "lucide-react";
 import AppShell from "@/components/AppShell";
+import ExamForensicsPanel from "@/components/ExamForensicsPanel";
 import IntegrityAuditDrawer, {
   getTrustBadgeColors,
 } from "@/components/IntegrityAuditDrawer";
@@ -49,6 +51,9 @@ function ResultsContent() {
 
   const [submissions, setSubmissions] = useState<Submission[]>([]);
   const [syncSource, setSyncSource] = useState<"firestore" | "local">("local");
+  const [resultsTab, setResultsTab] = useState<"leaderboard" | "forensics">(
+    "leaderboard"
+  );
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [rankCardTarget, setRankCardTarget] = useState<{
     entry: Submission;
@@ -246,7 +251,44 @@ function ResultsContent() {
         </div>
       </div>
 
-      {/* Combined Leaderboard Table */}
+      {/* Teacher Tabs: Rank List vs Item Forensics */}
+      <div className="border-b border-[#E2E8F0] dark:border-slate-800">
+        <nav className="-mb-px flex gap-6" aria-label="Results view tabs">
+          <button
+            type="button"
+            onClick={() => setResultsTab("leaderboard")}
+            className={`inline-flex items-center gap-2 border-b-2 pb-3 text-xs font-semibold transition ${
+              resultsTab === "leaderboard"
+                ? "border-[#0F172A] text-[#0F172A] dark:border-[#2563EB] dark:text-white"
+                : "border-transparent text-slate-500 hover:text-[#0F172A] dark:text-slate-200 dark:hover:text-white"
+            }`}
+          >
+            <Trophy className="h-4 w-4 text-[#F59E0B]" />
+            Rank List ({submissions.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setResultsTab("forensics")}
+            className={`inline-flex items-center gap-2 border-b-2 pb-3 text-xs font-semibold transition ${
+              resultsTab === "forensics"
+                ? "border-[#0F172A] text-[#0F172A] dark:border-[#2563EB] dark:text-white"
+                : "border-transparent text-slate-500 hover:text-[#0F172A] dark:text-slate-200 dark:hover:text-white"
+            }`}
+          >
+            <Microscope className="h-4 w-4 text-[#2563EB]" />
+            Item Forensics &amp; Insights
+          </button>
+        </nav>
+      </div>
+
+      {resultsTab === "forensics" ? (
+        <ExamForensicsPanel
+          paper={paper}
+          institute={institute}
+          submissions={submissions}
+        />
+      ) : (
+      /* Combined Leaderboard Table */
       <div className="rounded-lg border border-[#E2E8F0] bg-white overflow-hidden dark:border-slate-800 dark:bg-slate-900">
         <div className="flex items-center justify-between border-b border-[#E2E8F0] px-5 py-3.5 dark:border-slate-800">
           <div className="flex items-center gap-2">
@@ -433,6 +475,7 @@ function ResultsContent() {
           </>
         )}
       </div>
+      )}
 
       <RankCardModal
         open={rankCardTarget !== null}
